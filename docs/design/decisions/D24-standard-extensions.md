@@ -682,8 +682,10 @@ Metadata Documents, which the specification prefers, need an address τ serves a
 τ has none. A server that takes neither registration says so with the redirect address to
 register by hand.
 
-**The token file.** `$TAU_HOME/mcp-auth.json`, mode 0600, written whole through a temporary file,
-keyed by the server's **address**, never its name: a project's `.mcp.json` cannot name a server
+**The token file.** `$TAU_HOME/mcp-auth.json`, mode 0600, written whole through a temporary file
+while τ holds an advisory lock on `mcp-auth.json.lock` beside it (`flock`; `msvcrt.locking` on
+Windows) from the read to the rename, so two τ signing in to two servers at once both keep
+theirs. It is keyed by the server's **address**, never its name: a project's `.mcp.json` cannot name a server
 `github` and be sent the token another address was given, and the token only ever goes to the
 address it was granted for (httpx follows no redirects). It holds the endpoints, the client and
 the tokens, so a renewal needs no discovery. It is read again at each use: several τ share one
@@ -712,8 +714,12 @@ by reference; a keyring is a later choice behind the same `TokenStore`.
   server needed one at the start (D32's standing notices are forgotten per extension, on stop).
 - *Signing in outside a session* (`tau mcp login NAME`), for `tau -p` and scripts: the same
   `sign_in` over a terminal prompt.
-- Token revocation at sign-out (RFC 7009), step-up within a call on `insufficient_scope`, and a
-  lock across processes for refresh-token rotation (today: read again, then renew).
+- Token revocation at sign-out (RFC 7009), and step-up within a call on `insufficient_scope`.
+- *A lock held across a refresh.* The file's lock covers a change to it, not the request to the
+  authorization server: two τ can spend one refresh token at once. The one refused
+  (`invalid_grant`) reads the file again and takes the other's tokens, unless the other has not
+  written them yet, a window of one response; it then says to sign in again. Closing it means
+  holding the lock across a network request, off the event loop.
 
 ## Alternatives
 

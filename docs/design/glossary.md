@@ -1900,8 +1900,9 @@ any); **`Tokens`** an access token and its refresh token; a **`DeviceCode`** one
 authorization; `OAuthError` a failed step, `NotTheAddress` a pasted answer that is not this
 sign-in's, `Refused` a token endpoint's error. In `_mcp_auth`: a **`Grant`** is what τ keeps for
 one server address (endpoints, registration, tokens or `None` once signed out); the
-**`TokenStore`** is the **token file** `$TAU_HOME/mcp-auth.json` (mode 0600, keyed by address),
-or memory when `Mcp` is given no `auth_file`; a **`Bearer`** is the token one server's requests
+**`TokenStore`** is the **token file** `$TAU_HOME/mcp-auth.json` (mode 0600, keyed by address,
+changed under an advisory lock on `mcp-auth.json.lock` beside it), or memory when `Mcp` is given
+no `auth_file`; a **`Bearer`** is the token one server's requests
 carry, renewed on a 401; the **`Loopback`** is the listener at the redirect address
 `http://127.0.0.1:PORT/callback`; `How` is `auto`, `device` or `browser`; `SignInCancelled` a
 declined question. In `_mcp_client`: `McpUnauthorized` (a refusal with its `Challenge`) and

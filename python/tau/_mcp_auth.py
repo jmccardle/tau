@@ -5,7 +5,9 @@ carries, and the questions a person answers to get one. The requests are `_mcp_o
 for each server *address* (never its name: a project's file cannot name a server `github` and be
 sent the token of another address) the authorization server found for it, the client τ is
 there, and the tokens. It is read again at each use, so several τ share one sign-in, and written
-whole through a temporary file. Signing out forgets the tokens and keeps the client.
+whole through a temporary file, holding an advisory lock on `mcp-auth.json.lock` beside it from
+the read to the rename, so two τ that change it at once both keep their change. Signing out
+forgets the tokens and keeps the client.
 
 **A request's token** (`Bearer`): the stored access token, as `Authorization: Bearer`, and only to
 an `https` address or one on this machine (no sign-in starts for any other). When the
@@ -33,12 +35,13 @@ it cannot know the machine it runs on is the one the person looks at.
 import asyncio
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import secrets
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -136,35 +139,83 @@ class TokenStore:
 
     def put(self, url: str, grant: Grant) -> None:
         """Keep `grant` for the server at `url`."""
-        if self.path is None:
-            self._memory[url] = grant
-            return
-        servers = self._read()
-        servers[url] = dataclasses.asdict(grant)
-        text = json.dumps({"servers": servers}, indent=2) + "\n"
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{FILE}.")
-            try:
-                if sys.platform != "win32":
-                    os.fchmod(fd, _PRIVATE)
-                with os.fdopen(fd, "w", encoding="utf-8") as out:
-                    out.write(text)
-                os.replace(name, self.path)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    os.unlink(name)
-                raise
-        except OSError as e:
-            raise OAuthError(f"{self.path} cannot be written ({e.strerror})") from None
+        self._change(url, lambda _: grant)
 
     def sign_out(self, url: str) -> bool:
         """Forget the tokens for the server at `url` (the client is kept); whether it had any."""
-        grant = self.get(url)
-        if grant is None or grant.tokens is None:
-            return False
-        self.put(url, dataclasses.replace(grant, tokens=None))
-        return True
+        had: list[bool] = []
+
+        def forget(grant: Grant | None) -> Grant | None:
+            had.append(grant is not None and grant.tokens is not None)
+            return dataclasses.replace(grant, tokens=None) if grant is not None else None
+
+        self._change(url, forget)
+        return had[0]
+
+    def _change(self, url: str, change: Callable[[Grant | None], Grant | None]) -> None:
+        """Replace the grant for `url` with `change` of it (`None`: leave the file as it is),
+        holding the file's lock from the read to the replace, so that another τ's change to
+        another server's grant is not lost."""
+        if self.path is None:
+            changed = change(self._memory.get(url))
+            if changed is not None:
+                self._memory[url] = changed
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with _locked(self.path.with_name(self.path.name + ".lock")):
+                changed = change(self.get(url))
+                if changed is not None:
+                    servers = self._read()
+                    servers[url] = dataclasses.asdict(changed)
+                    self._replace(json.dumps({"servers": servers}, indent=2) + "\n")
+        except OSError as e:
+            raise OAuthError(f"{self.path} cannot be written ({e.strerror})") from None
+
+    def _replace(self, text: str) -> None:
+        """Write the file whole: a temporary file beside it, readable by its owner alone, then
+        renamed over it."""
+        assert self.path is not None
+        fd, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{FILE}.")
+        try:
+            if sys.platform != "win32":
+                os.fchmod(fd, _PRIVATE)
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(text)
+            os.replace(name, self.path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(name)
+            raise
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Generator[None]:
+    """Hold an exclusive advisory lock on the file `path` (made, readable by its owner alone,
+    if it is not there): `flock` on POSIX, `msvcrt.locking` of its first byte on Windows."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, _PRIVATE)
+    try:
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415 - Windows only
+
+            while True:  # LK_LOCK tries for 10 seconds, then fails with EDEADLK
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    break
+                except OSError as e:
+                    if e.errno != errno.EDEADLK:
+                        raise
+            try:
+                yield
+            finally:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl  # noqa: PLC0415 - not on Windows
+
+            fcntl.flock(fd, fcntl.LOCK_EX)  # let go when `fd` closes
+            yield
+    finally:
+        os.close(fd)
 
 
 class Bearer:

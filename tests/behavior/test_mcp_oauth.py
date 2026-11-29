@@ -484,3 +484,24 @@ async def test_a_refresh_token_another_tau_rotated_first_is_taken_from_the_file(
     await first.close()
     await second.close()
     server.close()
+
+
+@scenario
+async def test_two_sign_ins_at_once_both_keep_their_tokens(tmp_path: Path) -> None:
+    one, two = OAuthMcp(), OAuthMcp()
+    a, b = await start(tmp_path, one), await start(tmp_path, two)  # one token file
+    running = [asyncio.ensure_future(h.run("mcp_login")) for h in (a, b)]
+    texts = await asyncio.gather(asked(a, running[0]), asked(b, running[1]))
+    for text in texts:
+        await asyncio.to_thread(arrive, browse(address_in(text)))
+    assert await asyncio.gather(*running) == ["signed in to MCP server web: 1 tools"] * 2
+    kept = json.loads((tmp_path / "mcp-auth.json").read_text())["servers"]
+    assert sorted(kept) == sorted([one.url, two.url])
+    assert all(grant["tokens"]["access"] in one.valid | two.valid for grant in kept.values())
+    lock = tmp_path / "mcp-auth.json.lock"  # the lock τ holds while it changes the file
+    if sys.platform != "win32":
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    for h in (a, b):
+        await h.close()
+    one.close()
+    two.close()
