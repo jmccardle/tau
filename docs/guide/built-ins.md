@@ -924,6 +924,49 @@ is skipped. The first `npx` or `uvx` run of a server downloads it and may take l
 more time in your config (`{"extensions": {"mcp": {"start_timeout": 120}}}`), or run the command
 once by hand first.
 
+### Signing in to a server
+
+Many hosted MCP servers want you to sign in with OAuth instead of holding a token. Configure
+such a server with its address alone:
+
+```json
+{ "mcpServers": { "tracker": { "url": "https://mcp.tracker.example/mcp" } } }
+```
+
+τ starts without it, and says why (a warning; `/mcp` lists it the same way):
+
+```text
+tau: mcp: MCP server tracker: https://mcp.tracker.example/mcp needs authorization (HTTP 401): sign in with /mcp_login tracker, or give it a token in `headers`; τ starts without it
+```
+
+`/mcp_login tracker` asks you a question with an address to open in a browser. Sign in there, and:
+
+- if the browser is on the machine τ runs on, that is all: the question goes away and τ answers
+  `signed in to MCP server tracker: 12 tools`;
+- if it is not (τ over SSH, in the web client, in an editor on another machine), the browser ends
+  on an address starting `http://127.0.0.1:` that it cannot open. Copy that address from the
+  browser's address bar and paste it as the answer;
+- if the server offers device codes, the question shows a code instead: open the address, check
+  the code, approve. Nothing is pasted. `/mcp_login tracker browser` asks for the browser way
+  anyway, `/mcp_login tracker device` for the code.
+
+Declining the question (Esc) cancels. The server's tools are offered from the model's next
+request; there is no restart. The tokens are kept in `$TAU_HOME/mcp-auth.json`, which only you can
+read, under the server's address, so the next τ starts the server without asking, and renews the
+token when it runs out. `/mcp_logout tracker` forgets them. τ never opens a browser itself.
+
+If the server's sign-in does not register new clients by itself, register τ there by hand and name
+the client (`callbackPort` fixes the redirect address `http://127.0.0.1:PORT/callback` to the one
+you registered; `clientSecret` and `scope` are optional too):
+
+```json
+{ "mcpServers": { "tracker": { "url": "https://mcp.tracker.example/mcp",
+    "oauth": { "clientId": "tau-at-tracker", "callbackPort": 8765 } } } }
+```
+
+A server whose `headers` set `Authorization` is never signed in to: the token you wrote is sent,
+and a server that refuses it is an error saying so.
+
 While τ runs, `/mcp` lists the servers, whether each is running and their tools. A server that
 lists new tools has them offered from the model's next request. A server that exits is reported
 (an error notice) and its tools answer an error until you restart τ. Esc cancels a call at the

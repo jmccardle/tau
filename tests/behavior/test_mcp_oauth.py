@@ -1,0 +1,391 @@
+"""Signing in to an HTTP MCP server with OAuth (D24 section 13): a server that wants a sign-in is
+said and listed; `/mcp_login` asks its question, with a device code or through the browser (on
+this machine, or pasted from another); the tokens are kept, used by a later start and renewed;
+`/mcp_logout` forgets them. Against tests/mcp_oauth.py."""
+
+import asyncio
+import json
+import re
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from fakes import FakeProvider, Reply
+from harness import Harness, scenario
+from mcp_oauth import USER_CODE, OAuthMcp, arrive, browse
+
+from tau import Body, CommandFailed, Mcp, McpOAuth, McpServer, Outcome, Part, Stop
+
+DONE = Reply([Part.Text("done")])
+ECHO = Reply([Part.Call("c1", "mcp__web__echo", json.dumps({"text": "hi"}))], Stop.Tools)
+
+
+def spec(server: OAuthMcp, oauth: McpOAuth | None = None) -> McpServer:
+    return McpServer("web", "test", "http", url=server.url, oauth=oauth)
+
+
+async def start(
+    tmp_path: Path, server: OAuthMcp, *replies: Reply, oauth: McpOAuth | None = None
+) -> Harness:
+    """A session (in its own directory under `tmp_path`) with `server` configured; every
+    session of one test shares the token file."""
+    session = tmp_path / f"session-{len(list(tmp_path.glob('session-*')))}"
+    return await Harness.create(
+        session,
+        provider=FakeProvider([*replies, DONE]),
+        extensions=[Mcp([spec(server, oauth)], tmp_path, auth_file=tmp_path / "mcp-auth.json")],
+    )
+
+
+async def asked(h: Harness, running: "asyncio.Future[str | None] | None" = None) -> str:
+    """The text of the question the sign-in opens, once its requests to the server are done
+    (they are real ones, so this waits on the clock)."""
+    for _ in range(500):
+        await h.settle()
+        questions = (await h.view()).questions
+        if questions:
+            (question,) = questions
+            return question.text
+        if running is not None and running.done():
+            raise AssertionError(f"the sign-in ended without asking: {running!r}")
+        await asyncio.sleep(0.01)
+    raise AssertionError("the sign-in asked nothing")
+
+
+def address_in(text: str) -> str:
+    """The address a question says to open."""
+    found = re.search(r"^http\S+$", text, re.MULTILINE)
+    assert found is not None, text
+    return found.group()
+
+
+async def signed_in(tmp_path: Path, server: OAuthMcp, *replies: Reply) -> Harness:
+    """A session signed in to `server` through a browser on this machine."""
+    h = await start(tmp_path, server, *replies)
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    await asyncio.to_thread(arrive, browse(address_in(await asked(h))))
+    assert await running == "signed in to MCP server web: 1 tools"
+    return h
+
+
+def outcome_of(h: Harness) -> Outcome:
+    results = next(b for b in reversed(h.bodies()) if isinstance(b, Body.Results))
+    return results.outcomes[0][1]
+
+
+@scenario
+async def test_a_server_that_wants_a_sign_in_is_said_and_listed(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await start(tmp_path, server)
+    await h.send("hi")
+    await h.settle()
+    assert h.provider.requests[0].tools == ()
+    (notice,) = h.notice_events()
+    why = (
+        f"MCP server web: {server.url} needs authorization (HTTP 401): sign in with "
+        "/mcp_login web, or give it a token in `headers`"
+    )
+    assert (notice.level, notice.text) == ("warning", f"{why}; τ starts without it")
+    assert await h.run("mcp") == f"web (http: {server.url}): failed: {why}"
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_signing_in_with_a_browser_on_this_machine(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await start(tmp_path, server, ECHO)
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web"}))
+    text = await asked(h)
+    assert text.startswith(
+        f"Sign in to the MCP server web at {server.origin.removeprefix('http://')}. Open:"
+    )
+    back = browse(address_in(text))
+    assert back.startswith("http://127.0.0.1:")
+    assert "/callback?code=" in back
+    page = await asyncio.to_thread(arrive, back)
+    assert "Return to τ: it finishes the sign-in to the MCP server web." in page
+    assert await running == "signed in to MCP server web: 1 tools"
+    assert (await h.view()).questions == ()  # withdrawn: nobody answered it
+
+    kinds = [kind for kind, _ in server.requests]
+    assert kinds == ["register", "authorize", "token"]
+    registered, authorize, token = (sent for _, sent in server.requests)
+    assert registered["token_endpoint_auth_method"] == "none"
+    assert registered["redirect_uris"] == [authorize["redirect_uri"]]
+    assert authorize["code_challenge_method"] == "S256"
+    assert authorize["resource"] == token["resource"] == server.url
+    assert authorize["scope"] == "tools"  # what the server's challenge named
+
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    assert str(await h.run("mcp")).splitlines() == [
+        f"web (http: {server.url}): running",
+        "  mcp__web__echo",
+    ]
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_signing_in_by_pasting_the_address_the_browser_ended_on(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await start(tmp_path, server)
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web"}))
+    text = await asked(h)
+    assert "paste that address here" in text
+    back = browse(address_in(text))  # a browser elsewhere: it cannot open `back`, the person can
+
+    await h.respond("http://127.0.0.1:1/callback?code=stolen&state=another")
+    again = await asked(h)
+    assert again.startswith("(that address is from another sign-in (its state differs))\n\n")
+    assert address_in(again) == address_in(text)
+
+    await h.respond(back)
+    assert await running == "signed in to MCP server web: 1 tools"
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_signing_in_with_a_device_code(tmp_path: Path) -> None:
+    server = OAuthMcp(device=True)
+    h = await start(tmp_path, server, ECHO)
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web"}))
+    text = await asked(h)
+    assert address_in(text) == f"{server.origin}/activate?user_code={USER_CODE}"
+    assert f"the code {USER_CODE}" in text
+    assert not running.done()
+    server.approve()
+    assert await running == "signed in to MCP server web: 1 tools"
+    assert (await h.view()).questions == ()
+    assert "authorize" not in [kind for kind, _ in server.requests]
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_the_browser_can_be_asked_for_where_device_codes_are_offered(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp(device=True)
+    h = await start(tmp_path, server)
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web", "how": "browser"}))
+    await h.respond(browse(address_in(await asked(h))))
+    assert await running == "signed in to MCP server web: 1 tools"
+    await h.close()
+    server.close()
+
+    plain = OAuthMcp()
+    h = await start(tmp_path, plain)
+    with pytest.raises(CommandFailed, match="offers no device codes"):
+        await h.run("mcp_login", {"server": "web", "how": "device"})
+    await h.close()
+    plain.close()
+
+
+@scenario
+async def test_declining_the_question_cancels_and_keeps_nothing(tmp_path: Path) -> None:
+    server = OAuthMcp(device=True)
+    h = await start(tmp_path, server)
+    for answer in ("cancel", None):
+        running = asyncio.ensure_future(h.run("mcp_login"))
+        await asked(h, running)
+        await h.respond(answer)
+        with pytest.raises(CommandFailed, match=r"^the sign-in to MCP server web was cancelled$"):
+            await running
+        await h.settle()
+    assert not (tmp_path / "mcp-auth.json").exists()
+    assert server.valid == set()
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_sign_in_the_person_is_refused_fails_saying_so(tmp_path: Path) -> None:
+    server = OAuthMcp(deny=True)
+    h = await start(tmp_path, server)
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    await h.respond(browse(address_in(await asked(h))))
+    with pytest.raises(CommandFailed, match=r"^MCP server web: the sign-in was refused"):
+        await running
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_the_tokens_are_kept_private_and_a_later_start_uses_and_renews_them(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server)
+    await h.close()
+    kept = tmp_path / "mcp-auth.json"
+    if sys.platform != "win32":
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert list(json.loads(kept.read_text())["servers"]) == [server.url]  # by address, not name
+
+    h = await start(tmp_path, server, ECHO)  # no question: the kept token is taken
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    assert h.notice_events() == []
+    await h.close()
+
+    server.expire()  # the access token ran out; the refresh token is still good
+    asked_before = len(server.requests)
+    h = await start(tmp_path, server, ECHO)
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    (renewal,) = server.requests[asked_before:]
+    assert (renewal[0], renewal[1]["grant_type"]) == ("token", "refresh_token")
+    assert h.notice_events() == []
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_token_refused_during_a_call_is_renewed_and_the_call_made(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server, ECHO)
+    server.expire()
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_sign_in_that_cannot_be_renewed_is_said_and_made_again(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server, ECHO)
+    server.revoke()
+    await h.send("go")
+    await h.settle()
+    again = (
+        f"{server.url} no longer accepts your sign-in (HTTP 401); sign in again with /mcp_login web"
+    )
+    assert outcome_of(h) == Outcome.Err(f"MCP server web: {again}")
+    await h.close()
+
+    h = await start(tmp_path, server, ECHO)  # a later start says the same, as a warning
+    await h.settle()
+    (notice,) = h.notice_events()
+    assert (notice.level, notice.text) == (
+        "warning",
+        f"MCP server web: {again}; τ starts without it",
+    )
+    registrations = [kind for kind, _ in server.requests].count("register")
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    await h.respond(browse(address_in(await asked(h))))
+    assert await running == "signed in to MCP server web: 1 tools"
+    # τ is still the client it registered: the same redirect address, no second registration
+    assert [kind for kind, _ in server.requests].count("register") == registrations
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_signing_out_forgets_the_tokens_and_stops_the_server(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server)
+    assert await h.run("mcp_logout", {"server": "web"}) == "signed out of MCP server web"
+    kept = json.loads((tmp_path / "mcp-auth.json").read_text())["servers"][server.url]
+    assert kept["tokens"] is None
+    assert kept["registration"]["client_id"].startswith("client-")
+    assert await h.run("mcp") == (
+        f"web (http: {server.url}): failed: MCP server web: signed out (/mcp_login web)"
+    )
+    await h.send("hi")
+    await h.settle()
+    assert h.provider.requests[0].tools == ()
+    assert await h.run("mcp_logout", {"server": "web"}) == "MCP server web had no sign-in"
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_client_the_user_registered_is_used_as_configured(tmp_path: Path) -> None:
+    server = OAuthMcp(registers=False)
+    h = await start(tmp_path, server)
+    with pytest.raises(CommandFailed, match=r'does not register clients by itself.*"clientId"'):
+        await h.run("mcp_login")
+    await h.close()
+
+    mine = McpOAuth(client_id="tau-here", callback_port=_free_port(), scope="read write")
+    h = await start(tmp_path, server, oauth=mine)
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    await asyncio.to_thread(arrive, browse(address_in(await asked(h))))
+    assert await running == "signed in to MCP server web: 1 tools"
+    (authorize,) = [sent for kind, sent in server.requests if kind == "authorize"]
+    assert authorize["client_id"] == "tau-here"
+    assert authorize["redirect_uri"] == f"http://127.0.0.1:{mine.callback_port}/callback"
+    assert authorize["scope"] == "read write"
+    await h.close()
+    server.close()
+
+
+def _free_port() -> int:
+    import socket  # noqa: PLC0415 - this one test's
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@scenario
+async def test_metadata_that_cannot_be_trusted_is_refused(tmp_path: Path) -> None:
+    other = OAuthMcp(resource="https://elsewhere.example/mcp")
+    h = await start(tmp_path, other)
+    with pytest.raises(
+        CommandFailed, match=r"is for 'https://elsewhere.example/mcp', not for http://127"
+    ):
+        await h.run("mcp_login")
+    await h.close()
+    other.close()
+
+    plain = OAuthMcp(s256=False)
+    h = await start(tmp_path, plain)
+    with pytest.raises(CommandFailed, match="does not say it supports PKCE with S256"):
+        await h.run("mcp_login")
+    assert (await h.view()).questions == ()
+    await h.close()
+    plain.close()
+
+
+@scenario
+async def test_a_server_no_sign_in_applies_to_is_refused_by_name(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    token = McpServer("key", "test", "http", url=server.url, headers={"authorization": "Bearer x"})
+    h = await Harness.create(
+        tmp_path / "s", provider=FakeProvider([DONE]), extensions=[Mcp([token], tmp_path)]
+    )
+    await h.settle()
+    (notice,) = h.notice_events()
+    assert notice.level == "error"
+    assert notice.text == (
+        f"MCP server key: {server.url} refused its Authorization header (HTTP 401); "
+        "τ starts without it"
+    )
+    with pytest.raises(CommandFailed, match="takes no sign-in: its `headers` set Authorization"):
+        await h.run("mcp_login", {"server": "key"})
+    await h.settle()
+    with pytest.raises(CommandFailed, match=r"no MCP server 'nope' is configured"):
+        await h.run("mcp_login", {"server": "nope"})
+    await h.settle()
+    with pytest.raises(CommandFailed, match="name the server: none is waiting for a sign-in"):
+        await h.run("mcp_login")
+    await h.close()
+    server.close()

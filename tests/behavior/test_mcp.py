@@ -400,7 +400,8 @@ async def test_an_http_server_that_refuses_is_reported(tmp_path: Path) -> None:
     await h.settle()
     (notice,) = h.notice_events()
     assert notice.text == (
-        f"MCP server web: {server.url} refused the request (HTTP 401); τ starts without it"
+        f"MCP server web: {server.url} refused its Authorization header (HTTP 401); "
+        "τ starts without it"
     )
     assert "wrong" not in notice.text
     await h.close()
