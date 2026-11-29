@@ -63,6 +63,13 @@ step "stubtest";     "$PY" -m mypy.stubtest tau._core
 step "ruff";         "$BIN/ruff" check .
 "$BIN/ruff" format --check .
 step "pyright";      "$BIN/pyright"
+# The diagrams record the behavior suite in one process, apart from everything here (their own
+# build in target/diagrams, their own copy of the package), and take as long as the tests do.
+# They start now and run beside the tests; their step, last, waits for them and shows what they said.
+DIAGRAMS="$(mktemp)"
+trap 'kill "$DIAGRAMS_PID" 2>/dev/null || true; rm -f "$DIAGRAMS"' EXIT
+scripts/diagrams.sh --check >"$DIAGRAMS" 2>&1 &   # builds a feature-enabled core apart
+DIAGRAMS_PID=$!
 step "pytest";       "$PY" -m pytest -q tests
 step "wire coding";  "$PY" scripts/check_wire.py
 step "wire schema";  "$PY" scripts/schema.py --check   # docs/protocol.schema.json is generated (D21 §8)
@@ -73,7 +80,10 @@ step "guide examples"; "$PY" scripts/guide_examples.py   # every python and bash
 # Rule 6: the diagrams are documentation, not a test. This step runs and compares, and says so when
 # they differ, but never fails the gate (diagrams.sh --check itself stays strict, for use elsewhere).
 step "diagrams (advisory)"
-if ! scripts/diagrams.sh --check; then   # builds a feature-enabled core apart
+if wait "$DIAGRAMS_PID"; then
+    cat "$DIAGRAMS"
+else
+    cat "$DIAGRAMS" >&2
     echo "WARNING: the generated diagrams differ from docs/as-built/diagrams, or could not be recorded (output above);" >&2
     echo "WARNING: run scripts/diagrams.sh to refresh. This does not fail the gate." >&2
 fi
