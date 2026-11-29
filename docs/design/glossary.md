@@ -2069,7 +2069,7 @@ cancels a hook, so this is how a hook learns to stop waiting; the cursor waited 
 ### copy and derived marks (tree screen)
 `tau.tui` tree screen · D23, D24 M1 · new (8E-3)
 
-`⧉` after a derived node's text, `≡ (copy of N)` after a copy. The detail pane says `copied from
+`≈` after a derived node's text, `≡ (copy of N)` after a copy. The detail pane says `copied from
 node N` or `derived from node N` above `walk before: X nodes, about Y tokens` and `walk after:
 ...` (the walk to the source and the walk to this node), and `p` highlights the source node.
 

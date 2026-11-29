@@ -17,7 +17,7 @@ const PREVIEW: usize = 200;
 const STUB_GLYPH: &str = "├┄";
 const OPEN_MARK: &str = "◂";
 const CLOSED_MARK: &str = "○";
-const DERIVED_MARK: &str = "⧉";
+const DERIVED_MARK: &str = "≈";
 const COPY_MARK: &str = "≡";
 
 /// The tag a row starts with, which colours it.
@@ -357,7 +357,7 @@ fn turn_summary(row: &Row) -> String {
     }
 }
 
-/// Where a node's content came from (D24 M1): `⧉` for one computed from another, `≡ (copy of 7)`
+/// Where a node's content came from (D24 M1): `≈` for one computed from another, `≡ (copy of 7)`
 /// for a verbatim copy, nothing for the rest.
 fn provenance_mark(node: &Node) -> String {
     if node.derived_from.is_some() {

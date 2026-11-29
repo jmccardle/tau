@@ -522,7 +522,7 @@ saved (`pruned ~46k → ~6k tokens`), or `nothing to prune`. It is useful when y
 with a local model, where nothing is cached. Automatic pruning is not built: `prune.auto` must
 stay `false`.
 
-In `Ctrl+G` a node τ computed shows `⧉` and a copy shows `≡ (copy of 12)`; the detail pane says
+In `Ctrl+G` a node τ computed shows `≈` and a copy shows `≡ (copy of 12)`; the detail pane says
 where it came from and how long the conversation was before and after, and `p` jumps to the
 source. `tau ext disable compaction` or `tau ext disable prune` removes either. Both end the new
 line in an undo marker, so `/undo` (next section) takes you back to the conversation as it was.

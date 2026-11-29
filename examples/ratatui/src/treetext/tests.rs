@@ -217,7 +217,7 @@ fn a_copy_and_a_derived_node_say_so() {
         row_label(&row, &copy, &marks, true).suffix,
         "  ≡ (copy of 7)"
     );
-    assert_eq!(row_label(&row, &derived, &marks, true).suffix, "  ⧉");
+    assert_eq!(row_label(&row, &derived, &marks, true).suffix, "  ≈");
     assert_eq!(
         row_label(&row, &node(&json!({"User": "hi"})), &marks, true).suffix,
         ""

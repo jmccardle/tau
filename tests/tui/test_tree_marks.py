@@ -1,4 +1,4 @@
-"""The tree screen draws what prune and compaction did (D24 M1, D23 section 6): `⧉` on a node
+"""The tree screen draws what prune and compaction did (D24 M1, D23 section 6): `≈` on a node
 computed from another, `≡ (copy of N)` on a copy, the old line as a stub with its size, the closed
 summarizer cursor dimmed, `derived from` / `copied from` in the detail pane with the walk before and
 after, and `p` to the source."""
@@ -80,7 +80,7 @@ async def test_a_pruned_line_shows_its_marks_and_the_old_line_as_a_stub(tmp_path
         pruned = h.session.cursor(h.cursor).at
         await until(pilot, lambda: highlighted(app).node.id == pruned)
         listed = rows(app)
-        assert any(r.startswith("user: <pruned>") and "⧉" in r for r in listed), listed
+        assert any(r.startswith("user: <pruned>") and "≈" in r for r in listed), listed
         assert any("≡ (copy of" in r for r in listed), listed
         assert any(r.startswith("├┄ ") and "nodes" in r for r in listed), "the old line is a stub"
     await h.close()
@@ -165,7 +165,7 @@ async def test_a_compacted_tree_shows_the_summary_the_copies_and_the_closed_summ
         tip = h.session.cursor(h.cursor).at
         await until(pilot, lambda: highlighted(app).node.id == tip)
         listed = rows(app)
-        assert any("user: The earlier part of this conversation" in r and "⧉" in r for r in listed)
+        assert any("user: The earlier part of this conversation" in r and "≈" in r for r in listed)
         # the input the summary left out of itself is copied, and shows as its own turn
         assert sum(r.startswith("user: go 4") for r in listed) == 1, listed
         assert any("○ 1 compaction:1" in r for r in listed), listed

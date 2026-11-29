@@ -19,7 +19,7 @@ _PREVIEW = 200  # characters of a node's text a row keeps before the width elide
 STUB_GLYPH = "├┄"
 OPEN_MARK = "◂"
 CLOSED_MARK = "○"
-DERIVED_MARK = "⧉"
+DERIVED_MARK = "≈"
 COPY_MARK = "≡"
 
 KIND_CLASS = {
@@ -107,7 +107,7 @@ def _outcome(outcome: Outcome) -> str:
 
 
 def provenance_mark(node: Node) -> str:
-    """What a row says of where its node came from (D24 M1): `⧉` for a node computed from another
+    """What a row says of where its node came from (D24 M1): `≈` for a node computed from another
     (a summary, a pruned reply), `≡ (copy of 7)` for a verbatim copy; `""` for the rest."""
     if node.derived_from is not None:
         return f"  {DERIVED_MARK}"
