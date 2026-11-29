@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
-from tuikit import SIZE, running, say, shows, type_line, until
+from tuikit import SIZE, press, running, say, shows, type_line, until
 
 from tau import ConfigError, Part, Progress
 from tau.tui import TauApp
@@ -42,7 +42,7 @@ async def test_a_client_that_fell_behind_is_cut_off_and_the_app_reconnects(tmp_p
     async with app.run_test(size=SIZE) as pilot:
         await shows(pilot, app, "idle")
         await type_line(pilot, "/flood")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: any("reconnecting" in t for t in app.toasts))
         await until(pilot, lambda: app.client is not slow)
         assert app.failure is None
@@ -52,10 +52,10 @@ async def test_a_client_that_fell_behind_is_cut_off_and_the_app_reconnects(tmp_p
             await worker.wait()
         if app.draft:
             assert app.draft == "/flood"
-            await pilot.press("ctrl+c")
+            await press(pilot, "ctrl+c")
             await until(pilot, lambda: app.draft == "")
         await type_line(pilot, "hello")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "still here")
         assert "[User] hello" in app.screen_text()
     await app.client.close()
@@ -70,14 +70,14 @@ async def test_a_driver_that_failed_is_shown_and_quitting_exits_1(tmp_path: Path
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
         h.session.close()  # the driver fails when its step next touches the session
         gate.release()
         await until(pilot, lambda: app.failure is not None)
         assert "session lost" in app.screen_text()
         assert "[User] go" in app.screen_text(), "the transcript stays readable"
-        await pilot.press("ctrl+q")
+        await press(pilot, "ctrl+q")
         await until(pilot, lambda: not app.is_running)
         assert app.return_code == 1
     await h.driver.stop()

@@ -8,7 +8,7 @@ import pytest
 from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from textual.pilot import Pilot
-from tuikit import SIZE, running, say, shows, type_line, until
+from tuikit import SIZE, press, rest, running, say, shows, type_line, until
 
 from tau import Part, Progress, Stop, TextDelta
 from tau.tui import TauApp
@@ -37,7 +37,7 @@ async def slide_back(pilot: Pilot[None], app: TauApp) -> None:
     chat = app.query_one("#chat-display")
     while "later nodes" not in app.screen_text():
         y = chat.scroll_y
-        await pilot.press("ctrl+up")
+        await press(pilot, "ctrl+up")
         await until(pilot, lambda y=y: chat.scroll_y < y or "later nodes" in app.screen_text())
 
 
@@ -59,7 +59,7 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "search")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: gate.held == 1)
         await shows(pilot, app, "[Assistant] checking")
         await slide_back(pilot, app)
@@ -74,7 +74,7 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
         await until(pilot, lambda: later(app.screen_text()) > before)  # the call's end, counted
         assert app.is_running
         while "later nodes" in app.screen_text():  # slid forward, it is all there, caught up
-            await pilot.press("ctrl+down")
+            await press(pilot, "ctrl+down")
             await pilot.pause(0.1)
         assert "[Assistant] found" in app.screen_text()
     await h.close()
@@ -94,14 +94,12 @@ async def test_a_node_arriving_during_a_slide_is_drawn_in_order(tmp_path: Path, 
             await asyncio.sleep(0)
         await other.send(h.cursor, "late")
         await h.settle()
-        for _ in range(30):
-            await pilot.pause()
+        await rest(pilot)
         mid = app.screen_text()
         assert mid.count("turn 7") == 1  # drawn once, not twice
         assert mid.count("re 7") == 1
         while chat.slide(1):  # pyright: ignore[reportAttributeAccessIssue]
-            for _ in range(10):
-                await pilot.pause()
+            await rest(pilot)
         body = [ln for ln in app.screen_text().splitlines() if ln.startswith("[")]
         assert body[-4:] == [
             "[term] turn 7",
@@ -139,7 +137,7 @@ async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path:
         assert later(text) > before, "counted"
         # Ctrl+Down still brings the window forward, and the reply in flight is there, whole
         while "later nodes" in app.screen_text():
-            await pilot.press("ctrl+down")
+            await press(pilot, "ctrl+down")
             await pilot.pause(0.1)
         await shows(pilot, app, "[Assistant, live] streaming words")
         gate.release()
@@ -155,7 +153,7 @@ async def test_sending_from_here_brings_the_window_to_the_tail(tmp_path: Path) -
     async with running(h, tmp_path) as (app, pilot):
         await slide_back(pilot, app)
         await type_line(pilot, "mine")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Assistant] re 8")
         assert "later nodes" not in app.screen_text()
         assert "[User] mine" in app.screen_text()
@@ -192,17 +190,17 @@ async def test_a_reconnect_while_slid_back_keeps_the_place_and_a_send_returns(
         await shows(pilot, app, "idle")
         await slide_back(pilot, app)
         await type_line(pilot, "/flood")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: app.client is not slow)
         for worker in [w for w in app.workers if w.group == "submit"]:
             await worker.wait()
         if app.draft:  # `/flood` met the cut-off before it finished: it is back in the editor
-            await pilot.press("ctrl+c")
+            await press(pilot, "ctrl+c")
             await until(pilot, lambda: app.draft == "")
         assert app.is_running
         assert "later nodes" in app.screen_text(), "the reader's place is kept across the reconnect"
         await type_line(pilot, "hello")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Assistant] re 8")
         assert "later nodes" not in app.screen_text()
     await app.client.close()
@@ -219,10 +217,10 @@ async def test_switching_cursors_while_slid_back_and_returning_draws_the_tail(
         scout = await h.client.open(SYS)
         await h.set_auto(False, scout)
         await shows(pilot, app, "[0] 1 ")
-        await pilot.press("alt+right")
+        await press(pilot, "alt+right")
         await shows(pilot, app, " 0 [1]")
         assert "turn 7" not in app.screen_text()
-        await pilot.press("alt+left")
+        await press(pilot, "alt+left")
         await shows(pilot, app, "] turn 7")
         assert "later nodes" not in app.screen_text()
         assert app.is_running

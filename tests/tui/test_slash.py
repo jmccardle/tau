@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeProvider
 from harness import Harness, scenario
-from tuikit import Greeter, running, say, shows, type_line, until
+from tuikit import Greeter, press, running, say, shows, type_line, until
 from world import World, loaded
 
 from tau import Body, Skills
@@ -23,10 +23,10 @@ async def harness(tmp_path: Path) -> Harness:
 async def test_slash_lists_the_commands_and_a_prefix_narrows_them(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
-        await pilot.press("slash")
+        await press(pilot, "slash")
         await shows(pilot, app, "/greet  Greet someone.")
         assert "/explode  A command that fails." in app.screen_text()
-        await pilot.press("g")
+        await press(pilot, "g")
         await until(pilot, lambda: "/explode" not in app.screen_text())
         assert "/greet" in app.screen_text()
     await h.close()
@@ -46,7 +46,7 @@ async def test_tab_completes_a_command_name(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/gr")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(pilot, lambda: app.draft == "/greet ")
     await h.close()
 
@@ -56,13 +56,13 @@ async def test_tab_cycles_through_the_candidates(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(
             pilot,
             lambda: app.draft.startswith("/"),
         )
         first = app.draft
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(pilot, lambda: app.draft != first)
         assert "▸" in app.screen_text()
     await h.close()
@@ -73,7 +73,7 @@ async def test_a_command_with_its_arguments_runs_and_its_result_is_a_toast(tmp_p
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet world")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: "/greet: hello world" in app.toasts)
         assert app.draft == ""
         assert not [n for n in h.nodes() if isinstance(n.body, Body.User)], "nothing is sent"
@@ -85,7 +85,7 @@ async def test_a_command_missing_an_argument_opens_the_form(tmp_path: Path) -> N
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
         await type_line(pilot, "ada")
         await pilot.click("#form-run")
@@ -101,7 +101,7 @@ async def test_the_form_refuses_an_empty_required_field_and_cancel_runs_nothing(
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
         await pilot.click("#form-run")
         await until(
@@ -111,7 +111,7 @@ async def test_the_form_refuses_an_empty_required_field_and_cancel_runs_nothing(
             ),
         )
         assert app.screen.query("#form-dialog"), "the form stays"
-        await pilot.press("escape")
+        await press(pilot, "escape")
         await until(pilot, lambda: not app.screen.query("#form-dialog"))
         assert app.toasts == []
     await h.close()
@@ -122,10 +122,10 @@ async def test_the_form_reads_a_switch(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet who=ada")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: "/greet: hello ada" in app.toasts)
         await type_line(pilot, "/greet")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
         await type_line(pilot, "bob")
         await pilot.click("#form-shout Switch")
@@ -139,7 +139,7 @@ async def test_a_failing_command_is_an_error_toast(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/explode")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: any("it blew up" in t for t in app.toasts))
     await h.close()
 
@@ -149,7 +149,7 @@ async def test_an_unknown_command_is_sent_as_text(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/nope at all")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[User] /nope at all")
         assert "no command /nope: sent as text" in app.toasts
     await h.close()
@@ -164,7 +164,7 @@ async def test_a_name_two_extensions_share_is_refused_and_nothing_is_sent(tmp_pa
     h = await Harness.create(tmp_path, provider=FakeProvider([]), extensions=[Greeter(), Twin()])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet ada")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: any("is two commands" in t for t in app.toasts))
         assert app.draft == "/greet ada", "the refused line stays to be edited"
         assert not [n for n in h.nodes() if isinstance(n.body, Body.User)]
@@ -193,7 +193,7 @@ async def test_tab_on_an_at_word_quotes_a_path_with_spaces(tmp_path: Path) -> No
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, f"see @{where}/a")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(pilot, lambda: app.draft == f'see @"{where}/a b.txt"')
     await h.close()
 
@@ -209,7 +209,7 @@ async def test_tab_on_an_at_word_does_not_offer_a_link_to_nothing_or_a_fifo(
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, f"@{where}/{name}")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await pilot.pause(0.3)
         assert app.draft == f"@{where}/{name}", f"{name} would not attach, so it is not offered"
     await h.close()
@@ -228,12 +228,12 @@ async def test_the_argument_hint_is_in_the_list_and_after_the_name(
         tmp_path, provider=FakeProvider([say("ok")]), extensions=[Skills.of(loaded(world))]
     )
     async with running(h, tmp_path) as (app, pilot):
-        await pilot.press("slash")
+        await press(pilot, "slash")
         await shows(pilot, app, "/review <file> [focus]  Review a file")
         await type_line(pilot, "review ")
         await until(pilot, lambda: app.draft == "/review ")
         await shows(pilot, app, "/review <file> [focus]  Review a file")
-        await pilot.press("x")
+        await press(pilot, "x")
         await until(pilot, lambda: "<file> [focus]" not in app.screen_text())
     await h.close()
 
@@ -247,7 +247,7 @@ async def test_an_unknown_qualified_command_is_an_error_and_stays_in_the_editor(
         await type_line(pilot, "/skills:nope")
         await shows(pilot, app, "/skills:nope is not a command")
         assert "goes to the model" not in app.screen_text()
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: "no command /skills:nope" in app.toasts)
         await until(pilot, lambda: app.draft == "/skills:nope")
         assert [b for b in h.bodies() if isinstance(b, Body.User)] == []
@@ -270,7 +270,7 @@ async def test_a_toast_shows_square_brackets_as_they_are(tmp_path: Path) -> None
     h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]), extensions=[Brackets()])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/say")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: any("no [draft] [/bold] here" in t for t in app.toasts))
         assert any("[draft] [/bold]" in t for t in app.toasts), "its brackets are shown as typed"
     await h.close()
@@ -288,7 +288,7 @@ async def test_a_template_the_session_announces_is_in_the_list(
         (world.tau / "prompts" / "late.md").write_text("Late $1", encoding="utf-8")
         await h.client.commands()  # a line call rescans, and the session announces what it found
         await until(pilot, lambda: any(c.name == "late" for c in app.session.commands))
-        await pilot.press("slash")
+        await press(pilot, "slash")
         await shows(pilot, app, "/late")
     await h.close()
 
@@ -304,12 +304,12 @@ async def test_the_popup_shows_each_candidates_label_and_detail_and_inserts_its_
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, f"see @{where}/")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await shows(pilot, app, "▸ one.txt  3 B")
         assert "  two.txt  2.0 kB" in app.screen_text(), "the label is the name, not the path"
         assert str(where) not in app.screen_text()
         assert app.draft == f"see @{where}/one.txt", "the value, the whole path, is inserted"
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(pilot, lambda: app.draft == f"see @{where}/two.txt")
         await shows(pilot, app, "▸ two.txt  2.0 kB")
     await h.close()
@@ -323,16 +323,16 @@ async def test_the_palette_follows_a_reload_without_asking(tmp_path: Path) -> No
 
     h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]))
     async with running(h, tmp_path) as (app, pilot):
-        await pilot.press("slash")
+        await press(pilot, "slash")
         await shows(pilot, app, "/model")
         assert "/greet" not in app.screen_text()
-        await pilot.press("backspace")
+        await press(pilot, "backspace")
         await h.driver.reload([Later()])  # pyright: ignore[reportArgumentType]
         await until(pilot, lambda: any(c.name == "greet" for c in app.session.commands))
-        await pilot.press("slash")
+        await press(pilot, "slash")
         await shows(pilot, app, "/greet")
         await h.driver.reload([])
         await until(pilot, lambda: all(c.name != "greet" for c in app.session.commands))
-        await pilot.press("backspace", "slash")
+        await press(pilot, "backspace", "slash")
         await until(pilot, lambda: "/greet" not in app.screen_text())
     await h.close()

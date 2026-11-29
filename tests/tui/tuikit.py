@@ -5,6 +5,8 @@ import difflib
 import html
 import os
 import re
+import time
+import unicodedata
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -13,14 +15,16 @@ from typing import Annotated, Literal
 
 from fakes import Reply
 from harness import Harness
+from textual import events
 from textual.app import App
+from textual.keys import KEY_NAME_REPLACEMENTS, REPLACED_KEYS, key_to_character
 from textual.pilot import Pilot
 
 from tau import CallDraft, Cursor, NodeHandle, Part, Progress, Subject, Welcome
 from tau.tui import TauApp
 
 SIZE = (120, 40)
-WAIT = 8.0  # seconds a screen may take; none takes a tenth of one
+WAIT = 30.0  # seconds a screen may take; none takes a tenth of one on a machine with room
 
 
 def say(text: str) -> Reply:
@@ -63,10 +67,10 @@ async def until(pilot: Pilot[None], ready: Callable[[], bool]) -> None:
     """Let the app and the Harness run until `ready()`."""
     deadline = asyncio.get_running_loop().time() + WAIT
     while asyncio.get_running_loop().time() < deadline:
+        await pilot.pause(0)  # the screen as laid out: what `ready` reads, a click can land on
         if ready():
             return
-        await pilot.pause()
-        await asyncio.sleep(0)
+        await idle()
     raise AssertionError("the screen never got there")
 
 
@@ -87,9 +91,62 @@ async def answer(
     await pilot.click(selector)
 
 
+TICK = 0.001
+"""How long `idle` sleeps between looks, and a tenth of it is the most the process may have worked
+in one for it to count as resting."""
+SPIN = 120.0  # seconds of unbroken work after which an app is taken to be spinning
+
+
+async def idle() -> None:
+    """Wait until the process rests: the app has taken what it was sent, and what that led to.
+
+    Textual's own `Pilot.pause()` and `Pilot.press()` ask the same question (did the process
+    work while it slept?) but sleep a fiftieth of a second each time they ask, which for a line
+    typed a key at a time is most of a test's time. This asks every `TICK`.
+
+    How long the work takes is not this function's to judge (a tree of thirty thousand nodes
+    opens in seconds on a busy machine); `SPIN` only keeps an app that never rests from hanging
+    the run."""
+    deadline = time.monotonic() + SPIN
+    while time.monotonic() < deadline:
+        worked = time.process_time()
+        await asyncio.sleep(TICK)
+        if time.process_time() - worked < TICK / 10:
+            return
+    raise AssertionError("the app never came to rest")
+
+
+async def rest(pilot: Pilot[None]) -> None:
+    """Let the app finish what it is doing and lay its screen out: for a look at a screen that
+    should not have changed, where there is nothing to wait `until`."""
+    for _ in range(3):  # work may hand over to the Harness's server and back
+        await idle()
+        await pilot.pause(0)
+
+
+def _key(key: str) -> events.Key:
+    """The key event for a key's name (`enter`, `ctrl+o`) or for one character, named as
+    Textual's terminal driver names it (`/` is `slash`)."""
+    if len(key) > 1:
+        return events.Key(key, key_to_character(REPLACED_KEYS.get(key, key)))
+    if key.isalnum():
+        return events.Key(key, key)
+    name = unicodedata.name(key).lower().replace("-", "_").replace(" ", "_")
+    return events.Key(KEY_NAME_REPLACEMENTS.get(name, name), key)
+
+
+async def press(pilot: Pilot[None], *keys: str) -> None:
+    """Press each key, and let the app take it before the next: `Pilot.press` without its
+    fiftieth of a second per key (`idle`)."""
+    for key in keys:
+        pilot.app.post_message(_key(key))
+        await idle()
+    await pilot.pause(0)
+
+
 async def type_line(pilot: Pilot[None], text: str) -> None:
-    """Type `text` into the editor (a space is the `space` key)."""
-    await pilot.press(*("space" if c == " " else c for c in text))
+    """Type `text` into the editor, a key at a time."""
+    await press(pilot, *text)
 
 
 class Gatekeeper:

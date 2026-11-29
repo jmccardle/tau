@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakes import Fail, FakeProvider, FakeTool, Gate, Reply, edits
 from harness import Harness, scenario
-from tuikit import Greeter, Showy, running, say, shows, type_line, until
+from tuikit import Greeter, Showy, press, running, say, shows, type_line, until
 
 from tau import CallArgs, Ending, Live, Part, RetryProvider, Stop, TextDelta, TreeHandle
 
@@ -17,9 +17,9 @@ async def test_escape_aborts_a_busy_cursor(tmp_path: Path) -> None:
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
-        await pilot.press("escape")
+        await press(pilot, "escape")
         await shows(pilot, app, "aborted")
         view = await h.view()
         assert not view.busy
@@ -37,16 +37,16 @@ async def test_ctrl_c_aborts_when_busy_then_clears_the_draft_then_asks_twice_to_
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
-        await pilot.press("ctrl+c")
+        await press(pilot, "ctrl+c")
         await shows(pilot, app, "aborted")
         await type_line(pilot, "half a thought")
-        await pilot.press("ctrl+c")
+        await press(pilot, "ctrl+c")
         assert app.draft == ""
-        await pilot.press("ctrl+c")
+        await press(pilot, "ctrl+c")
         assert app.is_running
-        await pilot.press("ctrl+c")
+        await press(pilot, "ctrl+c")
         await until(pilot, lambda: not app.is_running)
         assert app.return_code == 0
     await h.close()
@@ -62,10 +62,10 @@ async def test_a_line_sent_while_busy_is_pending_with_its_author_until_the_step_
     other = await h.connect("me:other")
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "first")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
         await type_line(pilot, "second")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "> second")
         await other.input(h.cursor, "third")
         await shows(pilot, app, "> [me:other] third")
@@ -82,7 +82,7 @@ async def test_the_status_bar_shows_the_model_and_what_an_extension_shows(tmp_pa
     async with running(h, tmp_path) as (app, pilot):
         assert "model: fake  ·  idle" in app.screen_text()
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "showy: plan mode on")
     await h.close()
 
@@ -92,7 +92,7 @@ async def test_a_failed_step_is_named_in_the_status_bar(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([Fail("boom")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "failed: boom")
     await h.close()
 
@@ -102,7 +102,7 @@ async def test_a_notice_is_a_toast_and_kept(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, extensions=[Greeter()])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/count")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: "/count: counted" in app.toasts)
         assert "greeter: at 0" in app.toasts, "the command's progress is its extension's notice"
         assert [n.text for n in app.session.notices] == ["at 0"]
@@ -169,7 +169,7 @@ async def test_the_status_bar_says_a_provider_is_waiting_to_retry_until_the_repl
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "HTTP 529 overloaded: retry 1 of 3 in 1 s")
         waits.release()
         await until(pilot, lambda: "retry 1 of 3" not in app.screen_text())

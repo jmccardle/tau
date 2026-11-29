@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
-from tuikit import SIZE, Greeter, answer, running, say, shows, type_line, until
+from tuikit import SIZE, Greeter, answer, press, running, say, shows, type_line, until
 
 from tau import Body, Cursor, Part, Progress, Subject, TextDelta
 from tau.tui import TauApp
@@ -29,11 +29,11 @@ async def test_a_line_sent_while_a_command_waits_does_not_lose_the_commands_resu
     h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]), extensions=[Asker()])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/ask_cmd")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "go on?")
         app.focus_editor()
         await type_line(pilot, "meanwhile")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "> meanwhile")  # pending: the command holds the step
         await answer(pilot, app)
         await until(pilot, lambda: "/ask_cmd: got yes" in app.toasts)
@@ -45,9 +45,9 @@ async def test_two_lines_typed_at_once_are_both_sent(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("a"), say("b")]))
     async with running(h, tmp_path) as (_, pilot):
         await type_line(pilot, "one")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await type_line(pilot, "two")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(
             pilot,
             lambda: (
@@ -65,13 +65,13 @@ async def test_a_line_the_session_cannot_take_stays_in_the_editor(tmp_path: Path
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
         h.session.close()
         gate.release()
         await until(pilot, lambda: app.failure is not None)
         await type_line(pilot, "do not lose me")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: len(app.toasts) > 1)
         assert app.draft == "do not lose me"
     await h.driver.stop()
@@ -85,14 +85,14 @@ async def test_tab_after_the_session_is_lost_is_a_toast_not_a_crash(tmp_path: Pa
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
         h.session.close()
         gate.release()
         await until(pilot, lambda: app.failure is not None)
         before = len(app.toasts)
         await type_line(pilot, "/x")
-        await pilot.press("tab")
+        await press(pilot, "tab")
         await until(pilot, lambda: len(app.toasts) > before)
         assert app.is_running
     await h.driver.stop()
@@ -117,14 +117,14 @@ async def test_an_empty_answer_to_a_text_question_is_refused(tmp_path: Path) -> 
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "name?")
         await pilot.click(".question-box Input")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(
             pilot,
             lambda: any("a value is needed" in str(w.render()) for w in app.query(".form-error")),
         )
         assert asks.answers == [], "an empty line is not an answer"
         await type_line(pilot, "ada")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "ok")
         assert asks.answers == ["ada"]
     await h.close()
@@ -138,7 +138,7 @@ async def test_an_empty_answer_is_none_when_the_question_allows_none(tmp_path: P
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "name?")
         await pilot.click(".question-box Input")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "ok")
         assert asks.answers == [None]
     await h.close()
@@ -173,10 +173,10 @@ async def test_a_reconnect_mid_reply_does_not_draw_the_live_text_twice(tmp_path:
     async with app.run_test(size=SIZE) as pilot:
         await shows(pilot, app, "idle")
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Assistant, live] part")
         await type_line(pilot, "/flood")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: app.client is not slow)
         await pilot.pause(0.3)
         assert "partpart" not in app.screen_text()

@@ -7,7 +7,7 @@ from fakes import FAKE_PROVIDER, Fail, FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from pngs import png
 from textual.widgets import Collapsible
-from tuikit import running, say, shows, type_line, until
+from tuikit import press, running, say, shows, type_line, until
 
 from tau import (
     Author,
@@ -29,7 +29,7 @@ async def test_enter_sends_the_draft_and_shows_the_reply(tmp_path: Path) -> None
     h = await Harness.create(tmp_path, provider=FakeProvider([say("hello back")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "hi there")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "hello back")
         users = [n for n in h.nodes() if isinstance(n.body, Body.User)]
         assert [n.body.text for n in users if isinstance(n.body, Body.User)] == ["hi there"]
@@ -44,9 +44,9 @@ async def test_the_sent_draft_leaves_the_editor_and_ctrl_j_starts_a_line(tmp_pat
     h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "one")
-        await pilot.press("ctrl+j")
+        await press(pilot, "ctrl+j")
         await type_line(pilot, "two")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "ok")
         assert app.draft == ""
         first = next(n for n in h.nodes() if isinstance(n.body, Body.User))
@@ -71,7 +71,7 @@ async def test_the_live_reply_is_drawn_until_its_node_arrives(tmp_path: Path) ->
     h = await Harness.create(tmp_path, provider=FakeProvider([reply]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Assistant, live] par")
         assert "[Assistant, live] partial answer" not in app.screen_text()
         gate.release()
@@ -97,7 +97,7 @@ async def test_thinking_and_tool_calls_are_boxes_with_their_outcome(tmp_path: Pa
     h = await Harness.create(tmp_path, provider=FakeProvider(script), tools=[tool])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "search")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "found it")
         text = app.screen_text()
         assert "[Assistant] checking" in text
@@ -112,7 +112,7 @@ async def test_a_failed_sample_is_an_error_box(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([Fail("the server is down")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "hi")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Error]")
         assert "the server is down" in app.screen_text()
     await h.close()
@@ -136,7 +136,7 @@ async def test_a_branch_by_another_client_reads_the_walk_again(tmp_path: Path) -
     other = await h.connect("me:other")
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "one")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "first")
         root = next(n for n in h.nodes() if isinstance(n.body, Body.System))
         await other.go_to(h.cursor, root.id)
@@ -159,15 +159,15 @@ async def test_ctrl_r_and_ctrl_t_fold_the_thinking_and_the_tool_boxes(tmp_path: 
     h = await Harness.create(tmp_path, provider=FakeProvider(script), tools=[tool])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "done")
         thinking = app.query(Collapsible).filter(".reasoning-region")
         tools = app.query(Collapsible).filter(".tool-box")
         assert [b.collapsed for b in thinking] == [True]
-        await pilot.press("ctrl+r")
+        await press(pilot, "ctrl+r")
         await until(pilot, lambda: [b.collapsed for b in thinking] == [False])
         assert [b.collapsed for b in tools] == [True], "tool boxes are folded on their own key"
-        await pilot.press("ctrl+t")
+        await press(pilot, "ctrl+t")
         await until(pilot, lambda: [b.collapsed for b in tools] == [False])
     await h.close()
 
@@ -179,7 +179,7 @@ async def test_a_tool_call_line_shows_square_brackets_as_typed(tmp_path: Path) -
     h = await Harness.create(tmp_path, provider=FakeProvider([*script, say("ok")]), tools=[tool])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "run it")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "ok")
         (box,) = app.query(Collapsible).filter(".tool-box")
         (title,) = box.query("CollapsibleTitle")
@@ -214,10 +214,10 @@ async def test_the_title_after_a_compaction_is_not_the_summary(tmp_path: Path) -
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "question one")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "first")
         await type_line(pilot, "question two")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "second")
         await until(pilot, lambda: bool([n for n in h.notices() if n.startswith("compacted")]))
         await until(pilot, lambda: "summary of everything" in app.screen_text())
@@ -245,7 +245,7 @@ async def test_an_image_in_a_result_shows_as_one_line(tmp_path: Path) -> None:
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "shoot")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "seen")
         assert "✓ _shot(): the screen\n[image 12x8 image/png]" in app.screen_text()
     await h.close()

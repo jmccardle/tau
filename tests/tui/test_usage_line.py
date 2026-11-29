@@ -7,7 +7,7 @@ from pathlib import Path
 from fakes import FAKE_PROVIDER, FakeProvider, Reply
 from harness import Harness, scenario
 from shipped import shipped
-from tuikit import running, shows, type_line, until
+from tuikit import press, running, shows, type_line, until
 
 from tau import Part, Stop, model_config, read_models
 
@@ -42,7 +42,7 @@ async def test_the_status_bar_shows_the_replys_tokens_cost_and_context(tmp_path:
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(
             pilot,
             app,
@@ -66,7 +66,7 @@ async def test_a_cache_miss_is_a_toast(tmp_path: Path) -> None:
     async with running(h, tmp_path) as (app, pilot):
         for asked, line in enumerate(("one", "two"), 1):
             await type_line(pilot, line)
-            await pilot.press("enter")
+            await press(pilot, "enter")
             await until(pilot, lambda n=asked: len(h.provider.requests) == n)
             await shows(pilot, app, "model: a  ·  idle")
             h.clock.advance(1000)
@@ -88,7 +88,7 @@ async def test_the_reply_badge_and_the_status_line_write_a_count_alike(tmp_path:
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "usage: 1.0M in · 0% cached · 3.4G out")
         await until(pilot, lambda: bool(app.query(".box-assistant")))
         (box,) = app.query(".box-assistant")

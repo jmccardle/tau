@@ -20,7 +20,14 @@ export PYO3_PYTHON="$(cd "$BIN" && pwd)/python"
 
 export PATH="$HOME/.cargo/bin:$PATH"
 
-step() { printf '\n== %s\n' "$*"; }
+# Each step says how long it took, and the gate its total: what is slow is seen, not guessed.
+STEP=""
+step() {
+    [ -z "$STEP" ] || printf -- '-- %s: %ss\n' "$STEP" "$((SECONDS - STEP_BEGAN))"
+    STEP="$*"
+    STEP_BEGAN=$SECONDS
+    [ -z "$STEP" ] || printf '\n== %s\n' "$STEP"
+}
 
 step "rustfmt";      cargo fmt --all --check
 step "clippy";       cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -70,3 +77,5 @@ if ! scripts/diagrams.sh --check; then   # builds a feature-enabled core apart
     echo "WARNING: the generated diagrams differ from docs/as-built/diagrams, or could not be recorded (output above);" >&2
     echo "WARNING: run scripts/diagrams.sh to refresh. This does not fail the gate." >&2
 fi
+step ""
+printf '\n== the gate passed in %ss\n' "$SECONDS"

@@ -12,7 +12,7 @@ from harness import Harness, scenario
 from textual.app import App
 from textual.pilot import Pilot
 from textual.widgets import Static, Tree
-from tuikit import running, say, shows, type_line, until
+from tuikit import press, running, say, shows, type_line, until
 
 from tau import Compaction, Part, Prune, Stop, model_config, read_models
 from tau.tui import TauApp
@@ -54,12 +54,12 @@ def detail(app: App[None]) -> str:
 
 async def send(pilot: Pilot[None], app: TauApp, text: str, shown: str) -> None:
     await type_line(pilot, text)
-    await pilot.press("enter")
+    await press(pilot, "enter")
     await shows(pilot, app, shown)
 
 
 async def open_tree(pilot: Pilot[None], app: TauApp) -> None:
-    await pilot.press("ctrl+g")
+    await press(pilot, "ctrl+g")
     await until(pilot, lambda: bool(app.screen.query(Tree)))
     await until(pilot, lambda: app.screen.query_one(Tree).cursor_node is not None)
 
@@ -109,7 +109,7 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
             # A late refresh of the tree may put the highlight back on the cursor's node (the
             # marker) after a key press, under load: press again only while it is there.
             if highlighted(app).node.id == marker:
-                await pilot.press("up")
+                await press(pilot, "up")
             return highlighted(app).node.id == tip
 
         for _ in range(20):
@@ -122,10 +122,10 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         text = detail(app)
         assert f"derived from node {source}\nwalk before: 8 nodes, ≤1.0k tokens\n" in text
         assert "walk after: 6 nodes, ≤149 tokens\n" in text
-        await pilot.press("p")
+        await press(pilot, "p")
         await until(pilot, lambda: highlighted(app).node.id == source)
         assert f"node {source}  ·  by" in detail(app)
-        await pilot.press("p")  # the original has no source
+        await press(pilot, "p")  # the original has no source
         await pilot.pause(0.1)
         assert highlighted(app).node.id == source
     await h.close()

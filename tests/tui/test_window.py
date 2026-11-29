@@ -7,7 +7,7 @@ from pathlib import Path
 from fakes import FakeProvider
 from harness import Harness, scenario
 from textual.pilot import Pilot
-from tuikit import running, say, shows, type_line, until
+from tuikit import press, running, say, shows, type_line, until
 
 from tau import Body
 from tau.tui import TauApp
@@ -33,11 +33,11 @@ async def slide_back(pilot: Pilot[None], app: TauApp, turn: int) -> None:
     window scrolled to where the reader was looking: a press before that scroll lands finds the
     window still at its top and slides again, so each press waits for what the last one did."""
     chat = app.query_one("#chat-display")
-    await pilot.press("ctrl+up")
+    await press(pilot, "ctrl+up")
     await until(pilot, lambda: chat.scroll_y == 0)
-    await pilot.press("ctrl+up")
+    await press(pilot, "ctrl+up")
     await until(pilot, lambda: drawn(app.screen_text(), turn) and chat.scroll_y > 0)
-    await pilot.press("ctrl+up")
+    await press(pilot, "ctrl+up")
     await until(pilot, lambda: chat.scroll_y == 0)
 
 
@@ -79,9 +79,9 @@ async def test_scrolling_against_the_top_slides_the_window_back_one_turn(tmp_pat
         ]
         assert "⋯ 6 earlier nodes" in text
         assert "⋯ 2 later nodes" in text
-        await pilot.press("ctrl+down")  # at the bottom of the page the window slides forward
-        await pilot.press("ctrl+down")
-        await pilot.press("ctrl+down")
+        await press(pilot, "ctrl+down")  # at the bottom of the page the window slides forward
+        await press(pilot, "ctrl+down")
+        await press(pilot, "ctrl+down")
         await until(pilot, lambda: drawn(app.screen_text(), 7))
         assert "later nodes" not in app.screen_text()
     await h.close()
@@ -93,7 +93,7 @@ async def test_the_walk_is_unchanged_by_sliding(tmp_path: Path) -> None:
     before = h.nodes()
     async with running(h, tmp_path) as (app, pilot):
         for _ in range(3):
-            await pilot.press("ctrl+up")
+            await press(pilot, "ctrl+up")
         await until(pilot, lambda: drawn(app.screen_text(), 2))
     assert h.nodes() == before
     await h.close()
@@ -107,7 +107,7 @@ async def test_a_message_sent_while_slid_back_brings_the_window_to_the_tail(
     async with running(h, tmp_path) as (app, pilot):
         await slide_back(pilot, app, 3)
         await type_line(pilot, "and now")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[User] and now")
         await shows(pilot, app, "[Assistant] re 8")
         text = app.screen_text()
@@ -123,7 +123,7 @@ async def test_the_window_trims_its_head_as_turns_arrive(tmp_path: Path) -> None
         assert drawn(app.screen_text(), 1)
         assert "earlier" not in app.screen_text()
         await type_line(pilot, "turn 5")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "[Assistant] re 5")
         await until(pilot, lambda: "⋯ 4 earlier nodes" in app.screen_text())
         text = app.screen_text()

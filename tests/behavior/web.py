@@ -58,7 +58,13 @@ class Site:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={
+                "poll_interval": 0.01
+            },  # how long `shutdown` waits: the default is half a second
+            daemon=True,
+        )
 
     @property
     def url(self) -> str:
