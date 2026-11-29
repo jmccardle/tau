@@ -59,7 +59,8 @@ class NotTheAddress(ValueError):
 
 
 class Refused(OAuthError):
-    """The token endpoint answered an OAuth error; `code` is its `error`."""
+    """The authorization server answered an OAuth error (at its token or device endpoint, or in
+    the address it sent the browser back to); `code` is its `error`."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -375,14 +376,14 @@ def authorization_url(
 def code_of(pasted: str, state: str) -> str:
     """The authorization code in the address a browser was sent back to (the whole address, or
     what follows its `?`). `NotTheAddress` if it is not this sign-in's (no `code`, or another
-    `state`); `OAuthError` if it says the sign-in was refused."""
+    `state`); `Refused` if it says the sign-in was refused."""
     text = pasted.strip()
     found = parse_qs(urlsplit(text).query if "?" in text else text)
     given = found.get("state", [""])[0]
     if "error" in found and secrets.compare_digest(given.encode(), state.encode()):
         detail = found.get("error_description", [""])[0]
         why = f"{found['error'][0]}: {detail}" if detail else found["error"][0]
-        raise OAuthError(f"the sign-in was refused ({why:.200})")
+        raise Refused(found["error"][0][:80], f"the sign-in was refused ({why:.200})")
     code = found.get("code", [""])[0]
     if not code or not given:
         raise NotTheAddress("that is not the address the browser ended on: it holds no code")

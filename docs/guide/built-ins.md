@@ -957,6 +957,9 @@ token when it runs out. If the renewal fails for a reason other than the sign-in
 authorization server is down, say), the call's error says so and the sign-in is kept for the
 next try. `/mcp_logout tracker` forgets them. τ never opens a browser itself.
 
+If the server forgets the client τ registered there (some expire them), the next sign-in
+registers τ again by itself.
+
 If the server's sign-in does not register new clients by itself, register τ there by hand and name
 the client (`callbackPort` fixes the redirect address `http://127.0.0.1:PORT/callback` to the one
 you registered; `clientSecret` and `scope` are optional too):

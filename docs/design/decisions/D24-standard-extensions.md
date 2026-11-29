@@ -684,7 +684,11 @@ registered at that authorization server before (kept with the tokens, so its exa
 address is used again); else dynamic registration (RFC 7591) as a public native client. Client ID
 Metadata Documents, which the specification prefers, need an address τ serves a document at, and
 τ has none. A server that takes neither registration says so with the redirect address to
-register by hand.
+register by hand. A registration τ kept can die (it expired, or the server forgot it): an
+`invalid_client` from the device endpoint, the token endpoint or the browser's way back registers
+again, once, and the sign-in goes on (asking again if the browser was the way). `invalid_client`
+never means "no device codes". For a client the user configured it is their settings' error, and
+says so.
 
 **The token file.** `$TAU_HOME/mcp-auth.json`, mode 0600, written whole through a temporary file
 while τ holds an advisory lock on `mcp-auth.json.lock` beside it (`flock`; `msvcrt.locking` on

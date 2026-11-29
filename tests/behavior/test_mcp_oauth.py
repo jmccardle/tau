@@ -525,3 +525,58 @@ async def test_a_browser_s_idle_connection_does_not_hold_up_the_sign_in(tmp_path
     idle.close()
     await h.close()
     server.close()
+
+
+@scenario
+async def test_a_registration_the_server_forgot_is_made_again(tmp_path: Path) -> None:
+    server = OAuthMcp(device=True)
+    h = await start(tmp_path, server)
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    await asked(h, running)
+    server.approve()
+    assert await running == "signed in to MCP server web: 1 tools"
+    await h.run("mcp_logout", {"server": "web"})
+    server.forget()  # the registration expired there
+
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web"}))  # invalid_client
+    text = await asked(h, running)
+    assert f"the code {USER_CODE}" in text  # not the browser: the new client gets device codes
+    server.approve()
+    assert await running == "signed in to MCP server web: 1 tools"
+    old, new = server.clients
+    kept = json.loads((tmp_path / "mcp-auth.json").read_text())["servers"][server.url]
+    assert kept["registration"]["client_id"] == new != old
+    await h.close()
+
+    # through the browser, the token endpoint is where it is found
+    server.forget()
+    h = await start(tmp_path, server)
+    await h.run("mcp_logout", {"server": "web"})
+    running = asyncio.ensure_future(h.run("mcp_login", {"server": "web", "how": "browser"}))
+    first = await asked(h, running)
+    await asyncio.to_thread(arrive, browse(address_in(first)))
+    again = await asked(h, running)  # the new client's address, asked again
+    assert parse_qs(urlsplit(address_in(again)).query)["client_id"] == [server.clients[-1]]
+    await asyncio.to_thread(arrive, browse(address_in(again)))
+    assert await running == "signed in to MCP server web: 1 tools"
+    assert len(server.clients) == 3
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_configured_client_the_server_does_not_know_is_a_settings_error(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp(device=True)
+    server.forget("tau-here")
+    h = await start(tmp_path, server, oauth=McpOAuth(client_id="tau-here"))
+    with pytest.raises(CommandFailed) as refused:
+        await h.run("mcp_login")
+    assert str(refused.value) == (
+        'MCP server web: its authorization server does not know the client its "oauth" settings '
+        "name ('tau-here': its authorization server gave no device code (invalid_client))"
+    )
+    assert server.clients == []  # nothing registered in its place
+    await h.close()
+    server.close()

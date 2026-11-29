@@ -6,11 +6,12 @@ unless the request carries an access token in `valid`. The authorization server 
 metadata, registers clients, redirects `/authorize` straight back with a code (the person always
 approves; `deny` makes it refuse), checks PKCE, the redirect address and the `resource` at
 `/token`, rotates refresh tokens, and with `device=True` gives device codes that `approve`
-approves. `expire` drops every access token (a refresh still works); `revoke` the refresh tokens
-too. `failing` makes `/token` answer a refresh with that HTTP status (no OAuth error). `hold`
-holds the next refresh request, before it is looked at, from the moment `holding` is set until
-`release`: two τ racing to rotate one refresh token. `requests` records each request to
-the authorization server.
+approves. `forget` forgets the clients it registered (or the one named): `/device` and `/token`
+refuse them as `invalid_client` (`/authorize` still sends the browser back). `expire` drops
+every access token (a refresh still works); `revoke` the refresh tokens too. `failing` makes
+`/token` answer a refresh with that HTTP status (no OAuth error). `hold` holds the next refresh
+request, before it is looked at, from the moment `holding` is set until `release`: two τ racing
+to rotate one refresh token. `requests` records each request to the authorization server.
 """
 
 import base64
@@ -63,6 +64,8 @@ class OAuthMcp(HttpMcp):
         self.devices: dict[str, bool] = {}
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.failing: int | None = None
+        self.clients: list[str] = []
+        self.forgotten: set[str] = set()
         self.holding = threading.Event()
         self._hold = False
         self._released = threading.Event()
@@ -73,6 +76,9 @@ class OAuthMcp(HttpMcp):
     def approve(self) -> None:
         """Approve every device code given so far."""
         self.devices = dict.fromkeys(self.devices, True)
+
+    def forget(self, client: str | None = None) -> None:
+        self.forgotten |= {client} if client is not None else set(self.clients)
 
     def expire(self) -> None:
         self.valid.clear()
@@ -168,10 +174,14 @@ class OAuthMcp(HttpMcp):
         if path == "/register":
             body = json.loads(raw)
             self.requests.append(("register", body))
-            self._json(request, 201, {**body, "client_id": f"client-{next(self._ids)}"})
+            self.clients.append(f"client-{next(self._ids)}")
+            self._json(request, 201, {**body, "client_id": self.clients[-1]})
             return
         form = {k: v[0] for k, v in parse_qs(raw).items()}
         self.requests.append((path.removeprefix("/"), form))
+        if form.get("client_id") in self.forgotten:
+            self._json(request, 401, {"error": "invalid_client"})
+            return
         if path == "/device" and self.device:
             code = f"device-{next(self._ids)}"
             self.devices[code] = False

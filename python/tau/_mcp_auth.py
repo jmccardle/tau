@@ -64,7 +64,7 @@ _PRIVATE: Final = 0o600
 _TIMEOUT: Final = 30.0
 _READ: Final = 5.0  # how long the listener waits for a browser's request line
 _REQUEST_LINE: Final = 8192
-_NO_DEVICE: Final = ("unauthorized_client", "unsupported_grant_type", "invalid_client")
+_NO_DEVICE: Final = ("unauthorized_client", "unsupported_grant_type")
 _PAGE = (
     "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {length}\r\n"
     "Connection: close\r\nCache-Control: no-store\r\n\r\n"
@@ -262,24 +262,38 @@ class Bearer:
 
 class Loopback:
     """The redirect address on this machine, listening: `arrived` is the request target
-    (`/callback?code=...`) of the first request `take` accepts. `take` answers `None` for the
-    one it takes, or what to tell the browser is wrong with it. `close` closes the connections
-    still open too (a browser opens idle ones ahead of need), so it never waits for them."""
+    (`/callback?code=...`) of the first request with the `state` it `expect`s (a code, or the
+    authorization server's refusal); the browser is told what is wrong with any other. `close`
+    closes the connections still open too (a browser opens idle ones ahead of need), so it never
+    waits for them."""
 
-    def __init__(self, take: Callable[[str], str | None], name: str) -> None:
-        self._take = take
+    def __init__(self, name: str) -> None:
         self._name = name
+        self._state = ""
         self._server: asyncio.Server | None = None
         self._open: set[asyncio.StreamWriter] = set()
         self.arrived: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
+    def expect(self, state: str) -> None:
+        """Wait for a request with `state`, from now: a new `arrived`."""
+        self._state = state
+        self.arrived = asyncio.get_running_loop().create_future()
+
+    def _problem(self, target: str) -> str | None:
+        """What is wrong with the request target `target` (`None`: it is this sign-in's)."""
+        try:
+            oauth.code_of(target, self._state)
+        except oauth.NotTheAddress as e:
+            return str(e)
+        except OAuthError:
+            pass  # a refusal is this sign-in's answer: take it
+        return None
+
     @classmethod
-    async def open(
-        cls, port: int, take: Callable[[str], str | None], name: str
-    ) -> "tuple[Loopback | None, int]":
+    async def open(cls, port: int, name: str) -> "tuple[Loopback | None, int]":
         """Listen on 127.0.0.1 at `port` (0: any free one): the listener and its port. With a
         `port` that is taken there is no listener (`None`), and the address can still be pasted."""
-        listener = cls(take, name)
+        listener = cls(name)
         try:
             server = await asyncio.start_server(listener._serve, "127.0.0.1", port)
         except OSError as e:
@@ -300,7 +314,7 @@ class Loopback:
             if urlsplit(target).path != "/callback":
                 status, said = "404 Not Found", "Nothing is here."
             else:
-                problem = None if self.arrived.done() else self._take(target)
+                problem = None if self.arrived.done() else self._problem(target)
                 if problem is None:
                     status = "200 OK"
                     said = f"Return to τ: it finishes the sign-in to the MCP server {self._name}."
@@ -346,8 +360,10 @@ async def _through_browser(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
     endpoints: Endpoints,
     registration: Registration,
     listener: Loopback | None,
-    state: str,
 ) -> Tokens:
+    state = secrets.token_urlsafe(24)
+    if listener is not None:
+        listener.expect(state)
     verifier, code_challenge = oauth.pkce()
     url = oauth.authorization_url(endpoints, registration, state, code_challenge)
     text = (
@@ -406,18 +422,23 @@ def _port_of(redirect: str) -> int:
     return urlsplit(redirect).port or 0
 
 
+Source = Literal["configured", "kept", "registered"]
+"""Where the client τ signs in as came from: the user's settings, the token file, or a
+registration just now."""
+
+
 async def _client(
     http: httpx.AsyncClient, server: McpServer, endpoints: Endpoints, prior: Grant | None, port: int
-) -> Registration:
+) -> tuple[Registration, Source]:
     """The client to sign in as: the one the user configured, the one τ registered at this
     authorization server before, or a new registration."""
     redirect = f"http://127.0.0.1:{port}/callback"
     settings = server.oauth
     if settings is not None and settings.client_id is not None:
-        return Registration(settings.client_id, redirect, settings.client_secret)
+        return Registration(settings.client_id, redirect, settings.client_secret), "configured"
     if prior is not None and prior.endpoints.issuer == endpoints.issuer:
-        return prior.registration
-    return await oauth.register(http, endpoints, redirect)
+        return prior.registration, "kept"
+    return await oauth.register(http, endpoints, redirect), "registered"
 
 
 def _wanted_port(server: McpServer, prior: Grant | None) -> int:
@@ -441,26 +462,15 @@ async def sign_in(
     oauth.secure(server.url, "address")
     prior = store.get(server.url)
     settings = server.oauth
-    state = secrets.token_urlsafe(24)
-
-    def take(target: str) -> str | None:
-        try:
-            oauth.code_of(target, state)
-        except oauth.NotTheAddress as e:
-            return str(e)
-        except OAuthError:
-            pass  # a refusal is this sign-in's answer: take it
-        return None
-
-    listener, port = await Loopback.open(_wanted_port(server, prior), take, server.name)
+    listener, port = await Loopback.open(_wanted_port(server, prior), server.name)
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
             endpoints = await oauth.discover(
                 http, server.url, said, settings.scope if settings is not None else None
             )
-            registration = await _client(http, server, endpoints, prior, port)
-            tokens = await _tokens(
-                ask, http, server.name, endpoints, registration, listener, state, how
+            client = await _client(http, server, endpoints, prior, port)
+            registration, tokens = await _tokens_as(
+                ask, http, server.name, endpoints, client, listener, how
             )
     except httpx.HTTPError as e:
         raise OAuthError(f"the sign-in could not be finished ({type(e).__name__})") from None
@@ -472,6 +482,33 @@ async def sign_in(
     return grant
 
 
+async def _tokens_as(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
+    ask: Ask,
+    http: httpx.AsyncClient,
+    name: str,
+    endpoints: Endpoints,
+    client: tuple[Registration, Source],
+    listener: Loopback | None,
+    how: How,
+) -> tuple[Registration, Tokens]:
+    """`_tokens` as the `client`, and the client they were granted to. A client τ kept that the
+    authorization server no longer knows (`invalid_client`: it expired, or the server forgot it)
+    is registered again, once; one the user configured is their settings' error."""
+    registration, source = client
+    try:
+        return registration, await _tokens(ask, http, name, endpoints, registration, listener, how)
+    except oauth.Refused as e:
+        if e.code != "invalid_client" or source == "registered":
+            raise
+        if source == "configured":
+            raise OAuthError(
+                f'its authorization server does not know the client its "oauth" settings name '
+                f"({registration.client_id!r:.80}: {e})"
+            ) from None
+    again = await oauth.register(http, endpoints, registration.redirect)
+    return again, await _tokens(ask, http, name, endpoints, again, listener, how)
+
+
 async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
     ask: Ask,
     http: httpx.AsyncClient,
@@ -479,7 +516,6 @@ async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
     endpoints: Endpoints,
     registration: Registration,
     listener: Loopback | None,
-    state: str,
     how: How,
 ) -> Tokens:
     if how == "device" and endpoints.device is None:
@@ -495,4 +531,4 @@ async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
                 raise
         else:
             return await _with_device_code(ask, http, name, endpoints, registration, device)
-    return await _through_browser(ask, http, name, endpoints, registration, listener, state)
+    return await _through_browser(ask, http, name, endpoints, registration, listener)
