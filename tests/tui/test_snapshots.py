@@ -87,6 +87,32 @@ async def test_a_reply_with_thinking_and_a_tool(
 
 
 @scenario
+async def test_fold_marks_are_one_cell_wide_in_every_font(tmp_path: Path) -> None:
+    """`▶` is two cells wide in Noto Sans Mono, and cosmic-term then shifts the rest of the row:
+    the boxes of the transcript and the rows of the tree fold with `▸` and `▾`."""
+    calling = Reply([Part.Thinking("hm"), Part.Call("c1", "read", "{}")], Stop.Tools)
+    h = await start(
+        tmp_path,
+        provider=FakeProvider([calling, say("done")]),
+        tools=[FakeTool("read", "ok")],
+    )
+    async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
+        await type_line(pilot, "read it")
+        await pilot.press("enter")
+        await shows(pilot, app, "done")
+        transcript = app.export_screenshot()
+        await pilot.press("ctrl+g")
+        await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
+        tree = app.export_screenshot()
+    await h.close()
+    assert "▸" in transcript
+    assert "▾" in tree
+    for screen in (transcript, tree):
+        assert "▶" not in screen
+        assert "▼" not in screen
+
+
+@scenario
 async def test_a_question_waiting_for_an_answer(
     tmp_path: Path,
 ) -> None:
