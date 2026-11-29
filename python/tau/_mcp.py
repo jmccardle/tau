@@ -22,6 +22,14 @@ clients as an `error` notice, and its tools answer `Err` naming the exit until �
 that is cancelled (an abort) sends the server `notifications/cancelled`. `/mcp` lists the
 servers, their state and their tools.
 
+**Signing in** (D24 section 13; `_mcp_auth`, `_mcp_oauth`). An HTTP server that answers 401
+and has no `Authorization` in its `headers` is listed as needing authorization, and a `warning`
+says so. `/mcp_login SERVER` signs the person in with OAuth, asking through its cursor (a device
+code, or an address to open and, when the browser is not on τ's machine, the address it ends on
+to paste back), keeps the tokens in `$TAU_HOME/mcp-auth.json`, and starts the server: its tools
+are offered from the next sample. A later τ starts it with the kept tokens, renewing them when
+the server refuses them. `/mcp_logout SERVER` forgets the tokens and stops the server.
+
 A result's `text` blocks are the call's text; `image` blocks its images (D30); a `resource` with
 text adds that text; anything else is a line saying what was left out. A result with no text but
 `structuredContent` is that JSON. `isError` makes it an `Err`.
@@ -36,12 +44,24 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, Literal, cast
 
+from tau._commands import CommandFailed
 from tau._core import Image, Outcome
-from tau._handles import TreeHandle
-from tau._mcp_client import McpClient, McpError, McpExited, McpStartError, McpTool
-from tau._mcp_config import PROJECT_FILES, USER_FILE, McpConfigError, McpServer, servers
+from tau._events import NoticeLevel
+from tau._handles import Cursor, TreeHandle
+from tau._mcp_auth import FILE as AUTH_FILE
+from tau._mcp_auth import Bearer, SignInCancelled, TokenStore, sign_in
+from tau._mcp_client import McpClient, McpError, McpExited, McpSignIn, McpStartError, McpTool
+from tau._mcp_config import (
+    PROJECT_FILES,
+    USER_FILE,
+    McpConfigError,
+    McpOAuth,
+    McpServer,
+    servers,
+)
+from tau._mcp_oauth import Challenge, OAuthError
 from tau._protocols import Tool
 from tau._startup import LoadedConfig
 
@@ -52,7 +72,7 @@ CONFIG_VARIABLE = "TAU_MCP_CONFIG"
 """The environment variable naming more MCP files (separated by `os.pathsep`), nearest of all: for
 a program that starts τ with servers of its own (an editor's, through tau-acp)."""
 
-__all__ = ["Mcp", "McpConfigError", "McpServer", "McpStartError", "tau_name"]
+__all__ = ["Mcp", "McpConfigError", "McpOAuth", "McpServer", "McpStartError", "tau_name"]
 
 
 def tau_name(server: str, tool: str) -> str:
@@ -163,7 +183,9 @@ _MARGIN = 1.5  # what the extension's own start timeout leaves for stopping the 
 class Mcp:
     """The `mcp` built-in: the configured MCP servers' tools, while it is started. `warnings`
     are the files and servers its configuration skipped; `failed` the servers that did not
-    start, each with why (both filled by `start`, and told to clients when they connect)."""
+    start, each with why (both filled by `start`, and told to clients when they connect).
+    `auth_file` is the token file the sign-ins are kept in (`None`: in memory, for as long as
+    this object lives)."""
 
     name = NAME
 
@@ -174,6 +196,7 @@ class Mcp:
         *,
         warnings: Sequence[str] = (),
         start_timeout: float | None = None,
+        auth_file: Path | None = None,
     ) -> None:
         self.servers = tuple(servers)
         self.warnings = tuple(warnings)
@@ -184,7 +207,14 @@ class Mcp:
         self._listed: dict[str, list[McpTool]] = {}  # by server, as each lists them
         self._tools: dict[str, list[_ServerTool]] = {}
         self._tree: TreeHandle | None = None
-        self.commands = (self.mcp,)
+        self._store = TokenStore(auth_file)
+        self._bearers = {
+            s.name: Bearer(s.url, self._store)
+            for s in self.servers
+            if s.transport == "http" and not any(h.lower() == "authorization" for h in s.headers)
+        }
+        self._wants: dict[str, Challenge] = {}  # the servers that refused for want of a sign-in
+        self.commands = (self.mcp, self.mcp_login, self.mcp_logout)
 
     @classmethod
     def of(cls, loaded: LoadedConfig, cwd: Path) -> "Mcp":
@@ -206,7 +236,13 @@ class Mcp:
         found, skipped = servers(files, loaded.environ)
         warnings = [f"warning: {p} (skipped)" for p in [*problems, *skipped]]
         start = loaded.catalog.timeouts.get(NAME, (None, None))[0]
-        return cls(found, cwd, warnings=warnings, start_timeout=start)
+        return cls(
+            found,
+            cwd,
+            warnings=warnings,
+            start_timeout=start,
+            auth_file=loaded.home / AUTH_FILE,
+        )
 
     @property
     def tools(self) -> tuple[Tool, ...]:
@@ -234,25 +270,36 @@ class Mcp:
             why = _why_not(task, server, self._within)
             if why is None:
                 started.append(task.result())
+                continue
+            self.failed[server.name] = why
+            error = None if task.cancelled() else task.exception()
+            if isinstance(error, McpSignIn) and server.name in self._bearers:
+                # not broken: it waits for the person
+                self._wants[server.name] = error.challenge
+                self._report(f"{why}; τ starts without it", level="warning")
             else:
-                self.failed[server.name] = why
                 self._report(f"{why}; τ starts without it")
         self._clients = {client.name: client for client, _ in started}
         self._tools = _named(started, self._report)
         self._listed = {c.name: tools for c, tools in started}
         for client, _ in started:
-            client.on_change = lambda c=client: self._changed(c)
-            client.on_exit = self._exited
+            self._watch(client)
 
-    def _report(self, text: str) -> None:
-        """Say `text` on stderr now, and as an `error` notice to every client (one told during
+    def _watch(self, client: McpClient) -> None:
+        client.on_change = lambda: self._changed(client)
+        client.on_exit = self._exited
+
+    def _report(self, text: str, level: NoticeLevel = "error") -> None:
+        """Say `text` on stderr now, and as a notice of `level` to every client (one told during
         `start` reaches each client when it connects)."""
         print(f"tau: mcp: {text}", file=sys.stderr)
         if self._tree is not None:
-            self._tree.tell(text, level="error")
+            self._tree.tell(text, level=level)
 
     async def _start_one(self, server: McpServer) -> "_Started":
-        client = await McpClient.start(server, self._cwd, cancel_grace=_KILL_GRACE)
+        client = await McpClient.start(
+            server, self._cwd, cancel_grace=_KILL_GRACE, bearer=self._bearers.get(server.name)
+        )
         try:
             return client, await client.tools()
         except McpError as e:
@@ -302,6 +349,103 @@ class Mcp:
         self._listed = {}
         self._tools = {}
         await asyncio.gather(*(c.stop() for c in clients), return_exceptions=True)
+
+    async def _restart(self, server: McpServer) -> int:
+        """Start `server` (again), and offer its tools from the next sample: how many it has.
+        `McpStartError` if it does not start; it is then as a server that failed at the start."""
+        await self._drop(server.name)
+        try:
+            client, tools = await self._start_one(server)
+        except McpStartError as e:
+            self.failed[server.name] = str(e)
+            if isinstance(e, McpSignIn) and server.name in self._bearers:
+                self._wants[server.name] = e.challenge
+            raise
+        self.failed.pop(server.name, None)
+        self._wants.pop(server.name, None)
+        self._clients[server.name] = client
+        self._listed[server.name] = tools
+        self._watch(client)
+        self._assemble()
+        return len(self._tools.get(server.name, []))
+
+    async def _drop(self, name: str) -> None:
+        """Stop the server `name` if it runs; its tools are no longer offered."""
+        client = self._clients.pop(name, None)
+        self._listed.pop(name, None)
+        if client is not None:
+            await client.stop()
+            self._assemble()
+
+    def _assemble(self) -> None:
+        self._tools = _named(
+            [(self._clients[n], ts) for n, ts in sorted(self._listed.items())], self._report
+        )
+        if self._tree is not None:
+            self._tree.reassemble()
+
+    def _signs_in(self, name: str) -> McpServer:
+        """The server `name` (or, for `""`, the one server waiting for a sign-in), which must be
+        one a sign-in applies to; `CommandFailed` saying why it is not."""
+        if not name:
+            waiting = sorted(self._wants)
+            if len(waiting) != 1:
+                raise CommandFailed(
+                    "name the server: "
+                    + (", ".join(waiting) if waiting else "none is waiting for a sign-in")
+                )
+            name = waiting[0]
+        server = next((s for s in self.servers if s.name == name), None)
+        if server is None:
+            raise CommandFailed(f"no MCP server {name!r} is configured (/mcp lists them)")
+        if server.name not in self._bearers:
+            raise CommandFailed(
+                f"MCP server {name} takes no sign-in: "
+                + (
+                    "its `headers` set Authorization"
+                    if server.transport == "http"
+                    else "it is a stdio server"
+                )
+            )
+        return server
+
+    async def mcp_login(
+        self,
+        cursor: Cursor,
+        server: Annotated[str, "the server's name; none: the one that needs a sign-in"] = "",
+        how: Annotated[
+            Literal["auto", "device", "browser"],
+            "a device code, the browser, or whichever the server offers",
+        ] = "auto",
+    ) -> str:
+        """Sign in to an MCP server with OAuth, and start it."""
+        found = self._signs_in(server)
+        try:
+            await sign_in(cursor.ask, found, self._store, self._wants.get(found.name), how)
+        except SignInCancelled:
+            raise CommandFailed(f"the sign-in to MCP server {found.name} was cancelled") from None
+        except OAuthError as e:
+            raise CommandFailed(f"MCP server {found.name}: {e}") from None
+        try:
+            count = await self._restart(found)
+        except McpStartError as e:
+            raise CommandFailed(f"signed in, but {e}") from None
+        return f"signed in to MCP server {found.name}: {count} tools"
+
+    async def mcp_logout(self, server: Annotated[str, "the server's name"]) -> str:
+        """Forget the sign-in to an MCP server, and stop it."""
+        found = self._signs_in(server)
+        try:
+            had = self._store.sign_out(found.url)
+        except OAuthError as e:
+            raise CommandFailed(f"MCP server {found.name}: {e}") from None
+        await self._drop(found.name)
+        self.failed[found.name] = f"MCP server {found.name}: signed out (/mcp_login {found.name})"
+        return (
+            f"signed out of MCP server {found.name}"
+            if had
+            else f"MCP server {found.name} had no sign-in"
+        )
 
     def mcp(self) -> str:
         """List the MCP servers, whether each runs, and their tools."""

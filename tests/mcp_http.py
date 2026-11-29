@@ -34,6 +34,9 @@ class HttpMcp:
             def do_POST(self) -> None:
                 owner.post(self)
 
+            def do_GET(self) -> None:
+                owner.get(self)
+
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/mcp"
         self._thread = threading.Thread(
@@ -44,6 +47,11 @@ class HttpMcp:
             daemon=True,
         )
         self._thread.start()
+
+    def get(self, request: BaseHTTPRequestHandler) -> None:
+        request.send_response(404)
+        request.send_header("Content-Length", "0")
+        request.end_headers()
 
     def post(self, request: BaseHTTPRequestHandler) -> None:
         body = json.loads(request.rfile.read(int(request.headers["Content-Length"])))
