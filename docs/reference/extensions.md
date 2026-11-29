@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -924,6 +924,8 @@ class Mcp
 The `mcp` built-in: the configured MCP servers' tools, while it is started. `warnings`
 are the files and servers its configuration skipped; `failed` the servers that did not
 start, each with why (both filled by `start`, and told to clients when they connect).
+`auth_file` is the token file the sign-ins are kept in (`None`: in memory, for as long as
+this object lives).
 
 ### Mcp.__init__
 
@@ -935,6 +937,7 @@ def __init__(
     *,
     warnings: Sequence[str] = (),
     start_timeout: float | None = None,
+    auth_file: Path | None = None,
 ) -> None
 ```
 
@@ -978,6 +981,27 @@ async def stop(self) -> None
 
 Stop every server.
 
+### Mcp.mcp_login
+
+```python
+async def mcp_login(
+    self,
+    cursor: Cursor,
+    server: Annotated[str, "the server's name; none: the one that needs a sign-in"] = '',
+    how: Annotated[Literal['auto', 'device', 'browser'], 'a device code, the browser, or whichever the server offers'] = 'auto',
+) -> str
+```
+
+Sign in to an MCP server with OAuth, and start it.
+
+### Mcp.mcp_logout
+
+```python
+async def mcp_logout(self, server: Annotated[str, "the server's name"]) -> str
+```
+
+Forget the sign-in to an MCP server, and stop it.
+
 ### Mcp.mcp
 
 ```python
@@ -995,6 +1019,23 @@ class McpConfigError(ValueError)
 An MCP file or server that cannot be used: the message names the file and the
 server (several lines when several are wrong).
 
+## McpOAuth
+
+```python
+@dataclass(frozen=True)
+class McpOAuth
+    client_id: str | None = None
+    client_secret: str | None = field(default=None, repr=False)
+    callback_port: int | None = None
+    scope: str | None = None
+```
+
+An HTTP server's `oauth` settings: the OAuth client the user registered for τ at the
+server's authorization server (`client_id`, and `client_secret` if it has one, left out of the
+repr), the port on this machine its redirect address `http://127.0.0.1:PORT/callback` names
+(`callback_port`; `None`: any free port), and the `scope` to ask for instead of what the
+server names. Each is optional: with no `client_id`, τ registers itself.
+
 ## McpServer
 
 ```python
@@ -1008,12 +1049,14 @@ class McpServer
     env: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     url: str = ''
     headers: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
+    oauth: McpOAuth | None = None
 ```
 
 One server to start: its `name` (the `mcp__NAME__` of its tools), the file it is from
 (`origin`), its `transport`, and for stdio the `command`, `args` and `env` (its environment,
-over the few variables it inherits from τ's), for HTTP the `url` and `headers`. `${VAR}`s
-are replaced. `env` and `headers` are left out of its repr: they may hold a token.
+over the few variables it inherits from τ's), for HTTP the `url`, `headers` and `oauth`
+(`None`: no settings; signing in still works). `${VAR}`s are replaced. `env` and `headers`
+are left out of its repr: they may hold a token.
 
 ### McpServer.shown
 

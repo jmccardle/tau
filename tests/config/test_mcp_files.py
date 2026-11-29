@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from world import World, loaded, tau, trust
 
-from tau import Mcp, McpConfigError, McpServer, UntrustedProject, load_config
+from tau import Mcp, McpConfigError, McpOAuth, McpServer, UntrustedProject, load_config
 
 PROJECTS = pytest.mark.skipif(
     sys.platform == "win32",
@@ -300,3 +300,37 @@ def test_a_stdio_server_gets_only_the_minimal_environment_and_its_env(
     assert got["GITHUB_TOKEN"] == "passed-on-purpose"
     assert got["PATH"] == os.environ["PATH"]
     assert got["HOME"] == world.environ["HOME"]
+
+
+def test_an_http_servers_oauth_settings(world: World) -> None:
+    write(
+        world.tau / "mcp.json",
+        {
+            "plain": {"url": "https://a.example/mcp"},
+            "mine": {
+                "url": "https://b.example/mcp",
+                "oauth": {
+                    "clientId": "tau-${USER_ID:-7}",
+                    "clientSecret": "${OAUTH_SECRET:-s3cret}",
+                    "callbackPort": 8765,
+                    "scope": "read write",
+                },
+            },
+            "port": {"url": "https://c.example/mcp", "oauth": {"callbackPort": 70000}},
+            "secret": {"url": "https://d.example/mcp", "oauth": {"clientSecret": "x"}},
+            "shape": {"url": "https://e.example/mcp", "oauth": "yes"},
+        },
+    )
+    made = built(world)
+    mine, plain = made.servers
+    assert plain.oauth is None
+    assert mine.oauth == McpOAuth("tau-7", "s3cret", 8765, "read write")
+    assert "s3cret" not in repr(mine)
+    file = world.tau / "mcp.json"
+    assert list(made.warnings) == [
+        f"warning: {file}: MCP server 'port': oauth's 'callbackPort' must be a port, 1 to 65535"
+        " (skipped)",
+        f"warning: {file}: MCP server 'secret': oauth's 'clientSecret' needs its 'clientId'"
+        " (skipped)",
+        f"warning: {file}: MCP server 'shape': 'oauth' must be an object (skipped)",
+    ]
