@@ -62,6 +62,7 @@ Ask = Callable[[str, object], Awaitable[Any]]
 """A handle's `ask`: the question's text and the type of its answer."""
 _PRIVATE: Final = 0o600
 _TIMEOUT: Final = 30.0
+_READ: Final = 5.0  # how long the listener waits for a browser's request line
 _REQUEST_LINE: Final = 8192
 _NO_DEVICE: Final = ("unauthorized_client", "unsupported_grant_type", "invalid_client")
 _PAGE = (
@@ -262,12 +263,14 @@ class Bearer:
 class Loopback:
     """The redirect address on this machine, listening: `arrived` is the request target
     (`/callback?code=...`) of the first request `take` accepts. `take` answers `None` for the
-    one it takes, or what to tell the browser is wrong with it."""
+    one it takes, or what to tell the browser is wrong with it. `close` closes the connections
+    still open too (a browser opens idle ones ahead of need), so it never waits for them."""
 
     def __init__(self, take: Callable[[str], str | None], name: str) -> None:
         self._take = take
         self._name = name
         self._server: asyncio.Server | None = None
+        self._open: set[asyncio.StreamWriter] = set()
         self.arrived: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
     @classmethod
@@ -287,8 +290,11 @@ class Loopback:
         return listener, cast("int", server.sockets[0].getsockname()[1])
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._open.add(writer)
         try:
-            line = await asyncio.wait_for(reader.readline(), _TIMEOUT)
+            line = await asyncio.wait_for(reader.readline(), _READ)
+            if not line:
+                return  # closed before it asked anything
             words = line[:_REQUEST_LINE].decode("latin-1").split()
             target = words[1] if len(words) > 1 and words[0] == "GET" else ""
             if urlsplit(target).path != "/callback":
@@ -308,12 +314,15 @@ class Loopback:
         except (OSError, TimeoutError):
             pass
         finally:
+            self._open.discard(writer)
             writer.close()
 
     async def close(self) -> None:
-        """Stop listening."""
+        """Stop listening, and close the connections still open."""
         if self._server is not None:
             self._server.close()
+            for writer in list(self._open):
+                writer.close()
             await self._server.wait_closed()
 
 

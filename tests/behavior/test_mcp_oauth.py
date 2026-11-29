@@ -8,7 +8,9 @@ import json
 import re
 import stat
 import sys
+import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fakes import FakeProvider, Reply
@@ -505,3 +507,21 @@ async def test_two_sign_ins_at_once_both_keep_their_tokens(tmp_path: Path) -> No
         await h.close()
     one.close()
     two.close()
+
+
+@scenario
+async def test_a_browser_s_idle_connection_does_not_hold_up_the_sign_in(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await start(tmp_path, server)
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    text = await asked(h)
+    redirect = parse_qs(urlsplit(address_in(text)).query)["redirect_uri"][0]
+    # a browser's preconnect: open, and never a byte sent
+    _, idle = await asyncio.open_connection("127.0.0.1", urlsplit(redirect).port)
+    await asyncio.to_thread(arrive, browse(address_in(text)))
+    began = time.monotonic()
+    assert await running == "signed in to MCP server web: 1 tools"
+    assert time.monotonic() - began < 3  # the listener waited 30 s for it before
+    idle.close()
+    await h.close()
+    server.close()

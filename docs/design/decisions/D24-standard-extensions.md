@@ -647,6 +647,10 @@ and the question carries everything.
 | elsewhere (SSH, web client, remote editor) | the same redirect cannot be opened there, but the browser shows it; the person pastes that address as the question's answer |
 | anywhere, and the server offers device codes | the question shows an address and a code (RFC 8628); τ polls, and withdraws the question on approval |
 
+The listener waits 5 seconds for a connection's request line, and when the sign-in ends it closes
+the connections still open (a browser opens idle ones ahead of need), so it never holds the
+sign-in up.
+
 A pasted answer must be the address (or its query) with this sign-in's `state`: a bare code, or
 an address from another sign-in, is refused and the question asked again, saying why. `auto` (the
 default) takes a device code where the authorization server's metadata offers the endpoint, since
