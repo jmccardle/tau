@@ -7,7 +7,8 @@ sent the token of another address) the authorization server found for it, the cl
 there, and the tokens. It is read again at each use, so several τ share one sign-in, and written
 whole through a temporary file. Signing out forgets the tokens and keeps the client.
 
-**A request's token** (`Bearer`): the stored access token, as `Authorization: Bearer`. When the
+**A request's token** (`Bearer`): the stored access token, as `Authorization: Bearer`, and only to
+an `https` address or one on this machine (no sign-in starts for any other). When the
 server answers 401, `renew` trades the refresh token for new ones (or finds the ones another τ
 already got) and the request is sent once more; with none it can use, the server needs a
 sign-in. A server whose `headers` set `Authorization` has no `Bearer`: the user's token is sent
@@ -176,9 +177,12 @@ class Bearer:
 
     def token(self) -> str | None:
         """The access token to send (`None`: not signed in); `OAuthError` if the token file
-        cannot be used."""
+        cannot be used, or the server's address is plain http to another machine."""
         grant = self._store.get(self.url)
-        return grant.tokens.access if grant is not None and grant.tokens is not None else None
+        if grant is None or grant.tokens is None:
+            return None
+        oauth.secure(self.url, "address")
+        return grant.tokens.access
 
     async def renew(self, used: str | None) -> bool:
         """The server refused the token `used`: whether there is another to try now, one that a
@@ -369,8 +373,10 @@ async def sign_in(
     ask: Ask, server: McpServer, store: TokenStore, said: Challenge | None, how: How = "auto"
 ) -> Grant:
     """Sign the person `ask` reaches in to `server` (which refused with `said`, if it did), and
-    keep the tokens in `store`. `OAuthError` saying what failed; `SignInCancelled` if they
+    keep the tokens in `store`. `OAuthError` saying what failed (first, before any request, a
+    server whose address is plain http to another machine); `SignInCancelled` if they
     declined."""
+    oauth.secure(server.url, "address")
     prior = store.get(server.url)
     settings = server.oauth
     state = secrets.token_urlsafe(24)

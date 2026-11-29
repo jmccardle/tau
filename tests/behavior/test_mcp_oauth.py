@@ -389,3 +389,45 @@ async def test_a_server_no_sign_in_applies_to_is_refused_by_name(tmp_path: Path)
         await h.run("mcp_login")
     await h.close()
     server.close()
+
+
+@scenario
+async def test_a_server_at_plain_http_on_another_machine_is_never_signed_in_to(
+    tmp_path: Path,
+) -> None:
+    # 0.0.0.0 is not this machine's name, and its port 1 refuses at once: nothing is listening
+    elsewhere = McpServer("web", "test", "http", url="http://0.0.0.0:1/mcp")
+    h = await Harness.create(
+        tmp_path / "s",
+        provider=FakeProvider([DONE]),
+        extensions=[Mcp([elsewhere], tmp_path, auth_file=tmp_path / "mcp-auth.json")],
+    )
+    await h.settle()
+    with pytest.raises(CommandFailed) as refused:
+        await h.run("mcp_login", {"server": "web"})
+    assert str(refused.value) == (
+        "MCP server web: its address is not https (http://0.0.0.0:1/mcp); τ sends a sign-in or "
+        "a token over plain http only on this machine, since on a network anyone on the way "
+        "can read it"
+    )
+    assert (await h.view()).questions == ()
+    assert not (tmp_path / "mcp-auth.json").exists()
+    await h.close()
+
+    # tokens kept for it anyway (written by hand) are never sent: the start fails saying why
+    issuer = "https://as.example"
+    kept = {
+        "endpoints": {"issuer": issuer, "token": f"{issuer}/token", "resource": elsewhere.url},
+        "registration": {"client_id": "c", "redirect": "http://127.0.0.1:1/callback"},
+        "tokens": {"access": "secret"},
+    }
+    (tmp_path / "mcp-auth.json").write_text(json.dumps({"servers": {elsewhere.url: kept}}))
+    h = await Harness.create(
+        tmp_path / "s2",
+        provider=FakeProvider([DONE]),
+        extensions=[Mcp([elsewhere], tmp_path, auth_file=tmp_path / "mcp-auth.json")],
+    )
+    await h.settle()
+    (notice,) = h.notice_events()
+    assert "its address is not https (http://0.0.0.0:1/mcp)" in notice.text
+    await h.close()

@@ -964,6 +964,9 @@ you registered; `clientSecret` and `scope` are optional too):
     "oauth": { "clientId": "tau-at-tracker", "callbackPort": 8765 } } } }
 ```
 
+τ signs in only to a server whose address is `https`, or plain `http` on your own machine
+(`localhost`, `127.0.0.1`): a token sent over plain http on a network can be read on the way.
+
 A server whose `headers` set `Authorization` is never signed in to: the token you wrote is sent,
 and a server that refuses it is an error saying so.
 

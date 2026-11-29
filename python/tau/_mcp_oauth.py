@@ -11,7 +11,8 @@ server's path, names its authorization server; a server that publishes none is i
 (the 2025-03-26 specification). The authorization server's metadata (RFC 8414, or OpenID
 Connect discovery) names its endpoints. Refused: metadata whose `resource` is not the server's
 address or an address above it, metadata whose `issuer` is not the one asked for, and any
-endpoint that is not `https` (plain `http` only on this machine).
+endpoint that is not `https` (plain `http` only on this machine). The MCP server's own address
+is held to the same (`secure`): a token is never sent to it in the clear.
 
 **The client.** `register` is dynamic client registration (RFC 7591), as a public client (no
 secret) with one redirect address on this machine. A client the user registered themselves comes
@@ -154,7 +155,10 @@ def secure(url: object, what: str) -> str:
     if parts is None or not parts.hostname or parts.scheme not in ("http", "https"):
         raise OAuthError(f"its {what} is not an http(s) address ({url!r:.120})")
     if parts.scheme == "http" and parts.hostname not in _LOCAL:
-        raise OAuthError(f"its {what} is not https ({url:.120})")
+        raise OAuthError(
+            f"its {what} is not https ({url:.120}); τ sends a sign-in or a token over plain "
+            "http only on this machine, since on a network anyone on the way can read it"
+        )
     return cast("str", url)
 
 

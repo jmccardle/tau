@@ -670,7 +670,9 @@ authorization code with PKCE S256 (refused if the metadata does not list S256, a
 specification requires); `resource` (RFC 8707) on every request; scope from the user's setting,
 else the challenge, else the metadata. Refused with the reason: metadata for another resource,
 an `issuer` that is not the one asked, any endpoint that is not `https` (`http` only on this
-machine).
+machine). The MCP server's own address is held to the same rule: `/mcp_login` refuses a server at
+plain `http` on another machine before any request, saying why, and a token kept for one is never
+sent (its start fails saying the same), since a bearer token in the clear is anyone's on the way.
 
 **The client τ is.** In order: the one the user registered (`"oauth": {"clientId", "clientSecret",
 "callbackPort", "scope"}` on the server, Claude Code's keys, `${VAR}` replaced); the one τ
