@@ -688,7 +688,11 @@ keyed by the server's **address**, never its name: a project's `.mcp.json` canno
 address it was granted for (httpx follows no redirects). It holds the endpoints, the client and
 the tokens, so a renewal needs no discovery. It is read again at each use: several τ share one
 sign-in, and a τ whose token was refused looks for one another τ already renewed before it spends
-the refresh token. `/mcp_logout NAME` forgets the tokens, keeps the client, and stops the server.
+the refresh token. Only `invalid_grant` from the refresh means the sign-in is gone, and even then
+the file is read once more first: a refresh token another τ rotated a moment earlier is refused
+the same way, and its new tokens are taken. Any other failure (the authorization server
+unreachable, an HTTP error, another OAuth error) is the call's error, naming it, and the tokens
+are kept for the next try. `/mcp_logout NAME` forgets the tokens, keeps the client, and stops the server.
 Not the OS keyring: τ has no dependency for one, and `TAU_HOME` already holds the user's secrets
 by reference; a keyring is a later choice behind the same `TokenStore`.
 

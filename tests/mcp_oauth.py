@@ -7,13 +7,17 @@ metadata, registers clients, redirects `/authorize` straight back with a code (t
 approves; `deny` makes it refuse), checks PKCE, the redirect address and the `resource` at
 `/token`, rotates refresh tokens, and with `device=True` gives device codes that `approve`
 approves. `expire` drops every access token (a refresh still works); `revoke` the refresh tokens
-too. `requests` records each request to the authorization server.
+too. `failing` makes `/token` answer a refresh with that HTTP status (no OAuth error). `hold`
+holds the next refresh request, before it is looked at, from the moment `holding` is set until
+`release`: two τ racing to rotate one refresh token. `requests` records each request to
+the authorization server.
 """
 
 import base64
 import hashlib
 import itertools
 import json
+import threading
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -58,6 +62,10 @@ class OAuthMcp(HttpMcp):
         self.codes: dict[str, dict[str, str]] = {}
         self.devices: dict[str, bool] = {}
         self.requests: list[tuple[str, dict[str, Any]]] = []
+        self.failing: int | None = None
+        self.holding = threading.Event()
+        self._hold = False
+        self._released = threading.Event()
         self._ids = itertools.count(1)
 
     # The person's part
@@ -72,6 +80,14 @@ class OAuthMcp(HttpMcp):
     def revoke(self) -> None:
         self.valid.clear()
         self.refresh.clear()
+
+    def hold(self) -> None:
+        self._hold = True
+        self.holding.clear()
+        self._released.clear()
+
+    def release(self) -> None:
+        self._released.set()
 
     # The MCP endpoint
 
@@ -173,13 +189,24 @@ class OAuthMcp(HttpMcp):
                 },
             )
         elif path == "/token":
-            problem = self._grant(form)
-            if problem is None:
-                self._json(request, 200, self._issue())
-            else:
-                self._json(request, 400, {"error": problem})
+            self._token(request, form)
         else:
             self._json(request, 404, {"error": "not_found"})
+
+    def _token(self, request: BaseHTTPRequestHandler, form: dict[str, str]) -> None:
+        refreshing = form.get("grant_type") == "refresh_token"
+        if refreshing and self.failing is not None:
+            self._json(request, self.failing, {})
+            return
+        if refreshing and self._hold:
+            self._hold = False
+            self.holding.set()
+            self._released.wait(10)
+        problem = self._grant(form)
+        if problem is None:
+            self._json(request, 200, self._issue())
+        else:
+            self._json(request, 400, {"error": problem})
 
     def _grant(self, form: dict[str, str]) -> str | None:
         """Why the token request is refused (`None`: it is granted)."""

@@ -186,8 +186,9 @@ class Bearer:
 
     async def renew(self, used: str | None) -> bool:
         """The server refused the token `used`: whether there is another to try now, one that a
-        refresh got or that another τ already stored. `OAuthError` if the authorization server
-        cannot be reached."""
+        refresh got or that another τ already stored (before the refresh, or after it was
+        refused as `invalid_grant`, which is what another τ's rotation of it looks like).
+        `OAuthError` if the refresh failed any other way: the tokens are kept."""
         async with self._renewing:
             grant = self._store.get(self.url)
             if grant is None or grant.tokens is None:
@@ -201,7 +202,8 @@ class Bearer:
                     http, grant.endpoints, grant.registration, grant.tokens.refresh
                 )
             if tokens is None:
-                return False
+                now = self._store.get(self.url)
+                return now is not None and now.tokens is not None and now.tokens != grant.tokens
             self._store.put(self.url, dataclasses.replace(grant, tokens=tokens))
             return True
 

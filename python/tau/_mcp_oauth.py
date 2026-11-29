@@ -453,15 +453,19 @@ async def redeem(
 async def renew(
     http: httpx.AsyncClient, endpoints: Endpoints, registration: Registration, refresh: str
 ) -> Tokens | None:
-    """Trade a refresh token for new tokens; `None` if the server no longer takes it (the person
-    must sign in again). A server that gives no new refresh token keeps the old one."""
+    """Trade a refresh token for new tokens; `None` if the server says the token is no longer
+    good (`invalid_grant`: the person must sign in again, unless another τ already renewed).
+    `OAuthError` for any other failure (unreachable, an HTTP error, another OAuth error), which
+    leaves the sign-in as it is. A server that gives no new refresh token keeps the old one."""
     form = {"grant_type": "refresh_token", "refresh_token": refresh}
     if endpoints.scope:
         form["scope"] = endpoints.scope
     try:
         tokens = await _grant(http, endpoints, registration, form)
-    except Refused:
-        return None
+    except Refused as e:
+        if e.code == "invalid_grant":
+            return None
+        raise OAuthError(f"the sign-in could not be renewed: {e}") from None
     return tokens if tokens.refresh else Tokens(tokens.access, refresh, tokens.scope)
 
 

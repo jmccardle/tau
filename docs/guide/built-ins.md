@@ -953,7 +953,9 @@ tau: mcp: MCP server tracker: https://mcp.tracker.example/mcp needs authorizatio
 Declining the question (Esc) cancels. The server's tools are offered from the model's next
 request; there is no restart. The tokens are kept in `$TAU_HOME/mcp-auth.json`, which only you can
 read, under the server's address, so the next τ starts the server without asking, and renews the
-token when it runs out. `/mcp_logout tracker` forgets them. τ never opens a browser itself.
+token when it runs out. If the renewal fails for a reason other than the sign-in being gone (the
+authorization server is down, say), the call's error says so and the sign-in is kept for the
+next try. `/mcp_logout tracker` forgets them. τ never opens a browser itself.
 
 If the server's sign-in does not register new clients by itself, register τ there by hand and name
 the client (`callbackPort` fixes the redirect address `http://127.0.0.1:PORT/callback` to the one

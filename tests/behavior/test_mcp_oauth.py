@@ -431,3 +431,56 @@ async def test_a_server_at_plain_http_on_another_machine_is_never_signed_in_to(
     (notice,) = h.notice_events()
     assert "its address is not https (http://0.0.0.0:1/mcp)" in notice.text
     await h.close()
+
+
+def kept_tokens(tmp_path: Path, server: OAuthMcp) -> dict[str, object]:
+    return json.loads((tmp_path / "mcp-auth.json").read_text())["servers"][server.url]["tokens"]
+
+
+@scenario
+async def test_a_renewal_that_fails_says_why_and_keeps_the_sign_in(tmp_path: Path) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server, ECHO, DONE, ECHO)
+    before = kept_tokens(tmp_path, server)
+    server.expire()
+    server.failing = 503  # the authorization server is down, not refusing the sign-in
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Err(
+        "MCP server web: the sign-in could not be renewed: its authorization server refused "
+        "(HTTP 503)"
+    )
+    assert kept_tokens(tmp_path, server) == before
+
+    server.failing = None  # back up: the same refresh token renews it
+    await h.send("again")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("http: hi")
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_refresh_token_another_tau_rotated_first_is_taken_from_the_file(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp()
+    first = await signed_in(tmp_path, server, ECHO)
+    second = await start(tmp_path, server, ECHO)  # the same token file
+    await second.settle()
+    server.expire()
+    server.hold()
+    await second.send("go")  # it reads the file, then sends the refresh token: held
+    assert await asyncio.to_thread(server.holding.wait, 10)
+    await first.send("go")  # renews with the same refresh token, and rotates it
+    await first.settle()
+    assert outcome_of(first) == Outcome.Ok("http: hi")
+    server.release()
+    await second.settle()  # its refresh is invalid_grant now: it takes what the first one wrote
+    assert outcome_of(second) == Outcome.Ok("http: hi")
+    refreshes = [s for kind, s in server.requests if s.get("grant_type") == "refresh_token"]
+    assert len(refreshes) == 2
+    assert refreshes[0]["refresh_token"] == refreshes[1]["refresh_token"]
+    await first.close()
+    await second.close()
+    server.close()
