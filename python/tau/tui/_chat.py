@@ -117,7 +117,16 @@ class QuietCollapsible(Collapsible):
     would drag a reader who is deliberately reading history. The scroll is dropped and the
     state-keeping lines kept. The messages still post, so anything that wants to react to a fold
     can; the transcript decides where it scrolls.
+
+    Its fold marks are `▸` and `▾`, not Textual's `▶` and `▼`: some monospace fonts (Noto Sans
+    Mono, COSMIC's default) draw `▶` two cells wide, and a terminal that places a row's cells by
+    its glyphs (cosmic-term) then shifts the rest of the row a cell to the right.
     """
+
+    def __init__(self, *children: Widget, title: str, collapsed: bool = True) -> None:
+        super().__init__(
+            *children, title=title, collapsed=collapsed, collapsed_symbol="▸", expanded_symbol="▾"
+        )
 
     def _watch_collapsed(self, collapsed: bool) -> None:
         self._update_collapsed(collapsed)
@@ -236,7 +245,7 @@ class ToolBox(QuietCollapsible):
 
     def set_result(self, text: str, *, error: bool = False, interrupted: bool = False) -> None:
         """Fold the call's outcome in: `text` is what the tool returned or why it failed."""
-        mark = "⊘" if interrupted else "✗" if error else "✓"
+        mark = "◌" if interrupted else "✗" if error else "✓"
         self.title = _plain(f"{mark} {self._summary}")
         self._write_result_body(self._fenced(text))
         self.has_result = True

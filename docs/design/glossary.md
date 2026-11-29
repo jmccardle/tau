@@ -2069,7 +2069,7 @@ cancels a hook, so this is how a hook learns to stop waiting; the cursor waited 
 ### copy and derived marks (tree screen)
 `tau.tui` tree screen · D23, D24 M1 · new (8E-3)
 
-`⧉` after a derived node's text, `≡ (copy of N)` after a copy. The detail pane says `copied from
+`≈` after a derived node's text, `≡ (copy of N)` after a copy. The detail pane says `copied from
 node N` or `derived from node N` above `walk before: X nodes, about Y tokens` and `walk after:
 ...` (the walk to the source and the walk to this node), and `p` highlights the source node.
 
@@ -2451,7 +2451,7 @@ editor.
 Ctrl+G. A full-size modal: the tree on the left, the highlighted node whole on the right with the
 walk length of the viewed cursor in nodes and approximate tokens (characters ÷ 4, D24's estimate).
 It draws a **spine** and **stubs** (below) from a `TreePlan`; a row shows the type tag and text,
-and the cursors at it: an open one `◀ 1 scout` (the viewed one `◀ [0] main`; `…` while it works, `?`
+and the cursors at it: an open one `◂ 1 scout` (the viewed one `◂ [0] main`; `…` while it works, `?`
 while a question is open), a closed one dimmed `○ 2 compaction:1` (from `CursorGone` and the labels
 that stay as restart records). A turn is one row (`user: text  +14 · 6 calls`) and folds; the rows
 of a folded turn or stub have no widgets until it is unfolded. The path to the highlighted node is

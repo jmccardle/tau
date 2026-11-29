@@ -8,13 +8,13 @@ commit is a write under `at` plus the move onto it, one record.
 ```
  reject a reply: go to its parent, then step
  k0 ─ s ─ u1 ─ a1           go to u1, Session.step       k0 ─ s ─ u1 ─ a1
-                            the sample commits a1'                  └ a1' ◀ A.at
+                            the sample commits a1'                  └ a1' ◂ A.at
 
  a branch across a config change: go to b2
  k0 Config(big)
  └ u1
-   ├ a1 ─ k1 Config(cheap) ─ u2      ◀ A.at before
-   └ b1 ─ b2                         ◀ A.at after
+   ├ a1 ─ k1 Config(cheap) ─ u2      ◂ A.at before
+   └ b1 ─ b2                         ◂ A.at after
  LCA(u2, b2) = u1;  config_at(b2) = big, nothing restated (D5)
  the go-to turned auto-step off: A runs pre_step, post_step, and waits
 ```
@@ -25,7 +25,7 @@ commit is a write under `at` plus the move onto it, one record.
  u1
  └ a1 [c3, c5], stop Tools
    ├ r1  Results          the first run
-   └ r1' Results          go to a1, then Session.step   ◀ A.at
+   └ r1' Results          go to a1, then Session.step   ◂ A.at
 
  two cursors at a1, both stepped: each runs the batch and writes its own
  Results (Q13). "Run once" is an extension's, through the scratchpad.
@@ -38,7 +38,7 @@ A frontend that wants to look at a batch without re-running it goes to its
 
 ```
  k0 Config(big)                               the first root
- └ s ─ u1 ─ a1 ◀ A.at
+ └ s ─ u1 ─ a1 ◂ A.at
         ├ n1 Custom(note) by extension        side node: on no cursor's walk
         └ e1 Custom(sample_error) by core     a failed sample, appended without a move
  d0 Config(cheap)                             a detached root: one-off work

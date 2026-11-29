@@ -25,7 +25,11 @@ class ZoneTree(Tree[TreeRow]):
     dimmed marks of closed cursors, and the gutter of the rows on the path to the highlighted
     node. Rows are not DOM nodes and cannot carry classes, so it uses `COMPONENT_CLASSES` and
     `render_label`; every colour is in `tau.tcss`. It says when the person moves the highlight
-    (`Moved`), as opposed to the screen moving it."""
+    (`Moved`), as opposed to the screen moving it. Its fold icons are `▸` and `▾`, for the reason
+    `QuietCollapsible` gives."""
+
+    ICON_NODE = "▸ "
+    ICON_NODE_EXPANDED = "▾ "
 
     COMPONENT_CLASSES: ClassVar[set[str]] = {
         "tree--zone-path",

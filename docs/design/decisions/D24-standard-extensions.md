@@ -886,7 +886,7 @@ the text did not say:
 - **The estimate** counted a call by its arguments only; since D26 (8E-6) the count of a node is
   its bytes, call id, name and arguments, and the tree screen's walk size uses `Cursor.count`'s
   meter (`tau._meter`).
-- **The tree screen** draws it (D23 "Built: tree view" amended): `⧉` after a derived node's text,
+- **The tree screen** draws it (D23 "Built: tree view" amended): `≈` after a derived node's text,
   `≡ (copy of N)` after a copy; the old line is the folded stub it already was, with its size; a
   closed summarizer cursor is the dimmed `○ N compaction:1`; the detail pane starts a copy or
   derived node with `copied from node N` or `derived from node N` and `walk before: X nodes, about

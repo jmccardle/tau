@@ -522,7 +522,7 @@ saved (`pruned ~46k → ~6k tokens`), or `nothing to prune`. It is useful when y
 with a local model, where nothing is cached. Automatic pruning is not built: `prune.auto` must
 stay `false`.
 
-In `Ctrl+G` a node τ computed shows `⧉` and a copy shows `≡ (copy of 12)`; the detail pane says
+In `Ctrl+G` a node τ computed shows `≈` and a copy shows `≡ (copy of 12)`; the detail pane says
 where it came from and how long the conversation was before and after, and `p` jumps to the
 source. `tau ext disable compaction` or `tau ext disable prune` removes either. Both end the new
 line in an undo marker, so `/undo` (next section) takes you back to the conversation as it was.
@@ -579,11 +579,11 @@ The `session` built-in has four commands:
   │  4 Assistant · Done: the change is made and the tests pass.
   └─ 5 Custom · undo /clear
      6 User · now the lexer
-     7 Assistant · Done: the change is made and the tests pass.  ◀ 0
+     7 Assistant · Done: the change is made and the tests pass.  ◂ 0
   ```
 
   Each line is a node's id and the summary a `node` completion shows (the second `System` is the
-  skills list). `◀` marks each open cursor, with its labels; a closed cursor (a sub-agent that has
+  skills list). `◂` marks each open cursor, with its labels; a closed cursor (a sub-agent that has
   answered) is not marked. `/tree at=5` draws only what is below node 5.
 - **`/export [path]`** writes your conversation as Markdown, as `tau export` does but without its
   header (the title, id, `cwd` and node lines): to a file (`/export notes.md`; a relative path is
