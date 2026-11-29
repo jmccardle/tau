@@ -579,11 +579,11 @@ The `session` built-in has four commands:
   │  4 Assistant · Done: the change is made and the tests pass.
   └─ 5 Custom · undo /clear
      6 User · now the lexer
-     7 Assistant · Done: the change is made and the tests pass.  ◀ 0
+     7 Assistant · Done: the change is made and the tests pass.  ◂ 0
   ```
 
   Each line is a node's id and the summary a `node` completion shows (the second `System` is the
-  skills list). `◀` marks each open cursor, with its labels; a closed cursor (a sub-agent that has
+  skills list). `◂` marks each open cursor, with its labels; a closed cursor (a sub-agent that has
   answered) is not marked. `/tree at=5` draws only what is below node 5.
 - **`/export [path]`** writes your conversation as Markdown, as `tau export` does but without its
   header (the title, id, `cwd` and node lines): to a file (`/export notes.md`; a relative path is

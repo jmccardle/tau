@@ -15,7 +15,7 @@ const MIN_WIDTH: usize = 2;
 /// Characters of a node's text a row keeps before the width cuts it.
 const PREVIEW: usize = 200;
 const STUB_GLYPH: &str = "├┄";
-const OPEN_MARK: &str = "◀";
+const OPEN_MARK: &str = "◂";
 const CLOSED_MARK: &str = "○";
 const DERIVED_MARK: &str = "⧉";
 const COPY_MARK: &str = "≡";
@@ -245,8 +245,8 @@ pub struct Flags {
     pub asking: bool,
 }
 
-/// The cursors a row can be marked with: each open cursor (`◀ 1 scout`, the viewed one
-/// `◀ [0] main`, `…` while it works and `?` while a question is open) and each closed one, which
+/// The cursors a row can be marked with: each open cursor (`◂ 1 scout`, the viewed one
+/// `◂ [0] main`, `…` while it works and `?` while a question is open) and each closed one, which
 /// stays as its restart record (`○ 2 compaction:1`, drawn dimmed).
 #[derive(Debug)]
 pub struct Marks {

@@ -8,7 +8,7 @@ shorter line and moves the cursor onto it; the sample sends `walk(at)` (I1).
        └ σ  User (summary)   by extension, derived_from [a2, d2]
          └ u2'  copied_from u2
            └ a3'  copied_from a3
-             └ u3'  copied_from u3     ◀ A.at   pre_sample: cursor.move(u3')
+             └ u3'  copied_from u3     ◂ A.at   pre_sample: cursor.move(u3')
 
  sample walk(u3') = k0 s σ u2' a3' u3';  commit a4 under u3'
  LCA(u3, a4) = s: the hook's move was a branch at s

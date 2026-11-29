@@ -40,8 +40,8 @@ off.
 
 ```
  u1 ─ a1           pre_reply hook: write x1 under u1, move onto it
- └ x1 ◀ A.at       the reply was sampled from walk(u1)
-   └ a1' ◀ A.at    commit: a1' under x1, wherever at stands now
+ └ x1 ◂ A.at       the reply was sampled from walk(u1)
+   └ a1' ◂ A.at    commit: a1' under x1, wherever at stands now
                    (pre_reply_move_chooses_where_the_reply_lands)
 ```
 
@@ -83,7 +83,7 @@ sequenceDiagram
 ## After a crash mid-batch
 
 ```
- on disk:  k0 ─ s ─ u1 ─ a1 [c3, c5, stop Tools] ◀ A.at      no outcomes
+ on disk:  k0 ─ s ─ u1 ─ a1 [c3, c5, stop Tools] ◂ A.at      no outcomes
  reconcile: A at rest, auto-step off; next == RunTools
 
  send "the power went out"   ─▶ u2 under a1; the provider renders c3, c5 as text

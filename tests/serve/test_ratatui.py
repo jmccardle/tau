@@ -662,8 +662,8 @@ def test_the_tree_shows_a_second_clients_branch_as_a_stub_with_its_cursor(
 ) -> None:
     screen = with_branch(home, binary)  # the detail pane measures the walk: "cursor 0: a walk of"
     screen.wait_for("├┄", on_screen=True)  # the branch, as a stub
-    screen.wait_for("◀ 1 scout", on_screen=True)
-    screen.wait_for("◀ [0]", on_screen=True)  # the viewed cursor is bracketed
+    screen.wait_for("◂ 1 scout", on_screen=True)
+    screen.wait_for("◂ [0]", on_screen=True)  # the viewed cursor is bracketed
     assert "following" in screen.display()
     screen.type(DOWN)
     screen.wait_for("paused (f follows)", on_screen=True)
@@ -684,7 +684,7 @@ def test_v_views_the_cursor_on_a_branch_and_the_chat_shows_its_walk(
     screen.type("v")
     screen.wait_for("cursor 1: a walk of", on_screen=True)
     assert "following" in screen.display(), "v resumes following, on the new cursor"
-    assert "◀ [1] scout" in screen.display()
+    assert "◂ [1] scout" in screen.display()
     screen.type(ESC)
     screen.wait_for("cursor 1 |", on_screen=True)
     screen.wait_for("ann@elsewhere:web: scouting", on_screen=True)
@@ -741,7 +741,7 @@ def test_l_labels_the_viewed_cursor(home: World, binary: Path) -> None:
     screen.type("main\r")
     idle(screen)
     screen.type(CTRL_G)
-    screen.wait_for("◀ [0] main", on_screen=True)
+    screen.wait_for("◂ [0] main", on_screen=True)
     assert screen.quit() == 0
 
 

@@ -336,7 +336,7 @@ async def test_ctrl_g_shows_the_nodes_with_the_cursor_marked(tmp_path: Path) -> 
         assert rows[0].startswith("config:")
         assert any(r.startswith("system:") for r in rows)
         assert any(r.startswith("user: one") for r in rows)
-        assert rows[-1] == "assistant: first  ◀ [0] main", "the viewed cursor's mark and label"
+        assert rows[-1] == "assistant: first  ◂ [0] main", "the viewed cursor's mark and label"
         await pilot.press("escape")
         await until(pilot, lambda: not app.screen.query(Tree))
         assert (await h.view()).at == len(h.nodes()) - 1, "leaving moved nothing"

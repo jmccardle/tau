@@ -131,7 +131,7 @@ class SessionCommands:
             state = tree.cursor(cursor)
             labels = " ".join(state.labels)
             mark = f"{cursor} {labels}".rstrip()
-            here[state.at] = here.get(state.at, "") + f"  ◀ {mark}"
+            here[state.at] = here.get(state.at, "") + f"  ◂ {mark}"
         roots = [at] if at is not None else [n.id for n in _roots(tree.tree)]
         return "\n".join(line for root in roots for line in tree_lines(tree.tree, root, here))
 

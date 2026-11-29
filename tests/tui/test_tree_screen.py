@@ -65,7 +65,7 @@ async def test_a_reply_moves_the_highlight_while_the_tree_follows(tmp_path: Path
         assert title(app).endswith("following")
         await h.client.send(h.cursor, "two")
         await until(pilot, lambda: highlighted(app).node.id == 5)
-        assert rows(app)[-1].startswith("assistant: second  ◀ [0]")
+        assert rows(app)[-1].startswith("assistant: second  ◂ [0]")
     await h.close()
 
 
@@ -100,7 +100,7 @@ async def test_a_second_clients_branch_is_a_stub_with_its_cursor(tmp_path: Path)
         await open_tree(pilot, app)
         await until(pilot, lambda: any("scout" in r for r in rows(app)))
         listed = rows(app)
-        assert listed[2] == "├┄ 2 nodes, 1 turn  ◀ 1 scout", "hung off the system node"
+        assert listed[2] == "├┄ 2 nodes, 1 turn  ◂ 1 scout", "hung off the system node"
         assert listed[3].startswith("user: one")
         assert listed[-1].startswith("assistant: first")
         assert "second" not in "".join(listed), "a folded stub builds none of its rows"
@@ -133,8 +133,8 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await until(pilot, lambda: app.cursor == scout)
         await until(pilot, lambda: rows(app)[-1].startswith("assistant: second"))
         listed = rows(app)
-        assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◀ 0"), "cursor 0's branch is the stub now"
-        assert listed[-1] == "assistant: second  ◀ [1]"
+        assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◂ 0"), "cursor 0's branch is the stub now"
+        assert listed[-1] == "assistant: second  ◂ [1]"
         assert title(app).endswith("following")
         before = (await h.view()).at
         await pilot.press("up", "enter")  # the choice is made on the cursor now viewed
@@ -240,7 +240,7 @@ async def test_a_branch_made_by_editing_is_a_stub_and_older_turns_stay_folded(
         assert "├┄ 2 nodes, 1 turn" in listed, "the turn that was edited away hangs as a stub"
         assert "user: one  +1" in listed
         assert "assistant: a" not in listed, "a folded turn is not built"
-        assert [r for r in listed if r.startswith("assistant")] == ["assistant: c  ◀ [0]"]
+        assert [r for r in listed if r.startswith("assistant")] == ["assistant: c  ◂ [0]"]
     await h.close()
 
 
@@ -252,10 +252,10 @@ async def test_a_folded_turn_lists_the_cursors_inside_it_and_v_works_on_it(tmp_p
         scout = await h.client.open(3)  # at the answer, inside the first turn
         await send(pilot, app, "two", "second")
         await open_tree(pilot, app)
-        await until(pilot, lambda: any("assistant: first  ◀ 1" in r for r in rows(app)))
+        await until(pilot, lambda: any("assistant: first  ◂ 1" in r for r in rows(app)))
         assert "user: one  +1" in rows(app), "an open turn shows only what is at its own node"
         await pilot.press("home", "down", "down", "left")  # onto the first turn, and fold it
-        await until(pilot, lambda: "user: one  +1  ◀ 1" in rows(app))
+        await until(pilot, lambda: "user: one  +1  ◂ 1" in rows(app))
         await pilot.press("v")
         await until(pilot, lambda: app.cursor == scout)
     await h.close()
@@ -293,7 +293,7 @@ async def test_the_line_of_a_stub_goes_through_a_cursor_else_the_longest(tmp_pat
         )
         await h.client.close_cursor(short)
         await h.client.close_cursor(longer)
-        await until(pilot, lambda: not any("◀ 1" in r or "◀ 2" in r for r in rows(app)))
+        await until(pilot, lambda: not any("◂ 1" in r or "◂ 2" in r for r in rows(app)))
         await until(pilot, lambda: "user: z" in "".join(rows(app)))
         line = [r.split("  ")[0] for r in turns()[1:]]
         assert line == ["user: x", "├┄ 2 nodes, 1 turn", "user: z", "user: w", "user: main"], (

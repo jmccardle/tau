@@ -113,12 +113,12 @@ fn a_folded_turn_summarizes_itself_and_lists_every_cursor_inside() {
     assert_eq!(label.body, "user: fix it");
     assert_eq!(
         label.suffix,
-        "  +14 · 6 calls · 1 branch  ◀ [0]  ◀ 1 scout …?  ○ 2 old"
+        "  +14 · 6 calls · 1 branch  ◂ [0]  ◂ 1 scout …?  ○ 2 old"
     );
     assert_eq!(
         label.dim_at,
         Some(
-            "  +14 · 6 calls · 1 branch  ◀ [0]  ◀ 1 scout …?"
+            "  +14 · 6 calls · 1 branch  ◂ [0]  ◂ 1 scout …?"
                 .chars()
                 .count()
         )
@@ -134,7 +134,7 @@ fn an_open_turn_shows_only_the_cursors_at_its_own_node() {
     assert_eq!(label.suffix, "  +1 · 1 call", "no cursor is at node 9");
     row.node = 3;
     let label = row_label(&row, &user, &marks(), false);
-    assert!(label.suffix.contains("◀ [0]") && label.suffix.contains("○ 2 old"));
+    assert!(label.suffix.contains("◂ [0]") && label.suffix.contains("○ 2 old"));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn a_stub_says_its_size_and_the_cursors_on_its_branch() {
     };
     let label = row_label(&stub, &user, &marks(), true);
     assert_eq!(label.body, "├┄ 3 nodes, 1 turn");
-    assert_eq!(label.suffix, "  ◀ 1 scout …?");
+    assert_eq!(label.suffix, "  ◂ 1 scout …?");
     assert_eq!(label.tag, Tag::Stub);
 }
 
@@ -159,17 +159,17 @@ fn a_stub_says_its_size_and_the_cursors_on_its_branch() {
 fn fit_cuts_the_body_first_and_keeps_the_marks() {
     let label = RowLabel {
         body: "user: a very long question indeed".into(),
-        suffix: "  +2  ◀ 1  ○ 2".into(),
+        suffix: "  +2  ◂ 1  ○ 2".into(),
         dim_at: Some(8),
         tag: Tag::User,
         tag_size: 5,
     };
     let (text, dim) = fit(&label, 30);
     assert_eq!(text.chars().count(), 30);
-    assert!(text.ends_with("  +2  ◀ 1  ○ 2"));
+    assert!(text.ends_with("  +2  ◂ 1  ○ 2"));
     assert_eq!(
         dim,
-        Some(text.chars().count() - "  +2  ◀ 1  ○ 2".chars().count() + 8)
+        Some(text.chars().count() - "  +2  ◂ 1  ○ 2".chars().count() + 8)
     );
     let (text, dim) = fit(&label, 10);
     assert_eq!(

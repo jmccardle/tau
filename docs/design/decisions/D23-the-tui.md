@@ -389,7 +389,7 @@ detail pane right), new rows and movement. No wire or protocol change: the rows 
 - **Spine and stubs.** The viewed cursor's walk is drawn straight down at depth 0. Each turn off
   the spine is one folded row (`user: text  +14 · 6 calls · 1 branch`); the turn the viewed cursor
   is in, or any turn with a cursor mark in it, starts open. Every other branch at a branch point
-  is one folded stub row (`├┄ 3 nodes, 1 turn  ◀ 1 scout …`, closed cursors `○ 2 compaction:1`
+  is one folded stub row (`├┄ 3 nodes, 1 turn  ◂ 1 scout …`, closed cursors `○ 2 compaction:1`
   dimmed). A branch at the last node of a turn hangs level with the turn (folding the turn does not
   hide it); a branch in the middle hangs inside the turn. **The rule for a stub's own line**: from
   the stub's first node it goes on through the child toward the lowest-numbered open cursor below
@@ -412,7 +412,7 @@ detail pane right), new rows and movement. No wire or protocol change: the rows 
   (the spine changed) the same. The first version made all the rows again on each arrival and took
   0.75 s.
 - **Cursors are always visible.** A folded turn's row lists the open and closed cursors inside it
-  (`user: fix it  +14  ◀ 1`), as a stub's does, and `v` works on it. An unfolded turn shows only
+  (`user: fix it  +14  ◂ 1`), as a stub's does, and `v` works on it. An unfolded turn shows only
   those at its own node; the rest show on their rows below.
 - **When the viewed cursor closes** while the screen is open, it follows the app's cursor (the
   app moves its own to the lowest open one) and says "following". The screen reads the app's
