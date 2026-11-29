@@ -2545,8 +2545,10 @@ An open question, inline: docked above the editor, titled with the asking extens
 the field and the buttons. A question that only asks to choose among values has a button per value,
 any other has its field and an Answer button; Decline (Esc in the box) answers `None`. A refused
 answer (`ValueError`) stays in the box with the reason; `LookupError` (someone answered first)
-closes it quietly; a question `to` another client shows its name and no buttons. Several stack,
-oldest first. It never blocks the screen.
+closes it quietly; a question `to` another client shows its name and no buttons. A question whose
+text holds an address (`http://` or `https://`, a sign-in's) has a Copy address button: the first
+address, whole, to the clipboard by OSC 52. Several stack, oldest first. It never blocks the
+screen.
 
 ### form renderer
 `tau.tui._fields`, `_forms.FormDialog` · D23 §3 · new

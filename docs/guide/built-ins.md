@@ -939,7 +939,9 @@ such a server with its address alone:
 tau: mcp: MCP server tracker: https://mcp.tracker.example/mcp needs authorization (HTTP 401): sign in with /mcp_login tracker, or give it a token in `headers`; τ starts without it
 ```
 
-`/mcp_login tracker` asks you a question with an address to open in a browser. Sign in there, and:
+`/mcp_login tracker` asks you a question with an address to open in a browser (in the TUI, its
+Copy address button puts the address on your clipboard, over SSH too, where the terminal allows
+it). Sign in there, and:
 
 - if the browser is on the machine τ runs on, that is all: the question goes away and τ answers
   `signed in to MCP server tracker: 12 tools`;

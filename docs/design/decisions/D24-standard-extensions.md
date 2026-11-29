@@ -716,7 +716,10 @@ by reference; a keyring is a later choice behind the same `TokenStore`.
   password or API key prompt would need a hint the frontends mask (and that the log never
   holds): a new answer kind, so a protocol change.
 - *A link a frontend opens.* The question's text holds the address; terminals and web clients
-  make it clickable already. A frontend-opened link (the web client opening a tab, the TUI calling
+  make it clickable already. Selecting it in the TUI's box takes the border and the wrapped
+  lines' breaks with it, so a TUI question whose text holds an address has a *Copy address*
+  button (the first address, by OSC 52, which reaches the person's clipboard over SSH too). A
+  frontend-opened link (the web client opening a tab, the TUI calling
   the desktop's opener when it knows it is local) would need the question to carry a URL field.
 - *Withdrawing the standing notice.* A client that connects after a sign-in is still told the
   server needed one at the start (D32's standing notices are forgotten per extension, on stop).
