@@ -401,3 +401,63 @@ async def test_a_counter_that_fails_to_observe_is_told_and_costs_no_step(tmp_pat
     assert len(h.provider.requests) == 3, "every turn was sampled"
     assert (await h.view()).hook_error is None
     await h.close()
+
+
+class Rewrites:
+    """An extension whose `rewrite` hangs `lines` new lines under the system text, each a copy of
+    the last one's turns in runs of two, every run after a node of its own: as prune leaves a
+    line (a stub, then what it kept), over and over. It counts the newest line's walk."""
+
+    name = "rewrites"
+
+    def __init__(self) -> None:
+        self.counted: list[RequestCount] = []
+        self.tip = 0
+        self.commands = (self.rewrite,)
+
+    async def rewrite(self, cursor: Cursor, lines: int) -> str:
+        """Write the lines and count the newest."""
+        kept = [n for n in cursor.walk() if isinstance(n.body, Body.User | Body.Assistant)]
+        at = 1
+        for _ in range(lines):
+            at, line = 1, []
+            for i in range(0, len(kept), 2):
+                at = cursor.append(at, Body.User(text="[pruned]"))
+                for node in kept[i : i + 2]:
+                    at = cursor.append(at, node.body, copied_from=node.id)
+                    line.append(cursor.node(at))
+            kept = line
+        self.tip = at
+        self.counted.append(await cursor.count(at))
+        return "rewritten"
+
+
+@pytest.mark.timeout(60)  # the scenario's own bound: the meter holds the loop, so asyncio's cannot
+@scenario
+async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_path: Path) -> None:
+    """Each copy is counted from its original's walk, and that walk's copies from theirs: one
+    measure reads every line back to the one that reported. Each walk is measured once in it,
+    so twenty lines of eight runs each cost twenty times eight walks, not eight to the twentieth.
+    A session with a dozen prunes and compactions had stalled every step for minutes."""
+    rewrites = Rewrites()
+    replies = [bill(1000 + 2000 * i, 100 + i) for i in range(16)]
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider(replies),
+        extensions=[rewrites],
+        catalog=catalog(),
+        config=model_config("a"),
+    )
+    for _ in replies:
+        await h.send(K)
+        await h.settle()
+    await h.run("rewrite", {"lines": 20})
+    (counted,) = rewrites.counted
+    line = h.session.tree.walk(rewrites.tip)
+    replies_copied = [n for n in line if isinstance(n.body, Body.Assistant)]
+    assert len(replies_copied) == 16
+    assert all(n.copied_from is not None for n in replies_copied)
+    assert [counted.nodes[n.id] for n in replies_copied] == [
+        Count(100 + i, Basis.REPORTED) for i in range(16)
+    ]
+    await h.close()
