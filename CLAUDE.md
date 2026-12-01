@@ -91,8 +91,13 @@ source ~/.cargo/env                       # cargo is not on the default PATH her
 .venv/bin/pip install --group dev        # --group needs pip >= 25.1
 VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop --release   # rebuild after any Rust change
 (cd tokens && VIRTUAL_ENV=$PWD/../.venv ../.venv/bin/maturin develop --release)   # the second wheel, tau_tokens
-scripts/check.sh                          # the gate
+scripts/check.sh                          # the gate; it prints each step's seconds and its total
+.venv/bin/python -m pytest tests          # a worker per core (pytest-xdist); add `-n 0` for one process (`-s`, a debugger)
 ```
+
+The gate is held under five minutes on eight cores. A test waits for what it needs (an event,
+a screen, a process) and never for a guessed length of time; a test that owns a machine-wide
+thing (port 3393) expects the tests beside it to want it too.
 
 ## Remotes and CI
 

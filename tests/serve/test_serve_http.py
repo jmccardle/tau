@@ -227,20 +227,42 @@ def test_a_port_asked_for_that_is_free_is_the_one_bound(home: World) -> None:
 def test_without_a_port_3393_is_tried_and_a_held_one_gives_way_to_any(
     home: World, argv: list[str]
 ) -> None:
-    with holding(SOFT):  # held by this test, or by something else already
-        record = detached(home, *argv)
+    # Held by this test while the server starts. A server of a test beside this one holds it for
+    # a moment and lets go, which is no holder to rely on: wait for it. What still holds it after
+    # that is something else on this machine, there for good.
+    deadline = time.monotonic() + 30
+    while True:
+        with holding(SOFT) as ours:
+            if ours or time.monotonic() > deadline:
+                record = detached(home, *argv)
+                break
+        time.sleep(0.1)
     assert record["port"] != SOFT
     assert record["url"] == f"http://127.0.0.1:{record['port']}/"
     stop(home)
 
 
 def test_without_a_port_a_free_3393_is_taken(home: World) -> None:
-    with holding(SOFT) as free:
-        pass
-    if not free:
+    """3393 is one port for the whole machine, and the servers of the tests running beside this
+    one each take it for a moment. So this looks until it is free and starts a server, and when
+    another got there in between, looks again: a server that never takes a port seen free fails,
+    and a port never seen free (something else on this machine holds it) skips."""
+    seen_free = 0
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        with holding(SOFT) as free:
+            pass
+        if not free:
+            time.sleep(0.1)
+            continue
+        seen_free += 1
+        port = detached(home)["port"]
+        stop(home)
+        if port == SOFT:
+            return
+    if not seen_free:
         pytest.skip("something on this machine holds 3393")
-    assert detached(home)["port"] == SOFT
-    stop(home)
+    pytest.fail(f"3393 was seen free {seen_free} times, and no server started then took it")
 
 
 # The record

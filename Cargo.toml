@@ -13,7 +13,7 @@ members = [
 exclude = ["crates/bench-formats", "examples/ratatui"]
 
 [workspace.package]
-version = "0.18.0"
+version = "0.18.1"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -44,3 +44,9 @@ cognitive_complexity = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Tests run optimised, lightly: the property tests fit models and tokenize by the thousand, and
+# unoptimised they were most of `cargo test`'s minute. Debug assertions and overflow checks stay on
+# (they follow `dev`, which this inherits), so a test still fails where a debug build would.
+[profile.test]
+opt-level = 1

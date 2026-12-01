@@ -260,16 +260,26 @@ def test_a_question_on_another_cursor_is_left_to_the_servers_other_clients(home:
 
 
 def slow(world: World, seconds: int) -> None:
-    """The mock model takes `seconds` to answer, so a test can act while -p waits."""
+    """The mock model waits `seconds` before each chunk of its answer (there are at least two),
+    so a test can act while -p waits."""
     options = {"delay_ms": seconds * 1000}
     world.user_config(
         {**MOCK, "models": {"m": {"model": "m", "provider": "mock", "options": options}}}
     )
 
 
+async def answering(person: RemoteClient, cursor: int) -> None:
+    """Read `person`'s events until `cursor` is busy: -p has attached and sent, and the slow model
+    is answering it. (However long -p took to start, which a fixed wait can only guess.)"""
+    while True:
+        event = await asyncio.wait_for(anext(person), 60)
+        if isinstance(event, CursorView) and event.cursor == cursor and event.busy:
+            return
+
+
 def test_a_cursor_another_client_opens_after_p_attached_is_still_left_to_it(home: World) -> None:
     """What -p answers is what its own run opened, not whatever is new since it attached."""
-    slow(home, 6)
+    slow(home, 2)
     record = serving(home, "-e", extension(home, "asker", ASKER))
 
     async def scenario() -> None:
@@ -279,7 +289,7 @@ def test_a_cursor_another_client_opens_after_p_attached_is_still_left_to_it(home
             running = asyncio.create_task(
                 asyncio.to_thread(p, home, "--session", OLD, "--answer", "*=yes", "--verbose", "go")
             )
-            await asyncio.sleep(3)  # -p has attached and sent
+            await answering(person, snapshot[0].cursor)
             other = await person.open(snapshot[0].at)
             asking = asyncio.create_task(person.run(other, "ask", {}))
             question = None
@@ -301,7 +311,7 @@ def test_a_cursor_another_client_opens_after_p_attached_is_still_left_to_it(home
 def test_p_prints_the_reply_to_its_own_message_not_another_clients(home: World) -> None:
     """Both write to the one cursor; the other client's message waits behind -p's, and its
     reply comes last."""
-    slow(home, 5)
+    slow(home, 1)
     record = serving(home)
 
     async def scenario() -> None:
@@ -309,7 +319,7 @@ def test_p_prints_the_reply_to_its_own_message_not_another_clients(home: World) 
             snapshot = await opening(person)
             assert isinstance(snapshot[0], CursorView)
             running = asyncio.create_task(asyncio.to_thread(p, home, "--session", OLD, "mine"))
-            await asyncio.sleep(3)  # -p has attached and sent; the model is answering it
+            await answering(person, snapshot[0].cursor)
             await person.send(snapshot[0].cursor, "theirs")
             result = await running
             assert result.out == "mock: mine\n", result.err
@@ -512,7 +522,11 @@ class _Resuming(_Delegating):
 
 def _serving_model(home: World, handler: type[BaseHTTPRequestHandler]) -> Iterator[World]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.01},  # how long `shutdown` waits: the default is half a second
+        daemon=True,
+    ).start()
     url = f"http://127.0.0.1:{server.server_port}/v1"
     home.user_config(
         {

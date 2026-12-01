@@ -185,7 +185,7 @@ async def test_tree_draws_branches_and_cursors_as_text(tmp_path: Path) -> None:
         "│  3 Assistant · one",
         "└─ 4 Custom · undo /clear",
         "   5 User · again",
-        "   6 Assistant · two  ◀ 0",
+        "   6 Assistant · two  ◂ 0",
     ]
     below = await h.run("tree", {"at": 4})
     assert below is not None

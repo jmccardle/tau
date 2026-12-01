@@ -80,7 +80,9 @@ mkdir -p "$PKG"
 cp -r python/tau "$PKG/tau"
 rm -f "$PKG"/tau/_core*.so  # only the transitions build may be found
 cp "$CARGO_TARGET_DIR/release/lib_core.so" "$PKG/tau/_core$SUFFIX"
-if ! PYTHONPATH="$PKG:$ROOT/$D" "$PY" -m pytest -q -s -p no:cacheprovider -p pytest_scenario \
+# In one process (`-n 0`): the core's log goes to this one stderr, and which test a late
+# transition is charged to depends less on what else the machine is doing.
+if ! PYTHONPATH="$PKG:$ROOT/$D" "$PY" -m pytest -q -s -n 0 -p no:cacheprovider -p pytest_scenario \
     -k "not remote" tests/behavior tests/core >"$TMP/pytest.out" 2>"$TMP/logs/python.log"; then
     tail -40 "$TMP/pytest.out" >&2
     echo "diagrams.sh: the behavior suite failed while recording (output above)" >&2

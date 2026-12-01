@@ -15,7 +15,7 @@ import pytest
 from fakes import FAKE_CONFIG, FakeProvider
 from harness import Harness, scenario
 from textual.widgets import Tree
-from tuikit import running, say, until
+from tuikit import press, running, say, until
 
 from tau import Author, Body, Part, Session, Stop
 
@@ -68,7 +68,7 @@ async def test_a_redraw_with_thirty_thousand_nodes_changes_rows_in_place(
     h = await Harness.load(tmp_path, provider=FakeProvider([say(f"more {i}") for i in range(8)]))
     assert len(h.nodes()) == 2 * TURNS + 2
     async with running(h, tmp_path) as (app, pilot):
-        await pilot.press("ctrl+g")
+        await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query(Tree)))
         tree = app.screen.query_one(Tree)
         await until(pilot, lambda: at_node(tree, tip))
@@ -87,7 +87,7 @@ async def test_a_redraw_with_thirty_thousand_nodes_changes_rows_in_place(
         print(f"tree redraw at {2 * TURNS} nodes: median {median(spent):.3f} s", file=sys.stderr)
         if os.environ.get("TAU_TREE_BENCH"):
             assert median(spent) < REDRAW, f"redraws took {spent}"
-        await pilot.press("left_square_bracket")  # to the middle cursor, inside a stub
+        await press(pilot, "left_square_bracket")  # to the middle cursor, inside a stub
         await until(pilot, lambda: at_node(tree, side_at))
         assert tree.cursor_node is not None
         assert str(tree.cursor_node.label).startswith("assistant: ")

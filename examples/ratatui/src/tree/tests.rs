@@ -95,9 +95,9 @@ fn the_viewed_walk_is_the_spine_and_the_other_branch_a_stub_with_its_cursor() {
     );
     let stub = rows.iter().find(|r| r.contains('├')).unwrap();
     assert!(stub.contains("2 nodes, 1 turn"), "{stub}");
-    assert!(stub.contains("◀ 1 scout"), "{stub}");
+    assert!(stub.contains("◂ 1 scout"), "{stub}");
     assert!(
-        rows.iter().any(|r| r.contains("◀ [0]")),
+        rows.iter().any(|r| r.contains("◂ [0]")),
         "the viewed cursor's own mark is bracketed: {rows:#?}"
     );
 }
@@ -176,9 +176,9 @@ fn v_views_the_cursor_on_the_branch_and_the_walk_changes() {
     );
     assert_eq!(tree.highlighted().unwrap().row.node, 7, "cursor 1's node");
     let rows = screen(&tree, &model);
-    assert!(rows.iter().any(|r| r.contains("◀ [1] scout")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("◂ [1] scout")), "{rows:#?}");
     assert!(
-        rows.iter().any(|r| r.contains("◀ 0")),
+        rows.iter().any(|r| r.contains("◂ 0")),
         "the other cursor is a stub now: {rows:#?}"
     );
 }

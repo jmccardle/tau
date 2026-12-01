@@ -12,7 +12,7 @@ from rich.text import Text
 from textual.app import App
 from textual.pilot import Pilot
 from textual.widgets import Static, Tree
-from tuikit import SIZE, running, say, shows, type_line, until
+from tuikit import SIZE, press, running, say, shows, type_line, until
 
 from tau import Part, Progress
 from tau.tui import TauApp
@@ -45,12 +45,12 @@ def title(app: App[None]) -> str:
 
 async def send(pilot: Pilot[None], app: TauApp, text: str, shown: str) -> None:
     await type_line(pilot, text)
-    await pilot.press("enter")
+    await press(pilot, "enter")
     await shows(pilot, app, shown)
 
 
 async def open_tree(pilot: Pilot[None], app: TauApp) -> None:
-    await pilot.press("ctrl+g")
+    await press(pilot, "ctrl+g")
     await until(pilot, lambda: bool(app.screen.query(Tree)))
     await until(pilot, lambda: app.screen.query_one(Tree).cursor_node is not None)
 
@@ -65,7 +65,7 @@ async def test_a_reply_moves_the_highlight_while_the_tree_follows(tmp_path: Path
         assert title(app).endswith("following")
         await h.client.send(h.cursor, "two")
         await until(pilot, lambda: highlighted(app).node.id == 5)
-        assert rows(app)[-1].startswith("assistant: second  ◀ [0]")
+        assert rows(app)[-1].startswith("assistant: second  ◂ [0]")
     await h.close()
 
 
@@ -76,13 +76,13 @@ async def test_moving_by_hand_pauses_following_and_f_resumes(tmp_path: Path) -> 
         await send(pilot, app, "one", "first")
         await open_tree(pilot, app)
         await until(pilot, lambda: highlighted(app).node.id == 3)
-        await pilot.press("up")
+        await press(pilot, "up")
         await until(pilot, lambda: highlighted(app).node.id == 2)
         assert "paused" in title(app)
         await h.client.send(h.cursor, "two")
         await until(pilot, lambda: any(r.startswith("assistant: second") for r in rows(app)))
         assert highlighted(app).node.id == 2, "the highlight stayed where the person put it"
-        await pilot.press("f")
+        await press(pilot, "f")
         await until(pilot, lambda: highlighted(app).node.id == 5)
         assert title(app).endswith("following")
     await h.close()
@@ -100,13 +100,13 @@ async def test_a_second_clients_branch_is_a_stub_with_its_cursor(tmp_path: Path)
         await open_tree(pilot, app)
         await until(pilot, lambda: any("scout" in r for r in rows(app)))
         listed = rows(app)
-        assert listed[2] == "├┄ 2 nodes, 1 turn  ◀ 1 scout", "hung off the system node"
+        assert listed[2] == "├┄ 2 nodes, 1 turn  ◂ 1 scout", "hung off the system node"
         assert listed[3].startswith("user: one")
         assert listed[-1].startswith("assistant: first")
         assert "second" not in "".join(listed), "a folded stub builds none of its rows"
-        await pilot.press("up", "up")
+        await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
-        await pilot.press("right")
+        await press(pilot, "right")
         await until(pilot, lambda: any(r.startswith("assistant: second") for r in rows(app)))
         assert [r for r in rows(app) if r.startswith("user")] == ["user: side  +1", "user: one  +1"]
     await h.close()
@@ -124,20 +124,20 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await until(pilot, lambda: len(h.nodes()) == 6)
         await open_tree(pilot, app)
         await until(pilot, lambda: any(r.startswith("├┄") for r in rows(app)))
-        await pilot.press("v")
+        await press(pilot, "v")
         await pilot.pause(0.2)
         assert app.cursor == h.cursor, "a folded branch with no highlight on it: nothing happens"
-        await pilot.press("up", "up")
+        await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
-        await pilot.press("v")
+        await press(pilot, "v")
         await until(pilot, lambda: app.cursor == scout)
         await until(pilot, lambda: rows(app)[-1].startswith("assistant: second"))
         listed = rows(app)
-        assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◀ 0"), "cursor 0's branch is the stub now"
-        assert listed[-1] == "assistant: second  ◀ [1]"
+        assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◂ 0"), "cursor 0's branch is the stub now"
+        assert listed[-1] == "assistant: second  ◂ [1]"
         assert title(app).endswith("following")
         before = (await h.view()).at
-        await pilot.press("up", "enter")  # the choice is made on the cursor now viewed
+        await press(pilot, "up", "enter")  # the choice is made on the cursor now viewed
         await until(pilot, lambda: not app.screen.query(Tree))
         assert (await h.view(scout)).at == 4
         assert (await h.view()).at == before
@@ -156,11 +156,11 @@ async def test_brackets_jump_between_cursor_marks_and_unfold_what_hides_them(
         await until(pilot, lambda: len(h.nodes()) == 6)
         await open_tree(pilot, app)
         await until(pilot, lambda: highlighted(app).node.id == 3)
-        await pilot.press("right_square_bracket")
+        await press(pilot, "right_square_bracket")
         await until(pilot, lambda: highlighted(app).node.id == 5)
         assert any(r.startswith("assistant: second") for r in rows(app)), "its stub unfolded"
         assert "paused" in title(app)
-        await pilot.press("left_square_bracket")
+        await press(pilot, "left_square_bracket")
         await until(pilot, lambda: highlighted(app).node.id == 3)
     await h.close()
 
@@ -173,14 +173,14 @@ async def test_enter_on_a_busy_cursor_asks_before_aborting_its_step(tmp_path: Pa
     )
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "working…")
         await open_tree(pilot, app)
-        await pilot.press("up")  # from the user message the step is working on, to the system node
+        await press(pilot, "up")  # from the user message the step is working on, to the system node
         await until(pilot, lambda: highlighted(app).node.id == SYS)
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#confirm-yes")))
-        await pilot.press("escape")
+        await press(pilot, "escape")
         await until(pilot, lambda: not app.screen.query("#confirm-yes"))
         assert (await h.view()).busy, "the answer was no: the step goes on"
         gate.release()
@@ -231,7 +231,7 @@ async def test_a_branch_made_by_editing_is_a_stub_and_older_turns_stay_folded(
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "a")
         await send(pilot, app, "two", "b")
-        await pilot.press("ctrl+z")
+        await press(pilot, "ctrl+z")
         await until(pilot, lambda: app.draft == "two")
         await send(pilot, app, "three", "c")
         await open_tree(pilot, app)
@@ -240,7 +240,7 @@ async def test_a_branch_made_by_editing_is_a_stub_and_older_turns_stay_folded(
         assert "├┄ 2 nodes, 1 turn" in listed, "the turn that was edited away hangs as a stub"
         assert "user: one  +1" in listed
         assert "assistant: a" not in listed, "a folded turn is not built"
-        assert [r for r in listed if r.startswith("assistant")] == ["assistant: c  ◀ [0]"]
+        assert [r for r in listed if r.startswith("assistant")] == ["assistant: c  ◂ [0]"]
     await h.close()
 
 
@@ -252,11 +252,11 @@ async def test_a_folded_turn_lists_the_cursors_inside_it_and_v_works_on_it(tmp_p
         scout = await h.client.open(3)  # at the answer, inside the first turn
         await send(pilot, app, "two", "second")
         await open_tree(pilot, app)
-        await until(pilot, lambda: any("assistant: first  ◀ 1" in r for r in rows(app)))
+        await until(pilot, lambda: any("assistant: first  ◂ 1" in r for r in rows(app)))
         assert "user: one  +1" in rows(app), "an open turn shows only what is at its own node"
-        await pilot.press("home", "down", "down", "left")  # onto the first turn, and fold it
-        await until(pilot, lambda: "user: one  +1  ◀ 1" in rows(app))
-        await pilot.press("v")
+        await press(pilot, "home", "down", "down", "left")  # onto the first turn, and fold it
+        await until(pilot, lambda: "user: one  +1  ◂ 1" in rows(app))
+        await press(pilot, "v")
         await until(pilot, lambda: app.cursor == scout)
     await h.close()
 
@@ -279,9 +279,9 @@ async def test_the_line_of_a_stub_goes_through_a_cursor_else_the_longest(tmp_pat
         await h.client.send(short, "y")  # r5: the shorter line, with cursor `short` on it
         await until(pilot, lambda: len(h.nodes()) == 12)
         await open_tree(pilot, app)
-        await pilot.press("up", "up")
+        await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
-        await pilot.press("right")
+        await press(pilot, "right")
 
         def turns() -> list[str]:
             return [r for r in rows(app) if r.startswith(("user", "├┄"))]
@@ -293,7 +293,7 @@ async def test_the_line_of_a_stub_goes_through_a_cursor_else_the_longest(tmp_pat
         )
         await h.client.close_cursor(short)
         await h.client.close_cursor(longer)
-        await until(pilot, lambda: not any("◀ 1" in r or "◀ 2" in r for r in rows(app)))
+        await until(pilot, lambda: not any("◂ 1" in r or "◂ 2" in r for r in rows(app)))
         await until(pilot, lambda: "user: z" in "".join(rows(app)))
         line = [r.split("  ")[0] for r in turns()[1:]]
         assert line == ["user: x", "├┄ 2 nodes, 1 turn", "user: z", "user: w", "user: main"], (
@@ -313,14 +313,14 @@ async def test_the_highlight_stays_on_an_unfolded_stub_and_a_jump_survives_a_red
         await h.client.send(scout, "side")
         await until(pilot, lambda: len(h.nodes()) == 6)
         await open_tree(pilot, app)
-        await pilot.press("up", "up")
+        await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
-        await pilot.press("right")
+        await press(pilot, "right")
         await until(pilot, lambda: any(r.startswith("assistant: b") for r in rows(app)))
         await h.client.send(h.cursor, "two")  # a redraw, paused
         await until(pilot, lambda: any(r.startswith("assistant: c") for r in rows(app)))
         assert highlighted(app).kind == "stub", "not moved to the stub's first child"
-        await pilot.press("right_square_bracket")
+        await press(pilot, "right_square_bracket")
         await h.client.set_label(h.cursor, "main")  # a redraw straight after the jump
         await until(pilot, lambda: any("main" in r for r in rows(app)))
         await pilot.pause(0.3)
@@ -336,7 +336,7 @@ async def test_when_the_viewed_cursor_closes_the_tree_follows_the_apps(tmp_path:
         scout = await h.client.open(SYS)
         await h.set_auto(False, scout)
         await shows(pilot, app, "[0] 1 ")
-        await pilot.press("alt+right")
+        await press(pilot, "alt+right")
         await shows(pilot, app, " 0 [1]")
         await open_tree(pilot, app)
         await until(pilot, lambda: highlighted(app).node.id == SYS)
@@ -344,7 +344,7 @@ async def test_when_the_viewed_cursor_closes_the_tree_follows_the_apps(tmp_path:
         await until(pilot, lambda: app.cursor == h.cursor)
         await until(pilot, lambda: highlighted(app).node.id == 3)
         assert title(app).endswith("following")
-        await pilot.press("up", "enter")  # goes to the user message, on cursor 0
+        await press(pilot, "up", "enter")  # goes to the user message, on cursor 0
         await until(pilot, lambda: not app.screen.query(Tree))
         assert (await h.view()).at == 2
     await h.close()
@@ -419,6 +419,6 @@ async def test_another_clients_branch_from_the_viewed_node_shows_and_is_reached(
         await until(pilot, lambda: len(h.nodes()) == 6)
         await open_tree(pilot, app)
         assert any("scout" in row for row in rows(app)), rows(app)
-        await pilot.press("]")
+        await press(pilot, "]")
         await until(pilot, lambda: "scout" in str(app.screen.query_one(Tree).cursor_node.label))  # type: ignore[union-attr]
     await h.close()

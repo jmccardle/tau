@@ -9,7 +9,7 @@ import io
 import sys
 
 import pytest
-from tuikit import SIZE, shows, type_line
+from tuikit import SIZE, press, shows, type_line
 from world import World, tau
 
 from tau import RemoteClient, open_client
@@ -63,7 +63,7 @@ def test_the_app_runs_over_the_attached_client_and_the_server_keeps_the_messages
         async with app.run_test(size=SIZE) as pilot:
             await shows(pilot, app, f"{OLD}")
             await type_line(pilot, "hello")
-            await pilot.press("enter")
+            await press(pilot, "enter")
             await shows(pilot, app, "mock: hello")
             assert f"{OLD}" in app.screen_text().splitlines()[0], "the header names the session"
         await opened.close()

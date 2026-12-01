@@ -330,7 +330,11 @@ def test_stop_aborts_what_is_running_and_closes_the_agents_first(home: World) ->
     Hanging.reached.clear()
     Hanging.release.clear()
     model = ThreadingHTTPServer(("127.0.0.1", 0), Hanging)
-    threading.Thread(target=model.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=model.serve_forever,
+        kwargs={"poll_interval": 0.01},  # how long `shutdown` waits: the default is half a second
+        daemon=True,
+    ).start()
     url = f"http://127.0.0.1:{model.server_port}/v1"
     config = {"default_model": "m", "models": {"m": {"model": "m", "base_url": url}}}
     home.user_config({**config, "load": {"agents": True}})

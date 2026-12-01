@@ -15,6 +15,8 @@ serve record names.
 
 import asyncio
 import contextlib
+import functools
+import ssl
 from collections.abc import AsyncIterator
 from typing import Final, Self
 
@@ -27,6 +29,14 @@ _OK: Final = 200
 _ACCEPTED: Final = 202
 _NOT_FOUND: Final = 404
 _UNAUTHORIZED: Final = (401, 403)
+
+
+@functools.cache
+def _certificates() -> ssl.SSLContext:
+    """What an `https://` edge's certificate is checked against, read once a process. Left to
+    itself httpx reads the certificate file again for every client, whatever the URL's scheme,
+    and that was most of the time opening a line took."""
+    return httpx.create_ssl_context(trust_env=False)
 
 
 class HttpLine:
@@ -50,6 +60,7 @@ class HttpLine:
             headers={"Authorization": f"Bearer {token}"},
             timeout=httpx.Timeout(CONNECT_SECONDS, read=None),
             trust_env=False,
+            verify=_certificates(),
         )
         try:
             async with asyncio.timeout(CONNECT_SECONDS):

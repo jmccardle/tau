@@ -117,8 +117,8 @@ commands: it says so and puts the line back. `/config` has its form (below).
 A full-screen view of every node, read through `nodes` pages (it says "reading the tree" first). It stays open across a reconnect after a cut-off; an open form does not (a notice says so).
 The viewed cursor's walk runs straight down; each turn is one folded row
 (`user: fix it  +14 · 6 calls · 1 branch`), open from the start if a cursor is in it; every other
-branch is one folded stub (`├┄ 3 nodes, 1 turn  ◀ 1 scout …`) that unfolds to its own line.
-`◀ [0] main` is the viewed cursor, `…` busy, `?` a question; closed cursors are `○ 2 name`, dimmed.
+branch is one folded stub (`├┄ 3 nodes, 1 turn  ◂ 1 scout …`) that unfolds to its own line.
+`◂ [0] main` is the viewed cursor, `…` busy, `?` a question; closed cursors are `○ 2 name`, dimmed.
 A folded row lists the cursors inside it. The title says **following** (the highlight tracks the
 viewed cursor as it moves) or **paused**. The right pane (under the tree on a narrow screen) shows
 the highlighted node and the size of the viewed walk: nodes and about chars÷4 tokens.

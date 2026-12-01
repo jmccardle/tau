@@ -17,9 +17,9 @@ from tau.tui._treeplan import TreeRow
 _MIN_WIDTH = 2
 _PREVIEW = 200  # characters of a node's text a row keeps before the width elides it
 STUB_GLYPH = "├┄"
-OPEN_MARK = "◀"
+OPEN_MARK = "◂"
 CLOSED_MARK = "○"
-DERIVED_MARK = "⧉"
+DERIVED_MARK = "≈"
 COPY_MARK = "≡"
 
 KIND_CLASS = {
@@ -107,7 +107,7 @@ def _outcome(outcome: Outcome) -> str:
 
 
 def provenance_mark(node: Node) -> str:
-    """What a row says of where its node came from (D24 M1): `⧉` for a node computed from another
+    """What a row says of where its node came from (D24 M1): `≈` for a node computed from another
     (a summary, a pruned reply), `≡ (copy of 7)` for a verbatim copy; `""` for the rest."""
     if node.derived_from is not None:
         return f"  {DERIVED_MARK}"
@@ -148,8 +148,8 @@ def plural(count: int, word: str, many: str | None = None) -> str:
 
 
 class Marks:
-    """The cursors a row can be marked with: each open cursor (`◀ 1 scout`, the viewed one
-    `◀ [0] main`, `…` while it works and `?` while a question is open) and each closed one,
+    """The cursors a row can be marked with: each open cursor (`◂ 1 scout`, the viewed one
+    `◂ [0] main`, `…` while it works and `?` while a question is open) and each closed one,
     which stays as its restart record (`○ 2 compaction:1`, drawn dimmed)."""
 
     def __init__(

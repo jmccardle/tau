@@ -187,6 +187,15 @@ asyncio.run(main())
 """
 
 
+def state(pid: int) -> str:
+    """What the kernel says of a process (`/proc/<pid>/stat`: its state, parent and session), for
+    a failure to show; where there is no `/proc`, or the process has gone since, that instead."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").strip()
+    except OSError as e:
+        return f"no stat: {e}"
+
+
 def running(argument: str) -> list[int]:
     """The live `sleep <argument>` processes, found by their command line."""
     return [pid for pid, args in commands().items() if args == ["sleep", argument]]
@@ -258,7 +267,8 @@ def test_a_second_signal_in_the_grace_period_still_leaves_no_command_running(
         program.send_signal(second)
         status = program.wait(timeout=10)
         assert status in (128 + first, -first, 1 if first == signal.SIGINT else 128 + first)
-        assert not running(duration), "the program left before the command was dead"
+        left = {pid: state(pid) for pid in running(duration)}
+        assert not left, f"the program left before the command was dead: {left}"
     finally:
         program.kill()
         for pid in running(duration):

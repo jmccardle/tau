@@ -15,6 +15,7 @@ dynamic = ["version"]
 dependencies = [
     "h11>=0.16",
     "httpx>=0.28",
+    "sniffio>=1.3",  # httpx asks which async library runs by importing it, for every request; an import that fails is not remembered, and costs more than the request's own work
     "websockets>=15",
     "textual>=8.2",
     "ffwf-tau-web>=0.18,<0.19",  # the web client `tau serve` serves (D29 section 9)
@@ -37,7 +38,7 @@ classifiers = [
 [project.optional-dependencies]
 # Local tokenizers for the `tokens` extension (D26 §7): a second wheel built from this repository,
 # always at this wheel's version (scripts/check_tokens_wheel.py holds the pin to it).
-tokens = ["ffwf-tau-tokens==0.18.0"]
+tokens = ["ffwf-tau-tokens==0.18.1"]
 
 # The public repository only: pyproject.toml and README.md ship in the sdist and on PyPI.
 [project.urls]
@@ -53,6 +54,7 @@ dev = [
     "maturin>=1.15,<2",
     "pytest>=8",
     "pytest-timeout>=2.3",  # a hung test fails with its stack instead of hanging the run
+    "pytest-xdist>=3.6",  # the suite runs on every core (`-n auto`, below); `-n 0` runs it in one process
     # tests/tui/test_snapshots.py compares SVGs of Textual's own drawing, so the drawing is pinned
     "textual==8.2.8",
     "rich==15.0.0",
@@ -72,7 +74,10 @@ features = ["abi3"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests/behavior", "tests/providers", "tests/tui", "tests/tokens", "tests"]
-addopts = ["--strict-markers"]
+# Every test owns what it touches (a temporary directory, a socket in one, a port the system
+# picks), so the suite runs a worker per core. `-n 0` runs it in this process: for `-s`, a
+# debugger, or anything that reads the tests' own output in order.
+addopts = ["--strict-markers", "-n", "auto"]
 markers = [
     "local_only(reason): a behavior test of something a wire cannot carry; it runs with local clients only",
     "tokenizers: needs the tokenizer wheel (ffwf-tau-tokens); every test under tests/tokens has it, and without the wheel it is an error unless the run says -m 'not tokenizers'",

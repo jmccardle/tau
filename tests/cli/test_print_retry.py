@@ -48,7 +48,11 @@ class Busy(BaseHTTPRequestHandler):
 @pytest.fixture
 def busy(world: World) -> Iterator[World]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.01},  # how long `shutdown` waits: the default is half a second
+        daemon=True,
+    ).start()
     url = f"http://127.0.0.1:{server.server_port}/v1"
     world.user_config({"default_model": "f", "models": {"f": {"model": "f", "base_url": url}}})
     try:

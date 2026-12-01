@@ -150,7 +150,7 @@ a turn on from where it leaves the cursor (§2); `/tree` runs at once.
   command line): one line per node, its id and its node summary (D32 §1, `12 User · fix the
   parser`, an undo marker `9 Custom · undo /clear`), a single child at the same indent, the
   children of a node with several drawn as branches (`├─`, `└─`), each open cursor where it is
-  (`◀ 0 main`; a closed cursor is not marked). `at` draws only the part below a node.
+  (`◂ 0 main`; a closed cursor is not marked). `at` draws only the part below a node.
 - **`/export [path] [thinking]`**: the cursor's walk as Markdown, `tau export`'s format without
   its header (title, id, `cwd`, node: `/export` has no session row to read them from): the
   answer, or written to `path`. A relative `path` resolves against the session's working

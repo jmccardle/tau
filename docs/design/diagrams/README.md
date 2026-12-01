@@ -12,4 +12,4 @@ the spike wins, then `model.md`.
 
 Conventions: `k` Config, `s` System, `u` User, `a` Assistant, `r` Results,
 `n`/`e` side nodes, `d` a detached root, `c3` a call id (a part, not a node),
-`◀ A.at` cursor A's position, `a1'` a sibling or copy of `a1`.
+`◂ A.at` cursor A's position, `a1'` a sibling or copy of `a1`.

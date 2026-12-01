@@ -10,7 +10,7 @@ from fakes import FakeProvider
 from harness import Harness, scenario
 from textual import events
 from textual.errors import NoWidget
-from tuikit import running, say, shows, type_line
+from tuikit import press, running, say, shows, type_line
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -24,7 +24,7 @@ async def test_a_removed_widget_is_not_under_the_pointer(tmp_path: Path) -> None
     h = await Harness.create(tmp_path, provider=FakeProvider([say("a paragraph of the reply")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "a paragraph of the reply")
         paragraph = app.query("MarkdownParagraph").first()  # Textual's block, by its CSS type name
         region = app.screen.find_widget(paragraph).region

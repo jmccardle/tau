@@ -1130,7 +1130,11 @@ class _OneCall(BaseHTTPRequestHandler):
 
 def test_verbose_says_one_call_not_1_calls(world: World) -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _OneCall)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.01},  # how long `shutdown` waits: the default is half a second
+        daemon=True,
+    ).start()
     try:
         url = f"http://127.0.0.1:{server.server_port}/v1"
         world.user_config({"default_model": "f", "models": {"f": {"model": "f", "base_url": url}}})

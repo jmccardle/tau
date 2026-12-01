@@ -15,9 +15,9 @@ const MIN_WIDTH: usize = 2;
 /// Characters of a node's text a row keeps before the width cuts it.
 const PREVIEW: usize = 200;
 const STUB_GLYPH: &str = "├┄";
-const OPEN_MARK: &str = "◀";
+const OPEN_MARK: &str = "◂";
 const CLOSED_MARK: &str = "○";
-const DERIVED_MARK: &str = "⧉";
+const DERIVED_MARK: &str = "≈";
 const COPY_MARK: &str = "≡";
 
 /// The tag a row starts with, which colours it.
@@ -245,8 +245,8 @@ pub struct Flags {
     pub asking: bool,
 }
 
-/// The cursors a row can be marked with: each open cursor (`◀ 1 scout`, the viewed one
-/// `◀ [0] main`, `…` while it works and `?` while a question is open) and each closed one, which
+/// The cursors a row can be marked with: each open cursor (`◂ 1 scout`, the viewed one
+/// `◂ [0] main`, `…` while it works and `?` while a question is open) and each closed one, which
 /// stays as its restart record (`○ 2 compaction:1`, drawn dimmed).
 #[derive(Debug)]
 pub struct Marks {
@@ -357,7 +357,7 @@ fn turn_summary(row: &Row) -> String {
     }
 }
 
-/// Where a node's content came from (D24 M1): `⧉` for one computed from another, `≡ (copy of 7)`
+/// Where a node's content came from (D24 M1): `≈` for one computed from another, `≡ (copy of 7)`
 /// for a verbatim copy, nothing for the rest.
 fn provenance_mark(node: &Node) -> String {
     if node.derived_from.is_some() {

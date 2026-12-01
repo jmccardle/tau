@@ -18,7 +18,7 @@ from fakes import FAKE_PROVIDER, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 from textual.pilot import Pilot
 from textual.widgets import DataTable, OptionList, Tree
-from tuikit import Gatekeeper, Tuner, check_screen, running, say, shows, type_line, until
+from tuikit import Gatekeeper, Tuner, check_screen, press, running, say, shows, type_line, until
 from world import World
 
 from tau import PROTOCOL, Compaction, Part, Stop, UserConfig, Welcome, model_config, read_models
@@ -80,10 +80,36 @@ async def test_a_reply_with_thinking_and_a_tool(
     )
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "what do my notes say?")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "It says **hello** from the notes.")
         await picture(pilot, app, "a_reply_with_thinking_and_a_tool")
     await h.close()
+
+
+@scenario
+async def test_fold_marks_are_one_cell_wide_in_every_font(tmp_path: Path) -> None:
+    """`▶` is two cells wide in Noto Sans Mono, and cosmic-term then shifts the rest of the row:
+    the boxes of the transcript and the rows of the tree fold with `▸` and `▾`."""
+    calling = Reply([Part.Thinking("hm"), Part.Call("c1", "read", "{}")], Stop.Tools)
+    h = await start(
+        tmp_path,
+        provider=FakeProvider([calling, say("done")]),
+        tools=[FakeTool("read", "ok")],
+    )
+    async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
+        await type_line(pilot, "read it")
+        await press(pilot, "enter")
+        await shows(pilot, app, "done")
+        transcript = app.export_screenshot()
+        await press(pilot, "ctrl+g")
+        await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
+        tree = app.export_screenshot()
+    await h.close()
+    assert "▸" in transcript
+    assert "▾" in tree
+    for screen in (transcript, tree):
+        assert "▶" not in screen
+        assert "▼" not in screen
 
 
 @scenario
@@ -99,7 +125,7 @@ async def test_a_question_waiting_for_an_answer(
     )
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "read it")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "run read?")
         await picture(pilot, app, "a_question_waiting_for_an_answer")
     await h.close()
@@ -111,9 +137,9 @@ async def test_the_tree(tmp_path: Path) -> None:
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         for line, answer in (("one", "first answer"), ("two", "second answer")):
             await type_line(pilot, line)
-            await pilot.press("enter")
+            await press(pilot, "enter")
             await shows(pilot, app, answer)
-        await pilot.press("ctrl+g")
+        await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
         await picture(pilot, app, "the_tree")
     await h.close()
@@ -124,7 +150,7 @@ async def test_the_tree_with_a_branch_and_a_closed_cursor(tmp_path: Path) -> Non
     h = await start(tmp_path, provider=FakeProvider([say("first answer"), say("side answer")]))
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "one")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "first answer")
         scout = await h.client.open(1)
         await h.client.set_label(scout, "scout")
@@ -133,7 +159,7 @@ async def test_the_tree_with_a_branch_and_a_closed_cursor(tmp_path: Path) -> Non
         gone = await h.client.open(1)
         await h.client.set_label(gone, "compaction:1")
         await h.client.close_cursor(gone)
-        await pilot.press("ctrl+g")
+        await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
         await until(
             pilot,
@@ -174,9 +200,9 @@ async def test_the_tree_of_a_compacted_session(tmp_path: Path) -> None:
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         for line, answer in (("go 1", "one"), ("go 2", "two"), ("go 3", "rrrr"), ("go 4", "four")):
             await type_line(pilot, line)
-            await pilot.press("enter")
+            await press(pilot, "enter")
             await shows(pilot, app, answer)
-        await pilot.press("ctrl+g")
+        await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
         await until(
             pilot,
@@ -200,7 +226,7 @@ async def test_the_session_picker(
     h = await start(tmp_path, provider=FakeProvider([]))
     sessions = world.tau / "sessions"
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL, sessions=sessions) as (app, pilot):
-        await pilot.press("ctrl+o")
+        await press(pilot, "ctrl+o")
         await until(pilot, lambda: isinstance(app.screen, SessionPicker))
         await until(pilot, lambda: app.screen.query_one(DataTable).row_count == 3)
         await picture(pilot, app, "the_session_picker")
@@ -222,7 +248,7 @@ async def test_the_model_picker(tmp_path: Path) -> None:
     h = await start(tmp_path, provider=FakeProvider([]), catalog=catalog)
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "/model")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#pick-dialog")))
         await until(pilot, lambda: app.screen.query_one("#pick-list", OptionList).option_count == 3)
         await picture(pilot, app, "the_model_picker")
@@ -239,7 +265,7 @@ async def test_an_options_form(tmp_path: Path) -> None:
     )
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "/config tuner")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#options-dialog")))
         await picture(pilot, app, "an_options_form")
     await h.close()

@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 from textual.widgets import Button
-from tuikit import Gatekeeper, answer, running, say, shows, type_line, until
+from tuikit import Gatekeeper, answer, press, running, say, shows, type_line, until
 
 from tau import Author, Body, Cursor, Outcome, Part, Permissions, Stop, Subject, model_config
 
@@ -67,7 +67,7 @@ async def test_escape_in_a_question_declines_it_and_does_not_abort(tmp_path: Pat
         # The box is in the screen's text once it is attached; it takes the keyboard after it is
         # mounted (a deferred focus), and Esc in the editor aborts. Seen on a slow Windows runner.
         await until(pilot, lambda: any(w is app.focused for w in app.query(".question-box *")))
-        await pilot.press("escape")
+        await press(pilot, "escape")
         await shows(pilot, app, "done")
         assert gate.verdicts == [None]
     await h.close()
@@ -109,14 +109,14 @@ async def test_a_text_question_is_answered_in_its_field(tmp_path: Path) -> None:
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "how many?")
         await pilot.click(".question-box Input")
-        await pilot.press("x")
-        await pilot.press("enter")
+        await press(pilot, "x")
+        await press(pilot, "enter")
         await until(
             pilot,
             lambda: any("is not an integer" in str(w.render()) for w in app.query(".form-error")),
         )
         assert app.query(".question-box"), "a refused answer stays in its box"
-        await pilot.press("backspace", "7", "enter")
+        await press(pilot, "backspace", "7", "enter")
         await shows(pilot, app, "ok")
         assert asks.answer == 7
     await h.close()
@@ -167,7 +167,7 @@ async def test_a_question_asked_by_a_step_the_user_started_in_the_tui_is_answere
     h = await Harness.create(tmp_path, provider=FakeProvider([say("done")]), extensions=[asks])
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "go")
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await shows(pilot, app, "proceed?")
         await answer(pilot, app)
         await shows(pilot, app, "done")

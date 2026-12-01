@@ -36,7 +36,13 @@ class HttpMcp:
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/mcp"
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={
+                "poll_interval": 0.01
+            },  # how long `shutdown` waits: the default is half a second
+            daemon=True,
+        )
         self._thread.start()
 
     def post(self, request: BaseHTTPRequestHandler) -> None:

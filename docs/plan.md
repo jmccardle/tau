@@ -428,6 +428,9 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
   `images`, `image(sha256)` reads one, `@path` attaches an image file; the store says version 3
   only once a user image is written. Merged as `feat/user-images`, with tau-code's composer in
   `ffwf-tau-web` 0.18 (released first); `ffwf-tau` pins `ffwf-tau-web>=0.18,<0.19`.
+- **0.18.1 (released 2026-11-29): a fix release.** The TUI's and trusty's marks are one cell wide
+  in every font (`▸ ▾ ◌ ◂ ≈`), every HTTP request stops paying for a failed import, and the test
+  suite runs a worker per core (the gate is held under five minutes).
 - **The HTTP edge (D29), tau-code's Phase T.** `tau serve` also listens over HTTP (SSE
   and POST, a bearer token in the serve record), both transports by default; `RemoteClient`
   dials it; the behavior suite runs a third wired mode, `http`. Merged as `ea0a3dcd`. Windows' HTTP-only serve is T2 (D29 Open 1).

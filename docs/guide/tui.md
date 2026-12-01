@@ -106,10 +106,10 @@ client's name and no buttons.
   as above ([What τ does for you](built-ins.md)).
 - **Ctrl+G is the tree**: the walk of the cursor you view runs straight down from the first node.
   Each turn (your message and what followed) is one row that folds (`user: fix it  +14 · 6 calls`).
-  Every other branch hangs off the walk as one folded line, a *stub*: `├┄ 3 nodes, 1 turn ◀ 1 scout …`
+  Every other branch hangs off the walk as one folded line, a *stub*: `├┄ 3 nodes, 1 turn ◂ 1 scout …`
   says how big it is and which cursors are on it (`…` working, `?` a question open). Right unfolds
   a stub to its turns; the line it shows goes through the cursor on it, else the longest line.
-  Cursors are marked `◀ 1 scout` where they are (a folded turn or stub lists the ones inside it, so
+  Cursors are marked `◂ 1 scout` where they are (a folded turn or stub lists the ones inside it, so
   none is out of sight); a closed cursor is dimmed `○ 2 compaction:1`. The
   highlighted node is shown whole beside the rows, under the length of the viewed walk in nodes and
   tokens. While the tree is open the highlight follows the viewed cursor as it works; moving it
