@@ -16,6 +16,7 @@ started for it (D23 section 5).
 
 import asyncio
 import errno
+import io
 import os
 import select
 import sys
@@ -146,15 +147,19 @@ def _gone(terminal: TextIO) -> bool:
 
 def _watch_hangup(
     terminal: TextIO, loop: asyncio.AbstractEventLoop, then: Callable[[], None]
-) -> Callable[[], None]:
+) -> Callable[[], None] | None:
     """Run `then` in `loop` once `terminal` has hung up (`_gone`); the function that stops the
     watch. Only the session's leader hears of a hangup by signal, and under a shell that is the
     shell, which may pass SIGHUP on late or never. Meanwhile Textual reads end of file again and
     again in its input thread, and its output thread dies of EIO at its next write, after which
     the app blocks once its output queue is full: nothing in the app ends it. A thread waits in
     `poll` for the terminal's POLLHUP (asked for by no event at all, so input does not wake it),
-    or for the stop."""
-    fd = terminal.fileno()
+    or for the stop. None, and no watch, when `terminal` has no descriptor (a program that
+    embeds τ and gives it a stream of its own): no kernel can hang that up."""
+    try:
+        fd = terminal.fileno()
+    except io.UnsupportedOperation:
+        return None
     wake, woken = os.pipe()
 
     def watch() -> None:
@@ -189,7 +194,7 @@ async def launch(
     loop = asyncio.get_running_loop()
     ended.task = asyncio.current_task()
     on_ending(loop, ended)
-    unwatch = _watch_hangup(process.stdin, loop, ended.lost) if HANGUP is not None else None
+    unwatch = None if HANGUP is None else _watch_hangup(process.stdin, loop, ended.lost)
     try:
         return await _launch(process, args, theme, home, ended)
     finally:
