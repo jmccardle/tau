@@ -283,7 +283,7 @@ class TauApp(App[None])
     CSS_PATH = 'tau.tcss'
     MODES: ClassVar[dict[str, str | Callable[[], Screen[Any]]]] = {'_default': TauScreen}
     COMMANDS: ClassVar[set[type[Provider] | Callable[[], type[Provider]]]] = {TauCommands}
-    BINDINGS: ClassVar[list[BindingType]] = [Binding('escape', 'abort', 'Abort', show=False), Binding('ctrl+c', 'interrupt', 'Abort / quit', show=False, priority=True), Binding('ctrl+q', 'quit', 'Quit', show=False, priority=True), Binding('ctrl+r', "fold('thinking')", 'Fold thinking', show=False), Binding('ctrl+t', "fold('tools')", 'Fold tool boxes', show=False), Binding('alt+left', "move('previous')", 'Previous cursor', show=False), Binding('alt+right', "move('next')", 'Next cursor', show=False), Binding('ctrl+g', "move('tree')", 'The tree', show=False), Binding('ctrl+o', "move('sessions')", 'Sessions', show=False), Binding('ctrl+n', "move('new')", 'New session', show=False), Binding('ctrl+up', "scroll('up')", 'Scroll up', show=False), Binding('ctrl+down', "scroll('down')", 'Scroll down', show=False)]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding('escape', 'abort', 'Abort', show=False), Binding('ctrl+c', 'interrupt', 'Abort / quit', show=False, priority=True), Binding('ctrl+q', 'quit', 'Quit', show=False, priority=True), Binding('ctrl+r', "fold('thinking')", 'Fold thinking', show=False), Binding('ctrl+t', "fold('tools')", 'Fold tool boxes', show=False), Binding('alt+left', "move('previous')", 'Previous cursor', show=False, priority=True), Binding('alt+right', "move('next')", 'Next cursor', show=False, priority=True), Binding('ctrl+g', "move('tree')", 'The tree', show=False, priority=True), Binding('ctrl+o', "move('sessions')", 'Sessions', show=False, priority=True), Binding('ctrl+n', "move('new')", 'New session', show=False, priority=True), Binding('ctrl+up', "scroll('up')", 'Scroll up', show=False), Binding('ctrl+down', "scroll('down')", 'Scroll down', show=False)]
 ```
 
 The terminal UI of one session, over `client`, viewing `cursor`.
@@ -300,7 +300,8 @@ failure is shown, the transcript stays readable and `return_code` is 1 once the 
 The keys: Enter sends, Ctrl+J starts a new line, Tab completes, Esc aborts the cursor's step
 (or declines the question the keyboard is in), Ctrl+C aborts if busy, else clears the draft,
 else quits when pressed twice, Ctrl+R folds the thinking and Ctrl+T the tool boxes, Ctrl+Q
-quits. `/` starts a command; one missing arguments opens a form for them.
+quits. `/` starts a command; one missing arguments opens a form for them. Keys typed after
+asking for a dialog, before it has the keyboard, wait for it (`tau.tui._ahead`).
 
 ### tau.tui.TauApp.__init__
 
@@ -394,6 +395,23 @@ async def view(self, cursor: int) -> None
 View `cursor`, an open one: watch it (and so stop hearing the last one's `Live`), read
 its walk again and show its state. `LookupError` for a cursor that is not open.
 
+### tau.tui.TauApp.on_event
+
+```python
+async def on_event(self, event: events.Event) -> None
+```
+
+A key typed while a dialog is on its way waits for it, and goes to it when the dialog
+is `Ready` (`tau.tui._ahead`).
+
+### tau.tui.TauApp.check_action
+
+```python
+def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None
+```
+
+The moves are keys of the transcript's screen: over a dialog, the dialog has them.
+
 ### tau.tui.TauApp.action_abort
 
 ```python
@@ -425,7 +443,8 @@ def action_move(self, what: str) -> None
 ```
 
 Alt+Left, Alt+Right, Ctrl+Z, Ctrl+G, Ctrl+O, Ctrl+N: a move (`tau.tui._moves`), a task
-of its own because it may ask a question.
+of its own because it may ask a question. The keys typed until its dialog has the
+keyboard, or until it is done, wait (`tau.tui._ahead`).
 
 ### tau.tui.TauApp.action_scroll
 
@@ -476,6 +495,16 @@ Attributes:
         (:meth:`compose_footer`), both pinned, so the buttons stay on screen
         however long the body is . ``None`` keeps the
         plain stack.
+
+### tau.tui.TauDialog.Ready
+
+```python
+class Ready(events.Event)
+```
+
+Posted to the app when the dialog is mounted: its `on_mount` has asked for the
+keyboard, and the focus lands before the app handles this. Keys typed ahead may go to it
+now.
 
 ### tau.tui.TauDialog.__init__
 

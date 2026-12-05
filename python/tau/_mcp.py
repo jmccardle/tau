@@ -259,7 +259,11 @@ class Mcp:
             authorization.load()
         tasks = {s.name: asyncio.ensure_future(self._start_one(s)) for s in self.servers}
         if tasks:
-            _, slow = await asyncio.wait(tasks.values(), timeout=self._within)
+            try:
+                _, slow = await asyncio.wait(tasks.values(), timeout=self._within)
+            except asyncio.CancelledError:
+                await _abandon(list(tasks.values()))
+                raise
             for task in slow:
                 task.cancel()
             await asyncio.gather(*slow, return_exceptions=True)
@@ -478,6 +482,18 @@ def _default_start() -> float:
     from tau._lifecycle import START_TIMEOUT  # noqa: PLC0415 - it imports the built-ins
 
     return START_TIMEOUT
+
+
+async def _abandon(tasks: "list[asyncio.Future[_Started]]") -> None:
+    """End the server starts of a `start` that was cancelled: `asyncio.wait` leaves them running.
+    A start still under way is cancelled (and stops what it started); a server that had started
+    is stopped."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    for task in tasks:
+        if not task.cancelled() and task.exception() is None:
+            await task.result()[0].stop(grace=_KILL_GRACE)
 
 
 def _why_not(task: "asyncio.Future[_Started]", server: McpServer, within: float) -> str | None:

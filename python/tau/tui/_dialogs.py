@@ -28,6 +28,7 @@ written rather than the day someone remembers to add seven rules for it.
 from collections.abc import Iterable
 from typing import Any, ClassVar, Literal, TypeVar
 
+from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
@@ -92,9 +93,23 @@ class TauDialog(ModalScreen[_T]):
 
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel", show=False)]
 
+    class Ready(events.Event):
+        """Posted to the app when the dialog is mounted: its `on_mount` has asked for the
+        keyboard, and the focus lands before the app handles this. Keys typed ahead may go to it
+        now."""
+
     def __init__(self, title: str | None = None) -> None:
         super().__init__()
         self._title = self.TITLE_TEXT if title is None else title
+        self.ready = False
+        """Whether the dialog has been mounted and has asked for the keyboard (`Ready`)."""
+
+    @on(events.Mount)
+    def _say_ready(self) -> None:
+        """After the subclass's `on_mount` (Textual runs a base class's handler after its
+        subclass's), which asks for the keyboard as a callback on the app: `Ready` follows it."""
+        self.ready = True
+        self.app.post_message(self.Ready())  # pyright: ignore[reportUnknownMemberType]
 
     def get_widget_at(self, x: int, y: int) -> tuple[Widget, Region]:
         """The widget under (x, y), unless it has left the DOM since the last paint (`NoWidget`)."""

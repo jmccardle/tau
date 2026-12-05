@@ -1931,6 +1931,17 @@ The variables of τ's environment a stdio MCP server's process gets: `HOME`, `LO
 (`()…`) is not passed. The server's `env` goes over them, and is the only way any other variable,
 a key above all, reaches it.
 
+### whole start (of a process in a session of its own)
+`tau._process_start.start_whole` (private); used by `_command_hooks_run` and `_mcp_process.spawn` · D24 section 12, D34 · new (0.18)
+
+asyncio starts a process, then connects its pipes over several turns of the loop; the process
+runs meanwhile and may already have started children. A cancellation in that time would have
+asyncio kill the process alone (SIGKILL to its pid, not its group), leaving its children running.
+`start_whole` lets the start complete and then ends the whole process group the caller's way (a
+hook command's `terminate`, an MCP server's `stop`), and the cancellation goes on; a start that
+failed started nothing. A cancelled `Mcp.start` likewise cancels its server starts and stops the
+servers that had started (`asyncio.wait` leaves them running).
+
 ### standing notice
 `Hub.stand`, `Hub.forget_standing` (private); `TreeHandle.tell` from a `start` · D24 section 12 (amends D32 §2, §4) · new (0.18)
 
@@ -2406,6 +2417,24 @@ widget's parent, which is `None`, and crashes. Here a widget that is no longer a
 the pointer: `get_widget_at` raises `NoWidget` and `get_widget_and_offset_at` answers
 `(None, None)`, which is what Textual answers for a point with nothing at it. `TauApp` names it as
 its `_default` mode's screen.
+
+### keys typed ahead, KeysAhead, TauDialog.Ready
+`tau.tui._ahead.KeysAhead` (private), `tau.tui.TauDialog.Ready`, `TauDialog.ready` · D23 §2 · new (0.18)
+
+The keys a person types after asking for a dialog and before its field has the keyboard. A
+dialog is opened by a task, after calls to the session (Ctrl+O lists and probes the sessions; a
+`/` line is parsed), and once pushed it takes the keyboard a message after it is mounted; a key
+typed in either gap went to the editor or to a screen with nothing focused. `TauApp` holds such
+keys: from the move key (the moves are priority bindings, so the app sees them before the next
+key, and only over the transcript's screen), from Enter on a `/` line (the editor hands over the
+keys already queued to it), and while the top screen is a `TauDialog` that is not yet `ready`.
+A dialog posts `TauDialog.Ready` (an event, which `TauApp.on_event` takes with the keys) to the
+app after its `on_mount` has asked for the keyboard; the held keys then go, in the order typed
+(`Message.time`), to its field. A request that ends without
+a dialog (none was needed, it was refused, it failed, it was cancelled) ends its **hold**, and the
+keys go to wherever the keyboard is then, the editor, after any line given back to it: where they
+would have landed had the person waited. Escape is held like any key, so one typed ahead closes
+the dialog once it is up. Ctrl+C and Ctrl+Q are never held.
 
 ### transcript
 `tau.tui._transcript.ChatDisplay` · D23 §2 · new
@@ -3804,11 +3833,14 @@ SIGINT (the socket goes first, then the driver stops and each stream gets `end`,
 fails (exit 1). `-d [--json]` starts it detached (its output in `<id>.log`) and prints the record
 once a `hello` answers; a server already serving the session is printed with `"started": false`,
 a record whose socket does not answer is stale and replaced, and two `-d` at once race for the lease
-(the loser prints the winner's record). A session held by a process that is not a server fails
-with the `Leased` error after 5 seconds. A detached server exits after 10 minutes with no client
+(the loser prints the winner's record). `-d` waits for events, never a length of time: the record
+answering, or its child exiting. While it waits for a server of an existing session it keeps a
+claim, `.wanting-*` in the serve directory (`{"session", "pid"}`), so that a `-d` whose child lost
+the race waits on for the winner's record; a session held by a process that is not a server fails
+with the `Leased` error as soon as no live claim for it remains. A detached server exits after 10 minutes with no client
 connected and every cursor at rest (a cursor with an open question is not at rest). `--stop`
 asks the recorded pid to stop once it answers `hello` (`POST /shutdown` on its edge, D29 §10;
-SIGTERM to a server with no edge) and waits for the record to go. The
+SIGTERM to a server with no edge) and waits for the record to go or its process to exit. The
 server, on SIGTERM or SIGINT, first aborts every cursor and waits (3 seconds at most) for each to
 rest, so an agent's tool is cancelled and closes the agent's cursor, as an interrupted `-p` does;
 then the server closes as above;

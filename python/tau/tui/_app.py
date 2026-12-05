@@ -12,6 +12,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, ClassVar
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.command import Provider
@@ -37,7 +38,9 @@ from tau._events import (
 )
 from tau._protocol import Welcome
 from tau._values import Json
+from tau.tui._ahead import KeysAhead
 from tau.tui._chat import ReasoningRegion, ToolBox
+from tau.tui._dialogs import TauDialog
 from tau.tui._editor import ChatInput, CommandPopup, Composer, PendingInput
 from tau.tui._fields import Refused
 from tau.tui._forms import QuestionBox, QuestionStack
@@ -82,6 +85,10 @@ async def _broken(app: "TauApp", transcript: ChatDisplay, error: LiveOutOfOrder)
     app.toast(f"{error}; the reply is shown when it is saved", title="live reply", severity="error")
 
 
+def _refresh_bar(app: "TauApp") -> None:
+    app.query_one(CursorBar).show(bar_text(app.session.views, app.session.labels, app.cursor))
+
+
 _SEVERITY: dict[NoticeLevel, SeverityLevel] = {
     "info": "information",
     "warning": "warning",
@@ -115,7 +122,8 @@ class TauApp(App[None]):
     The keys: Enter sends, Ctrl+J starts a new line, Tab completes, Esc aborts the cursor's step
     (or declines the question the keyboard is in), Ctrl+C aborts if busy, else clears the draft,
     else quits when pressed twice, Ctrl+R folds the thinking and Ctrl+T the tool boxes, Ctrl+Q
-    quits. `/` starts a command; one missing arguments opens a form for them.
+    quits. `/` starts a command; one missing arguments opens a form for them. Keys typed after
+    asking for a dialog, before it has the keyboard, wait for it (`tau.tui._ahead`).
     """
 
     CSS_PATH = "tau.tcss"
@@ -127,11 +135,11 @@ class TauApp(App[None]):
         Binding("ctrl+q", "quit", "Quit", show=False, priority=True),
         Binding("ctrl+r", "fold('thinking')", "Fold thinking", show=False),
         Binding("ctrl+t", "fold('tools')", "Fold tool boxes", show=False),
-        Binding("alt+left", "move('previous')", "Previous cursor", show=False),
-        Binding("alt+right", "move('next')", "Next cursor", show=False),
-        Binding("ctrl+g", "move('tree')", "The tree", show=False),
-        Binding("ctrl+o", "move('sessions')", "Sessions", show=False),
-        Binding("ctrl+n", "move('new')", "New session", show=False),
+        Binding("alt+left", "move('previous')", "Previous cursor", show=False, priority=True),
+        Binding("alt+right", "move('next')", "Next cursor", show=False, priority=True),
+        Binding("ctrl+g", "move('tree')", "The tree", show=False, priority=True),
+        Binding("ctrl+o", "move('sessions')", "Sessions", show=False, priority=True),
+        Binding("ctrl+n", "move('new')", "New session", show=False, priority=True),
         Binding("ctrl+up", "scroll('up')", "Scroll up", show=False),
         Binding("ctrl+down", "scroll('down')", "Scroll down", show=False),
     ]
@@ -167,6 +175,7 @@ class TauApp(App[None]):
         """The same toasts whole (title, severity, timeout), oldest first."""
         self._line = CommandLine(self)
         self._moves = Moves(self)
+        self._ahead = KeysAhead(self)
         self._drawing = asyncio.Lock()  # one event, or one switch of cursor, draws at a time
         self._snapshot = tuple(snapshot)
         self._reconnect = reconnect
@@ -190,6 +199,7 @@ class TauApp(App[None]):
             self._line.rows,
             self._line.submit,
             self.action_move,
+            self._ahead,
         )
         yield StatusBar()
 
@@ -198,21 +208,17 @@ class TauApp(App[None]):
         return self.query_one(ChatDisplay)
 
     @property
-    def _editor(self) -> ChatInput:
-        return self.query_one(ChatInput)
-
-    @property
     def draft(self) -> str:
         """The text in the editor."""
-        return self._editor.text
+        return self.query_one(ChatInput).text
 
     def restore_draft(self, text: str) -> None:
         """Give the editor back a line that was not used."""
-        self._editor.restore(text)
+        self.query_one(ChatInput).restore(text)
 
     def focus_editor(self) -> None:
         """Put the keyboard in the editor."""
-        self._editor.focus()
+        self.query_one(ChatInput).focus()
 
     async def complete_value(self, schema: Json, text: str) -> list[Completion]:
         """What could finish `text` as a value of `schema` (a question's answer)."""
@@ -331,12 +337,8 @@ class TauApp(App[None]):
                 case _:
                     pass
             if isinstance(event, CursorView | CursorGone | Labels):
-                self._refresh_bar()
+                _refresh_bar(self)
             tell_trees(self.screen_stack, event)
-
-    def _refresh_bar(self) -> None:
-        text = bar_text(self.session.views, self.session.labels, self.cursor)
-        self.query_one(CursorBar).show(text)
 
     async def view(self, cursor: int) -> None:
         """View `cursor`, an open one: watch it (and so stop hearing the last one's `Live`), read
@@ -355,7 +357,7 @@ class TauApp(App[None]):
         view = self.session.views[cursor]
         await self._transcript.rebuild(await self.client.walk(view.at), self.client.walk)
         await self._follow(view)
-        self._refresh_bar()
+        _refresh_bar(self)
 
     async def _follow(self, view: CursorView) -> None:
         """The viewed cursor's state changed: extend the transcript or read the walk again, then
@@ -378,7 +380,7 @@ class TauApp(App[None]):
         me = self.client.id
         pending = [pending_line(i.data, me) for i in view.items]
         self.query_one(PendingInput).show(pending)
-        self._editor.reclaimable = any(
+        self.query_one(ChatInput).reclaimable = any(
             isinstance(i.data, ItemData.Input) and i.data.by == Author.Frontend(me)
             for i in view.items
         )
@@ -395,6 +397,20 @@ class TauApp(App[None]):
 
     # Keys
 
+    async def on_event(self, event: events.Event) -> None:
+        """A key typed while a dialog is on its way waits for it, and goes to it when the dialog
+        is `Ready` (`tau.tui._ahead`)."""
+        if isinstance(event, TauDialog.Ready):
+            await self._ahead.give()
+        elif not (
+            isinstance(event, events.Key) and not event.is_forwarded and self._ahead.take(event)
+        ):
+            await super().on_event(event)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """The moves are keys of the transcript's screen: over a dialog, the dialog has them."""
+        return action != "move" or isinstance(self.screen, TauScreen)
+
     async def action_abort(self) -> None:
         """Abort the viewed cursor's step (it declines the questions it has open)."""
         try:
@@ -407,8 +423,8 @@ class TauApp(App[None]):
         view = self.session.views.get(self.cursor)
         if view is not None and view.busy:
             await self.action_abort()
-        elif self._editor.text:
-            self._editor.clear_draft()
+        elif self.query_one(ChatInput).text:
+            self.query_one(ChatInput).clear_draft()
         elif monotonic() < self._quit_until:
             await self.action_quit()
         else:
@@ -421,8 +437,9 @@ class TauApp(App[None]):
 
     def action_move(self, what: str) -> None:
         """Alt+Left, Alt+Right, Ctrl+Z, Ctrl+G, Ctrl+O, Ctrl+N: a move (`tau.tui._moves`), a task
-        of its own because it may ask a question."""
-        self.run_worker(self._moves.run(what), group="moves", exclusive=True)
+        of its own because it may ask a question. The keys typed until its dialog has the
+        keyboard, or until it is done, wait (`tau.tui._ahead`)."""
+        self.run_worker(self._moves.run(what, self._ahead.hold()), group="moves", exclusive=True)
 
     def action_scroll(self, direction: str) -> None:
         """Ctrl+Up, Ctrl+Down: a page of the transcript; against its edge, the render window

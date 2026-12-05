@@ -150,7 +150,15 @@ async def _launch(
             sessions=sessions_directory(home, flags.directory),
         )
         ended.app = app
-        await app.run_async()
+        try:
+            await app.run_async()
+        except OSError:
+            # The terminal closed: the kernel sends SIGHUP, and the terminal reads and writes
+            # EIO. Textual's input thread may read that first and make it the error the app
+            # prints as it ends, a write that fails in turn. Both are the hangup, already in
+            # `ended.signal`; any other OSError is not.
+            if ended.signal is None or ended.signal != HANGUP:
+                raise
         if ended.signal is not None:
             return status(ended.signal), None
         return app.return_code or 0, app.switch

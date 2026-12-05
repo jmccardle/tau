@@ -188,7 +188,7 @@ async def probe_record(record: ServeRecord) -> Welcome | None:
     """`probe` for the server `record` names, by the way `dial` reaches it. A record whose pid is
     gone is stale without asking (its port may be another server's now), and so is one whose
     endpoint is answered by another session or process."""
-    if not _alive(record.pid):
+    if not alive(record.pid):
         return None
     if record.socket is not None:
         welcome = await probe(record.socket)
@@ -232,7 +232,7 @@ async def probe(socket: str) -> Welcome | None:
         ) from e
 
 
-def _alive(pid: int) -> bool:
+def alive(pid: int) -> bool:
     """Whether a process with `pid` exists (this user's, or one we may not signal). On Windows
     `os.kill` would terminate it, so the process is opened and asked whether it has exited."""
     if sys.platform == "win32":
@@ -281,7 +281,7 @@ async def live_server(
         return None
     welcome = await probe_record(record)
     if welcome is None:
-        if lease is not None and _alive(record.pid) and is_leased(lease):
+        if lease is not None and alive(record.pid) and is_leased(lease):
             raise ServeFailed(
                 f"session {session} (pid {record.pid}) is stopping; try again", "Stopping"
             )

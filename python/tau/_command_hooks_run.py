@@ -32,6 +32,7 @@ from tau._command_hooks_file import (
     STOP,
     Handler,
 )
+from tau._process_start import start_whole
 
 MAX_OUTPUT = 1 << 20
 """The most a command may write to each of standard output and standard error."""
@@ -207,19 +208,8 @@ async def _run_command(  # noqa: PLR0913, PLR0917 - `run_command`'s own argument
     watch: "asyncio.Future[None] | None",
     grace: float,
 ) -> Ran:
-    argv = handler.args or ("/bin/sh", "-c", cast("str", handler.command))
-    loop = asyncio.get_running_loop()
     try:
-        transport, command = await loop.subprocess_exec(
-            lambda: _Command(running),
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-            env=dict(env),
-            start_new_session=True,
-        )
+        transport, command = await _start(handler, cwd, env, running)
     except OSError as e:
         raise HookFailed(handler, f"did not start: {e.strerror or e}") from e
     stdin = cast("asyncio.WriteTransport", transport.get_pipe_transport(0))
@@ -244,14 +234,40 @@ async def _run_command(  # noqa: PLR0913, PLR0917 - `run_command`'s own argument
     except TimeoutError:
         raise HookFailed(handler, f"timed out after {handler.timeout:g} s and was killed") from None
     finally:
-        if not command.exited.done():  # timed out, or the hook was cancelled
-            await terminate(command.pid)
-            await asyncio.shield(command.exited)
-        transport.close()
+        await _end(transport, command)
     if command.over is not None:
         raise HookFailed(handler, f"wrote over {MAX_OUTPUT} bytes to {_STREAMS[command.over]}")
     code = cast("int", transport.get_returncode())
     return Ran(code, command.text(1), command.text(2))
+
+
+async def _start(
+    handler: Handler, cwd: Path, env: Mapping[str, str], running: set[int]
+) -> tuple[asyncio.SubprocessTransport, _Command]:
+    """Start `handler`'s command as a session leader. A cancellation during the start ends the
+    command's whole process group (`start_whole`, then `_end`), not the command alone."""
+    argv = handler.args or ("/bin/sh", "-c", cast("str", handler.command))
+    loop = asyncio.get_running_loop()
+    starting = loop.subprocess_exec(
+        lambda: _Command(running),
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+        env=dict(env),
+        start_new_session=True,
+    )
+    return await start_whole(starting, lambda began: _end(*began))
+
+
+async def _end(transport: asyncio.SubprocessTransport, command: _Command) -> None:
+    """End the command's process group if the command still runs (it timed out, or the hook
+    was cancelled), wait for the command to exit, and close its pipes."""
+    if not command.exited.done():
+        await terminate(command.pid)
+        await asyncio.shield(command.exited)
+    transport.close()
 
 
 # -- what a command answered

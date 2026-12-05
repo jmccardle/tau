@@ -82,12 +82,15 @@ class Moves:
             "theme": self._theme,
         }
 
-    async def run(self, name: str) -> None:
-        """Do the move `name` on the cursor viewed now; a refusal is a toast."""
+    async def run(self, name: str, end: Callable[[], None]) -> None:
+        """Do the move `name` on the cursor viewed now; a refusal is a toast. `end` is called when
+        it is done: the keys typed meanwhile that no dialog took go on (`tau.tui._ahead`)."""
         try:
             await self._by_name[name](self.app.cursor)
         except (ConnectionError, LookupError, ValueError, PermissionError, Busy) as e:
             self.app.toast(str(e), severity="error")
+        finally:
+            end()
 
     def _view(self, cursor: int) -> CursorView:
         """`cursor`'s view; `NoSuchCursor` if it has been closed since the move began."""

@@ -22,6 +22,7 @@ from textual.message import Message
 from textual.widgets import Static, TextArea
 
 from tau._complete import Completion
+from tau.tui._ahead import KeysAhead
 from tau.tui._fields import Refused
 
 Completions = tuple[int, list[Completion]]
@@ -31,10 +32,15 @@ Completer = Callable[[str], Awaitable[Completions]]
 """What the editor asks on Tab: the text before the cursor, to what could finish its last word."""
 
 
+def holds_nothing() -> None:
+    """The end of the hold of a line that holds no keys: a message opens no dialog."""
+
+
 class ChatInput(TextArea):
     """The message editor. Enter sends, Ctrl+J (or Shift+Enter where the terminal says so) starts a
     new line, Up and Down at the first and last line walk the lines sent before, and Tab finishes
-    the last word through `completer`; further Tabs cycle through the candidates."""
+    the last word through `completer`; further Tabs cycle through the candidates. Enter on a `/`
+    line holds the keys typed after it (`ahead`): the line may open a dialog."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+j", "newline", "New line", show=False),
@@ -42,11 +48,14 @@ class ChatInput(TextArea):
     ]
 
     class Submitted(Message):
-        """Enter: `text` is the draft. The app decides what it is (a message, a command)."""
+        """Enter: `text` is the draft. The app decides what it is (a message, a command), and
+        calls `end` once it has opened the line's dialog, or knows it opens none, to let the keys
+        typed after Enter go on."""
 
-        def __init__(self, text: str) -> None:
+        def __init__(self, text: str, end: Callable[[], None]) -> None:
             super().__init__()
             self.text = text
+            self.end = end
 
     class Reclaim(Message):
         """Up on an empty editor, with a line of this client's waiting in the cursor's
@@ -63,9 +72,10 @@ class ChatInput(TextArea):
             self.items = items
             self.selected = selected
 
-    def __init__(self, completer: Completer) -> None:
+    def __init__(self, completer: Completer, ahead: KeysAhead) -> None:
         super().__init__(id="chat-input", soft_wrap=True, show_line_numbers=False)
         self.completer = completer
+        self._ahead = ahead
         self.sent: list[str] = []
         self._at = -1  # which history line the draft shows; -1: the draft itself
         self._draft = ""
@@ -100,7 +110,8 @@ class ChatInput(TextArea):
             self.sent.append(text)
         self.clear_draft()
         if text.strip():
-            self.post_message(self.Submitted(text))
+            end = self._ahead.hold() if text.startswith("/") else holds_nothing
+            self.post_message(self.Submitted(text, end))
 
     def restore(self, text: str) -> None:
         """Put `text` back at the start of the draft: a line the app could not use."""
@@ -113,7 +124,10 @@ class ChatInput(TextArea):
         self._at, self._cycle = -1, []
 
     def on_key(self, event: events.Key) -> None:
-        if event.key == "enter":
+        if self._ahead.take(event):  # it came before Enter on a `/` line was taken up
+            event.prevent_default()
+            event.stop()
+        elif event.key == "enter":
             event.prevent_default()
             event.stop()
             self.send()
@@ -199,18 +213,20 @@ class Composer(Vertical):
         self,
         completer: Completer,
         rows: Callable[[str], list[Completion]],
-        submit: Callable[[str], Awaitable[None]],
+        submit: Callable[[str, Callable[[], None]], Awaitable[None]],
         move: Callable[[str], None],
+        ahead: KeysAhead,
     ) -> None:
         super().__init__(id="composer")
         self._move = move
         self._completer = completer
         self._rows = rows
         self._submit = submit
+        self._ahead = ahead
 
     def compose(self) -> ComposeResult:
         yield CommandPopup()
-        yield ChatInput(self._completer)
+        yield ChatInput(self._completer, self._ahead)
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         event.stop()
@@ -235,7 +251,7 @@ class Composer(Vertical):
     def on_chat_input_submitted(self, event: ChatInput.Submitted) -> None:
         event.stop()
         if event.text.strip():
-            self._send(event.text)
+            self._send(event.text, event.end)
 
     def on_chat_input_reclaim(self, event: ChatInput.Reclaim) -> None:
         event.stop()
@@ -246,8 +262,8 @@ class Composer(Vertical):
         self._move("edit")
 
     @work(group="submit")
-    async def _send(self, text: str) -> None:
-        await self._submit(text)
+    async def _send(self, text: str, end: Callable[[], None]) -> None:
+        await self._submit(text, end)
 
 
 class CommandPopup(Static):

@@ -13,7 +13,7 @@ lines only), `commandline.values` for the field of a form or a question.
 import json
 import os
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Protocol, cast
@@ -186,15 +186,25 @@ class CommandLine:
 
     # Enter
 
-    async def submit(self, text: str) -> None:
+    async def submit(self, text: str, end: Callable[[], None]) -> None:
         """Send the draft (already out of the editor) as a message, or run it as a command line.
         A line that was not taken, because it was refused, the session could not take it, or the
-        form was cancelled, goes back to the editor, and a refusal is a toast saying why."""
+        form was cancelled, goes back to the editor, and a refusal is a toast saying why. `end`
+        lets the keys typed after Enter go on: called once the line is known to open no dialog,
+        and when it is done (a dialog it opens takes them when it is ready)."""
+        try:
+            await self._submit(text, end)
+        finally:
+            end()  # after the line is back in the editor: what was typed after it follows it
+
+    async def _submit(self, text: str, end: Callable[[], None]) -> None:
         app = self.app
         taken = False
         try:
             if text.strip() != "/":
-                taken = await (self._command(text) if text.startswith("/") else self._send(text))
+                taken = await (
+                    self._command(text, end) if text.startswith("/") else self._send(text)
+                )
         except ConnectionError as e:
             app.toast(
                 f"{e}. The line may have reached the session (check the transcript); "
@@ -210,7 +220,7 @@ class CommandLine:
         await self.app.client.send(self.app.cursor, text)
         return True
 
-    async def _command(self, line: str) -> bool:
+    async def _command(self, line: str, end: Callable[[], None]) -> bool:
         app = self.app
         try:
             parsed = await app.client.parse_line(app.cursor, line)
@@ -219,6 +229,7 @@ class CommandLine:
                 app.toast(f"no command /{e.name}", severity="error")
                 return False
             app.toast(f"no command /{e.name}: sent as text", severity="warning")
+            end()
             return await self._send(line)
         if parsed.extension is not None and not parsed.args:
             return await self._configure(parsed.extension, parsed.save)
@@ -226,6 +237,7 @@ class CommandLine:
             return await self._configure_which()
         if parsed.missing:
             return await self._ask_then_run(parsed)
+        end()
         await self._run(parsed)
         return True
 

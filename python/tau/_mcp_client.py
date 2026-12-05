@@ -137,7 +137,7 @@ class McpClient:
         client = cls(server, authorization)
         try:
             if server.transport == "stdio":
-                client._transport = await _Stdio.open(client, cwd)
+                client._transport = await _Stdio.open(client, cwd, cancel_grace)
             else:
                 client._transport = _Http(client)
             await client._handshake()
@@ -323,11 +323,16 @@ class _Stdio:
         self._stdout_reader = asyncio.ensure_future(self._read())
 
     @classmethod
-    async def open(cls, client: McpClient, cwd: Path) -> "_Stdio":
+    async def open(cls, client: McpClient, cwd: Path, cancel_grace: float) -> "_Stdio":
         server = client.server
         try:
             process = await spawn(
-                server.command, server.args, environment(server.env), cwd, READ_LIMIT
+                server.command,
+                server.args,
+                environment(server.env),
+                cwd,
+                READ_LIMIT,
+                cancel_grace=cancel_grace,
             )
         except OSError as e:
             why = e.strerror or str(e)

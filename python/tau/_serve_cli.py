@@ -13,8 +13,11 @@
   answers: the record of a server already serving the session with `"started": false` (a record
   whose socket does not answer is stale and replaced); a failure before the record appears, with
   its message intact, exit 1. The parent asks what needs a person (trust) first; the child has no
-  terminal. A session another process holds without serving it never yields a record: the parent
-  waits `BOUND_SECONDS` for one and then fails with the `Leased` error.
+  terminal. The parent waits for what settles it, not for a length of time: the record answering,
+  or the child exiting. A child that lost the session to another process fails `Leased`; the
+  parent then waits on for the record only while another `-d` for the session is still waiting
+  for its own server (`_wanting`), and otherwise fails with the `Leased` error at once (the holder
+  is no server starting, and will never write a record).
 - `tau serve --stop [session flags]` checks that the recorded pid answers `hello`, asks it to
   stop (`POST /shutdown` on its HTTP edge, with the token; SIGTERM to a server with no edge, or one
   whose edge does not take it), and waits for the record to go.
@@ -55,6 +58,7 @@ from tau._serve import Server, serve_session
 from tau._serve_record import (
     ServeFailed,
     ServeRecord,
+    alive,
     checked_socket,
     live_record,
     live_server,
@@ -74,12 +78,10 @@ from tau._web_client import MISSING, installed, web_client
 
 IDLE_SECONDS: Final = 600.0
 """How long a detached server rests (no client connected, every cursor at rest) before it exits."""
-BOUND_SECONDS: Final = 5.0
-"""How long `-d` waits for a record to appear and `--stop` for it to go. No wait is infinite."""
 WIND_DOWN_SECONDS: Final = 3.0
-"""How long a stopping server waits for aborted cursors to rest, under `--stop`'s own bound. A
-hook never returns on an abort (M7), so the wait is bounded; past it the driver stops as a crash
-would."""
+"""How long a stopping server waits for aborted cursors to rest. A hook never returns on an abort
+(M7), so the wait is bounded; past it the driver stops as a crash would. `--stop` waits for the
+server to exit, which these bounds make sure of."""
 _POLL: Final = 0.05
 
 
@@ -416,8 +418,13 @@ async def _detach(run: Process, args: argparse.Namespace) -> int:
     handle, name = tempfile.mkstemp(prefix=".starting-", suffix=".log", dir=directory)
     os.close(handle)
     pending = Path(name)
-    child, broke_away = _spawn(run, pending)
-    found = await _record_of(directory, existing, child, pending)
+    wanting = _want(directory, existing)
+    try:
+        child, broke_away = _spawn(run, pending)
+        found = await _record_of(directory, existing, child, pending, wanting)
+    finally:
+        if wanting is not None:
+            wanting.unlink(missing_ok=True)
     if found is not None:
         pending.unlink(missing_ok=True)
         started = found.pid == child.pid
@@ -485,21 +492,61 @@ def interpreter_flags() -> list[str]:
 
 
 async def _record_of(
-    directory: Path, session: str | None, child: subprocess.Popen[bytes], pending: Path
+    directory: Path,
+    session: str | None,
+    child: subprocess.Popen[bytes],
+    pending: Path,
+    wanting: Path | None,
 ) -> ServeRecord | None:
     """The record of a server that answers: the session's (its own, or a winner's if `child`
-    lost the race for the lease), else the one `child` writes. `None` if none answers within
-    `BOUND_SECONDS`, or `child` has failed for a reason that no record will cure."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + BOUND_SECONDS
-    while loop.time() < deadline:
+    lost the race for the lease), else the one `child` writes. `None` once `child` has failed for
+    a reason that no record will cure: an error of its own, or `Leased` when no other `-d` for the
+    session is still waiting for its server. No bound of time: each step of the child's start is
+    bounded by its own (an extension's `start_timeout`), so the child writes its record or exits,
+    and each other `-d` ends with its own child."""
+    while True:
         record = await _candidate(directory, session, child.pid)
         if record is not None and await probe_record(record) is not None:
             return record
-        if child.poll() is not None and not _leased(child, pending):
-            return None  # nobody else's record can cure what went wrong
+        if child.poll() is not None:
+            if not _leased(child, pending):
+                return None
+            if session is None or not _wanting(directory, session, wanting):
+                # Its server wrote its record before its `-d` stopped waiting: a last look.
+                record = await _candidate(directory, session, child.pid)
+                live = record is not None and await probe_record(record) is not None
+                return record if live else None
         await asyncio.sleep(_POLL)
-    return None
+
+
+_WANTING: Final = ".wanting-"
+"""The prefix of a `-d`'s claim in the serve directory: `{"session", "pid"}`, from before its
+child starts until it has its answer."""
+
+
+def _want(directory: Path, session: str | None) -> Path | None:
+    """Say, for the other `-d` calls, that this one waits for a server of `session` (an existing
+    session; a new one has no rival): a file the caller removes once it has its answer."""
+    if session is None:
+        return None
+    handle, name = tempfile.mkstemp(prefix=_WANTING, dir=directory)
+    with os.fdopen(handle, "w", encoding="utf-8") as claim:
+        json.dump({"session": session, "pid": os.getpid()}, claim)
+    return Path(name)
+
+
+def _wanting(directory: Path, session: str, mine: Path | None) -> bool:
+    """Whether another `-d`, still running, waits for a server of `session`: the one whose child
+    holds the session may still be starting, and its record will come. A claim whose process is
+    gone (killed before it removed it) does not count."""
+    for path in directory.glob(_WANTING + "*"):
+        if path == mine:
+            continue
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            claim = json.loads(path.read_text(encoding="utf-8"))
+            if claim["session"] == session and alive(int(claim["pid"])):
+                return True
+    return False
 
 
 def _leased(child: subprocess.Popen[bytes], pending: Path) -> bool:
@@ -521,17 +568,13 @@ async def _candidate(directory: Path, session: str | None, pid: int) -> ServeRec
 
 
 def _why_not(child: subprocess.Popen[bytes], pending: Path, session: str | None) -> ServeFailed:
-    """The failure of a `-d` that got no record: what the child said, or why we gave up."""
-    code = child.poll()
+    """The failure of a `-d` that got no record (its child has exited): what the child said, or
+    its exit status."""
+    code = child.wait()
     said = _last_error(pending)
     if said is not None:
         pending.unlink(missing_ok=True)
         return ServeFailed(said[1], said[0])
-    if code is None:
-        return ServeFailed(
-            f"the server did not answer within {BOUND_SECONDS:g} s; its output so far is in "
-            f"{pending}; `tau serve -d` again finds it once it is up"
-        )
     return ServeFailed(
         f"the server exited with status {code} before it answered; its output is in {pending}"
         + ("" if session is None else f" (session {session})")
@@ -662,20 +705,18 @@ async def _ask_to_stop(record: ServeRecord) -> None:
 
 async def _gone(path: Path, record: ServeRecord, session: Path) -> None:
     """Wait for the server to be gone: its record is (it goes last, after the lease is released),
-    or its socket refuses and nothing holds the session, which is what a program that embeds τ
-    and dies of the signal leaves: a stale record, removed here."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + BOUND_SECONDS
+    or its process has exited, or its socket refuses and nothing holds the session; the last two
+    are what a program that embeds τ and dies of the signal leaves: a stale record, removed here.
+    No bound of time: a stopping server's own steps are bounded (`WIND_DOWN_SECONDS`, `GRACE`,
+    each extension's `stop_timeout`), so it exits."""
     while path.exists():
         try:
             answered = await probe_record(record)
         except ServeFailed:
             answered = record  # a server mid-exit is no proof it is gone: ask again
-        if answered is None and not is_leased(session):
-            path.unlink(missing_ok=True)
+        if not alive(record.pid) or (answered is None and not is_leased(session)):
+            with contextlib.suppress(ConfigError):  # not a record now: not ours to judge
+                if read_record(path) == record:  # a new server may have written its own
+                    path.unlink(missing_ok=True)
             return
-        if loop.time() > deadline:
-            raise ServeFailed(
-                f"the server (pid {record.pid}) did not stop within {BOUND_SECONDS:g} s"
-            )
         await asyncio.sleep(_POLL)

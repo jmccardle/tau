@@ -27,6 +27,8 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from tau._process_start import start_whole
+
 _POSIX = sys.platform != "win32"
 _POLL = 0.02  # seconds between looks at whether it has exited
 
@@ -157,12 +159,19 @@ def _terminate_left_group(pgid: int) -> None:
         os.killpg(pgid, signal.SIGTERM)
 
 
-async def spawn(
-    command: str, args: tuple[str, ...], env: dict[str, str], cwd: Path, limit: int
+async def spawn(  # noqa: PLR0913 - a server's command, where it runs, and its cancelled start
+    command: str,
+    args: tuple[str, ...],
+    env: dict[str, str],
+    cwd: Path,
+    limit: int,
+    *,
+    cancel_grace: float,
 ) -> asyncio.subprocess.Process:
     """Start a server with pipes on stdin, stdout and stderr, leading its own process group
-    (POSIX). `OSError` as `create_subprocess_exec` raises it."""
-    return await asyncio.create_subprocess_exec(
+    (POSIX). `OSError` as `create_subprocess_exec` raises it. Cancelled while it starts, the
+    server is stopped (`stop`, with `cancel_grace`) once it has, with what it started already."""
+    starting = asyncio.create_subprocess_exec(
         command,
         *args,
         cwd=cwd,
@@ -173,6 +182,7 @@ async def spawn(
         limit=limit,
         start_new_session=_POSIX,
     )
+    return await start_whole(starting, lambda process: stop(Child(process), cancel_grace))
 
 
 async def stop(child: Child, grace: float) -> None:

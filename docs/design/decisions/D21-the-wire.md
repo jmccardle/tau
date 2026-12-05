@@ -36,12 +36,14 @@ these differences from the text below, which stays as decided:
   after the lease, so a record with no answering socket is stale only once nothing holds the
   session.
 - `-d`'s wait is 5 seconds from the spawn, for the record to appear and answer (not only for a
-  held lease): a server that is slower is left running, and `-d` again finds it. The child's output
+  held lease): a server that is slower is left running, and `-d` again finds it. (Amended
+  2026-12-05: no time bound; it waits for the record or for the child to exit, see §9.) The child's output
   goes to a pending log until its id names `<id>.log`; a child that fails leaves
   `{"error": {"type", "message"}}` there, which the parent prints. The child is `python -m tau
   serve ... --detached-log FILE` (hidden flag; also what switches on the idle exit).
 - `--stop` for a session with no answering server prints `{session, pid: null, stopped: false}`
-  and exits 0 (a stale record is removed); it waits up to 5 seconds for the record to go.
+  and exits 0 (a stale record is removed); it waits up to 5 seconds for the record to go
+  (amended 2026-12-05: until the record goes or the server's process has exited, no time bound).
 - `--no-session` is refused: a served session has no id to name its socket and record.
 - The schema no longer permits `"replay": null` on a `Call` part (the log refuses it): the field
   is a `Replay` or absent.
@@ -251,9 +253,13 @@ Three new `Client` calls, so local and remote stay one contract (amends D16 §5)
     the server started. Two `-d` at once race for the lease: the loser's child fails with
     `Leased`, and its parent prints the winner's record with `"started": false`.
   - **A session held by a process that is not a server** never yields a record. The parent
-    waits a bounded time for one (5 seconds, a constant) and then fails with D18's `Leased`
-    error, naming the session and suggesting `--fork` (review, 2026-10-31). The same bound
-    covers the race above; there is no infinite wait.
+    fails with D18's `Leased` error, naming the session and suggesting `--fork` (review,
+    2026-10-31), as soon as its child has failed `Leased` and no other `-d` for the session is
+    still waiting for its server (amended 2026-12-05: a claim file each `-d` keeps in the serve
+    directory while it waits; it replaced a 5-second bound, which a loaded machine outran). The
+    parent waits for events, not a length of time: the record answering, its child exiting, or
+    the other `-d` ending. Each step of a child's start has its own bound (an extension's
+    `start_timeout`), so none of these waits is infinite.
   - A failure before the record appears (`ContextFileError`, `ExtensionLoadError`, `Leased`)
     is printed with its message intact, and exits 1. **`--json` output is one JSON object per
     line** (review, 2026-10-31): the record, an error `{"error": {"type", "message"}}`, and
@@ -309,7 +315,7 @@ row-by-row mapping belongs with that work in tau-code's own repository, after 0.
 | WebSocket close codes for `CutOff` and failure | They do not exist on stdio; `end` carries the error object. |
 | Python-side codecs for the core values; wire-only `parse_line`/`complete_line` | A second description of `Node` that would drift; local and remote contracts that differ, so the suite could not hold them to one. |
 | A schema digest at `hello`; a `shutdown` call; a response that may overtake events | D12: versions mark releases. Anyone connected could stop everyone's server (a signal to the recorded pid is the Unix way). Clients would need their own barrier. |
-| `-d` waits forever when a non-server holds the session | A hang with no message; the bounded wait fails with `Leased` (§9). |
+| `-d` waits forever when a non-server holds the session | A hang with no message; `-d` fails with `Leased` once no other `-d` waits for a server of it (§9). |
 
 **0.15 behaviour dropped:** the multi-session daemon; TCP, port 8256, the token and the
 `Origin` check; the `serve.*` config keys; `--web-root`, `--listen`, `--connect` (Phase 8
