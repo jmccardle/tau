@@ -9,8 +9,9 @@ from fakes import FAKE_PROVIDER, FakeProvider
 from harness import Harness, scenario
 from textual.app import App
 from textual.command import CommandList, CommandPalette
+from textual.screen import Screen
 from textual.widgets import Input, OptionList
-from tuikit import Tuner, click, press, running, say, shows, type_line, until
+from tuikit import Tuner, click, key_event, press, rest, running, say, shows, type_line, until
 
 from tau import Body, ModelCatalog, UserConfig, read_models
 
@@ -127,6 +128,31 @@ async def test_config_alone_asks_which_extension_then_shows_its_options(tmp_path
 
 
 @scenario
+async def test_keys_typed_between_the_picker_and_the_options_go_to_the_options(
+    tmp_path: Path,
+) -> None:
+    h = await harness(tmp_path)
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/config")
+        await press(pilot, "enter")
+        await dialog(pilot, app, "#pick-dialog")
+        await type_line(pilot, "oth")
+
+        def typed(screen: Screen[object]) -> None:  # the picker is gone; the options are asked
+            app.screen_change_signal.unsubscribe(app)
+            for key in "35":
+                app.post_message(key_event(key))
+
+        app.screen_change_signal.subscribe(app, typed, immediate=True)
+        await press(pilot, "enter")
+        await dialog(pilot, app, "#options-dialog")
+        await rest(pilot)
+        assert app.screen.query_one(Input).value == "35"
+        assert app.draft == "", "nothing went to the editor"
+    await h.close()
+
+
+@scenario
 async def test_an_unchanged_form_changes_nothing(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
@@ -147,7 +173,12 @@ async def test_model_alone_opens_a_picker_of_the_models_and_switches_to_the_one_
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/model")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#pick-dialog")
+        await until(  # the dialog's shell is mounted before its list, and the list filled after
+            pilot,
+            lambda: any(
+                o.option_count == 2 for o in app.screen.query("#pick-list").results(OptionList)
+            ),
+        )
         rows = [
             str(app.screen.query_one("#pick-list", OptionList).get_option_at_index(i).prompt)
             for i in range(2)

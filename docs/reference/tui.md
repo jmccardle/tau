@@ -401,8 +401,8 @@ its walk again and show its state. `LookupError` for a cursor that is not open.
 async def on_event(self, event: events.Event) -> None
 ```
 
-A key typed while a dialog is on its way waits for it, and goes to it when the dialog
-is `Ready` (`tau.tui._ahead`).
+A key or a paste typed while a request has no ready dialog up waits, and goes to its
+dialog when the dialog is `Ready`, or on when the request ends (`tau.tui._ahead`).
 
 ### tau.tui.TauApp.check_action
 
@@ -443,8 +443,8 @@ def action_move(self, what: str) -> None
 ```
 
 Alt+Left, Alt+Right, Ctrl+Z, Ctrl+G, Ctrl+O, Ctrl+N: a move (`tau.tui._moves`), a task
-of its own because it may ask a question. The keys typed until its dialog has the
-keyboard, or until it is done, wait (`tau.tui._ahead`).
+of its own because it may ask a question. What is typed while it has no ready dialog up
+waits, until one is or it is done (`tau.tui._ahead`).
 
 ### tau.tui.TauApp.action_scroll
 

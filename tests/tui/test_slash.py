@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeProvider
 from harness import Harness, scenario
+from textual import events
 from textual.widgets import Input
 from tuikit import (
     Greeter,
@@ -119,6 +120,24 @@ async def test_keys_typed_as_the_form_opens_are_its_fields(tmp_path: Path) -> No
         assert app.draft == "", "nothing went to the editor"
         await click(pilot, "#form-run")
         await until(pilot, lambda: "/greet: hello bob" in app.toasts)
+    await h.close()
+
+
+@scenario
+async def test_a_paste_among_the_keys_typed_as_the_form_opens_keeps_its_place(
+    tmp_path: Path,
+) -> None:
+    h = await harness(tmp_path)
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/greet")
+        burst: list[events.Event] = [key_event(k) for k in ("enter", "a", "d")]
+        burst += [events.Paste("a lo"), key_event("v"), key_event("e")]
+        for event in burst:  # one burst: keys, a bracketed paste, keys
+            app.post_message(event)
+        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await rest(pilot)
+        assert app.screen.query_one("#form-who Input", Input).value == "ada love"
+        assert app.draft == "", "nothing went to the editor"
     await h.close()
 
 

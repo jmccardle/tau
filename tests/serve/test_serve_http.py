@@ -385,9 +385,12 @@ def _read_or_hung_up(leader: int) -> bytes:
 
 
 def on_a_terminal(
-    world: World, *argv: str, env: dict[str, str] | None = None
+    world: World, *argv: str, lines: int, env: dict[str, str] | None = None
 ) -> tuple[list[str], dict[str, object]]:
-    """The first lines `tau serve` writes to a terminal, and its record."""
+    """What `tau serve` writes to a terminal, at least its first `lines` lines, and its record.
+    The lines are read as they come, while the server runs: macOS drops what a pseudo-terminal
+    still holds once the last program on it has ended (Linux keeps it). Then the server is stopped
+    and whatever else it wrote is read too, where the platform keeps it."""
     if sys.platform == "win32":
         pytest.skip("Windows: no pseudo-terminals")
     import pty  # noqa: PLC0415 - Unix only
@@ -396,16 +399,17 @@ def on_a_terminal(
     server = foreground(world, *argv, stdout=follower, env=env)
     os.close(follower)
     try:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and not record_file(world).exists():
-            time.sleep(0.02)
+        text = b""
+        while text.count(b"\n") < lines:
+            chunk = _read_or_hung_up(leader)
+            if not chunk:
+                _, err = server.communicate(timeout=10)
+                pytest.fail(f"the server ended ({server.returncode}) after {text!r}: {err}")
+            text += chunk
+        # The record is written before the banner.
         record = json.loads(record_file(world).read_text(encoding="utf-8"))
-        # The record is written once the handlers are in place, and the banner follows it with no
-        # wait between, so a SIGTERM from here on stops the server after the banner: all it wrote
-        # is read once it has ended.
         server.terminate()
         server.communicate(timeout=10)
-        text = b""
         while chunk := _read_or_hung_up(leader):
             text += chunk
     finally:
@@ -418,20 +422,20 @@ def on_a_terminal(
 
 @needs_pty
 def test_on_a_terminal_a_second_line_opens_the_installed_client_with_the_token(home: World) -> None:
-    lines, record = on_a_terminal(home, "--no-unix")
+    lines, record = on_a_terminal(home, "--no-unix", lines=2)
     assert lines[0] == f"serving {OLD} on {record['url']} (pid {record['pid']})"
     assert lines[1] == f"open: {record['url']}#token={record['token']}"
 
 
 @needs_pty
 def test_with_no_web_the_paste_url_is_for_a_web_client_served_elsewhere(home: World) -> None:
-    lines, record = on_a_terminal(home, "--no-unix", "--no-web")
+    lines, record = on_a_terminal(home, "--no-unix", "--no-web", lines=2)
     assert lines[1] == f"for a web client: {record['url']}#token={record['token']}"
 
 
 @needs_pty
 def test_quiet_keeps_the_token_off_the_terminal(home: World) -> None:
-    lines, record = on_a_terminal(home, "--quiet")
+    lines, record = on_a_terminal(home, "--quiet", lines=1)
     assert len(lines) == 1
     assert str(record["token"]) not in "\n".join(lines)
 
@@ -485,7 +489,7 @@ def built_client(world: World) -> Path:
 @needs_pty
 def test_with_a_web_root_the_banner_says_open(home: World) -> None:
     built_client(home)
-    lines, record = on_a_terminal(home, "--no-unix", "--web-root", "../client")
+    lines, record = on_a_terminal(home, "--no-unix", "--web-root", "../client", lines=2)
     assert lines[1] == f"open: {record['url']}#token={record['token']}"
 
 
@@ -496,7 +500,7 @@ def test_an_installed_tau_web_is_served(home: World) -> None:
     dist.mkdir(parents=True)
     (packages / "tau_web" / "__init__.py").write_text("", encoding="utf-8")
     (dist / "index.html").write_text("<!doctype html><title>installed</title>", encoding="utf-8")
-    lines, _ = on_a_terminal(home, "--no-unix", env={"PYTHONPATH": str(packages)})
+    lines, _ = on_a_terminal(home, "--no-unix", lines=2, env={"PYTHONPATH": str(packages)})
     assert lines[1].startswith("open: "), "the server found the client"
     with_package = dataclasses.replace(home, environ={**home.environ, "PYTHONPATH": str(packages)})
     record = detached(with_package, "--no-unix")

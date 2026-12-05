@@ -183,8 +183,10 @@ def test_p_ends_its_extensions_processes_on_a_second_interrupt(rig: Rig) -> None
 # -- the terminal UI
 
 
-def _screen(rig: Rig) -> Screen:
-    screen = Screen(rig.world, cwd=rig.world.home / "work", env={"PATH": os.environ["PATH"]})
+def _screen(rig: Rig, program: Path | None = None) -> Screen:
+    screen = Screen(
+        rig.world, cwd=rig.world.home / "work", program=program, env={"PATH": os.environ["PATH"]}
+    )
     screen.wait_for("idle")
     screen.type("go\r")
     rig.wait(hook=True)
@@ -220,6 +222,34 @@ def test_the_tui_ends_its_extensions_processes_when_its_terminal_closes(rig: Rig
         if screen.process.poll() is None:
             screen.process.kill()
             screen.process.wait()
+    assert rig.survivors() == []
+
+
+def test_the_tui_under_a_shell_ends_as_on_sighup_when_its_terminal_closes(rig: Rig) -> None:
+    """Under a shell, the shell leads the terminal's session, not τ: the kernel sends SIGHUP to
+    the shell, which passes it on when it will, while τ's terminal already fails. This shell
+    never passes it on (it ignores SIGHUP and waits for τ), so τ has only the terminal that is
+    gone to go by; that is the hangup all the same. Before, τ spun on the dead terminal and
+    never exited. The shell's process group (τ is in it) is killed at the end, whatever
+    happened, so no τ is left behind."""
+    code = rig.world.home / "code"
+    shell = rig.world.home / "shell.sh"
+    shell.write_text(
+        "#!/bin/sh\n"
+        "trap '' HUP\n"
+        f'{shlex.quote(sys.executable)} -m tau "$@"\n'
+        f"echo $? > {shlex.quote(str(code))}\n"
+    )
+    shell.chmod(0o755)
+    screen = _screen(rig, shell)
+    try:
+        os.close(screen.fd)
+        screen.process.wait()  # pytest-timeout is the bound
+        assert code.read_text() == f"{128 + signal.SIGHUP}\n"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(screen.pid, signal.SIGKILL)
+        screen.process.wait()
     assert rig.survivors() == []
 
 

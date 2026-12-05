@@ -92,8 +92,13 @@ Its tests used a real `TauBackend` with `session._run_one_turn` replaced, `monke
 - **Signals** (amended 2026-11-26). SIGTERM and SIGHUP (the terminal closed) end the app as a
   quit does, then the session closes as on any exit: the driver stops and each extension's `stop`
   ends the processes it started. The status is 128 + the signal. A signal before the app runs,
-  or a second one, cancels the launch, which closes the session the same way. Ctrl+C is a key,
-  not a signal, on the app's raw terminal.
+  or a second one, cancels the launch, which closes the session the same way. The kernel sends
+  SIGHUP to the session's leader, a shell when τ was started from one, which passes it on later;
+  meanwhile the app would spin on the dead terminal. A terminal that is gone (POLLHUP, and EIO
+  to a request for its foreground group), seen by a watching thread or in the error the app ends
+  with, is the hangup too (129), and the SIGHUP when it comes is not a second signal (amended
+  2026-12-05). Ctrl+C is a key, not a
+  signal, on the app's raw terminal.
 - **Keys**, kept from 0.15 where the meaning carries: Esc aborts the viewed cursor; Ctrl+C
   aborts if busy, else clears the draft, else quits on a second press; Ctrl+R folds thinking,
   Ctrl+T tool boxes; Ctrl+G the tree (§6); Ctrl+P the command palette; Ctrl+Z **edits the last

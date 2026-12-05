@@ -266,20 +266,28 @@ def _recorded_model(session: Session, node: int) -> str:
     raise ConfigError("the session's Config names no model")
 
 
-def _lease(choice: SessionChoice) -> Session | None:
-    """The existing session, its lease taken (`None` unless the choice is an existing session);
-    `Leased` names the session and the way to a copy."""
+def _lease(choice: SessionChoice, on_lease: Callable[[Path], None] | None) -> Session | None:
+    """The existing session, its lease taken (`None` unless the choice is an existing session),
+    and then `on_lease` called with its directory (what it raises lets go of the lease); `Leased`
+    names the session and the way to a copy."""
     if choice.kind != "existing":
         return None
     assert choice.source is not None
     source = choice.source
     try:
-        return Session.load(source.path)
+        held = Session.load(source.path)
     except Leased as e:
         raise Leased(
             f"session {source.id} is in use by another process; to work on a copy of it: "
             f"tau --fork {source.id}"
         ) from e
+    if on_lease is not None:
+        try:
+            on_lease(source.path)
+        except BaseException:
+            held.close()
+            raise
+    return held
 
 
 def _fork(choice: SessionChoice, now: int) -> tuple[Session, Path, str]:
@@ -473,6 +481,37 @@ async def start_session(  # noqa: PLR0913 - one start, every input it has
     `UnknownSession`, `Leased`, `FileNotFoundError` for a session whose working directory is
     gone. Nothing is created when a step before the session's fails, and a session this call
     created is removed if a later step fails."""
+    return await start_session_on_lease(
+        args,
+        environ=environ,
+        cwd=cwd,
+        system=system,
+        prompts=prompts,
+        pick_session=pick_session,
+        own=own,
+        model=model,
+        clock=clock,
+        on_lease=None,
+    )
+
+
+async def start_session_on_lease(  # noqa: PLR0913 - one start, every input it has
+    args: object,
+    *,
+    environ: Mapping[str, str],
+    cwd: Path,
+    on_lease: Callable[[Path], None] | None,
+    system: SystemText | None = None,
+    prompts: Prompts | None = None,
+    pick_session: PickSession | None = None,
+    own: Sequence[Extension] = (),
+    model: str | None = None,
+    clock: Clock | None = None,
+) -> Started:
+    """`start_session`, calling `on_lease` with the session's directory as soon as the lease of an
+    existing session is taken, before the config and the extensions load: `tau serve` writes its
+    starting mark there (D21 section 9). What `on_lease` raises stops the start, and the lease is
+    let go."""
     clock = clock or SystemClock()
     prompts = prompts or Prompts(None, None)
     flags = SessionFlags.of(args, cwd)
@@ -484,7 +523,7 @@ async def start_session(  # noqa: PLR0913 - one start, every input it has
     refuse_model(choice, model)
     os.chdir(choice.cwd)
     new = choice.kind == "new"
-    held = _lease(choice)
+    held = _lease(choice, on_lease)
     try:
         loaded, found, warnings = _configured(
             choice, environ, prompts, flags, settings, [*own], explicit=explicit, discover=discover

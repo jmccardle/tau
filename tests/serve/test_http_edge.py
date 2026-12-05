@@ -49,7 +49,10 @@ class Raw:
         http = httpx.AsyncClient(
             base_url=url,
             headers={"Authorization": f"Bearer {token}", **headers},
-            timeout=httpx.Timeout(SECONDS, read=None),
+            # No read or write bound: a stream waits for events, and a body is written as fast
+            # as the edge reads it (64 MiB to a loaded machine outran a guessed 5 s per write).
+            # The edge reads every body to its end or past MAX_BODY, so a write ends.
+            timeout=httpx.Timeout(SECONDS, read=None, write=None),
             trust_env=False,
         )
         response = await http.send(http.build_request("GET", "stream"), stream=True)

@@ -5,6 +5,7 @@ listens on its HTTP edge alone, clients dial what the record names, and a clean 
 to the server's process group where Unix sends SIGTERM."""
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -12,12 +13,21 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from proctable import alive, first_line, interpreter, kill, own_console, signal_to
+from proctable import (
+    alive,
+    first_line,
+    interpreter,
+    kill,
+    own_console,
+    signal_to,
+    with_argument,
+)
 from world import Result, World, tau
 
 from tau import (
@@ -189,6 +199,198 @@ def test_a_session_held_by_a_process_that_is_no_server_fails_leased(home: World)
     assert OLD in error["message"]
     assert f"tau --fork {OLD}" in error["message"]
     assert not (home.tau / "serve" / f"{OLD}.json").exists()
+
+
+# -d and a holder: the holder's starting mark (D21 section 9)
+
+SETTLES = 60.0
+"""How long a `-d` that should have its answer may run before the test calls it stuck: a bound on
+failure, never a wait the test needs."""
+
+
+def wait_until(holds: Callable[[], bool], what: str) -> None:
+    deadline = time.monotonic() + SETTLES
+    while not holds():
+        assert time.monotonic() < deadline, f"{what} never happened"
+        time.sleep(0.02)
+
+
+def detach(world: World) -> subprocess.Popen[str]:
+    """`tau serve -d --json --session OLD`, a process of its own: one that never answers is
+    killed by `settled`, not left to hang the run."""
+    return start_foreground(world, "-d", "--json", "--session", OLD)
+
+
+def settled(process: subprocess.Popen[str]) -> tuple[int, dict[str, object]]:
+    """The exit status of a `-d` and the one JSON object it printed."""
+    try:
+        out, err = process.communicate(timeout=SETTLES)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        pytest.fail("the -d never answered: it waits for a server that will not come")
+    assert out.strip(), err
+    return process.returncode, record_of(Result(process.returncode, out, err))
+
+
+def lost_the_session(world: World) -> bool:
+    """Whether a `-d`'s child has failed `Leased` and exited: its pending log says so, and no
+    running process has that log in its arguments."""
+    for log in (world.tau / "serve").glob(".starting-*.log"):
+        with contextlib.suppress(OSError):
+            if '"Leased"' in log.read_text(encoding="utf-8"):
+                return not with_argument(str(log))
+    return False
+
+
+def slow_start(world: World, gate: Path, begun: Path) -> None:
+    """A drop-in whose `start` touches `begun` and then waits for `gate`: a server held in its
+    start, after it took the session's lease and before its record."""
+    directory = world.tau / "extensions"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "slow.py").write_text(
+        "import asyncio\n"
+        "from pathlib import Path\n\n"
+        "class Slow:\n"
+        "    name = 'slow'\n\n"
+        "    async def start(self, tree):\n"
+        f"        Path({str(begun)!r}).touch()\n"
+        f"        while not Path({str(gate)!r}).exists():\n"
+        "            await asyncio.sleep(0.02)\n\n"
+        "extensions = [Slow()]\n",
+        encoding="utf-8",
+    )
+    world.user_config({**MOCK, "extensions": {"slow": {"start_timeout": 600}}})
+
+
+def test_two_d_against_a_session_a_non_server_holds_both_fail_leased(home: World) -> None:
+    """Neither waits on the other: a `-d` waits only for a holder that marked itself a server."""
+    held = Session.load(existing(home))  # a lease, and no server
+    try:
+        both = [detach(home) for _ in range(2)]
+        results = [settled(p) for p in both]
+    finally:
+        held.close()
+    for code, said in results:
+        assert code == 1, said
+        error = said["error"]
+        assert isinstance(error, dict)
+        assert error["type"] == "Leased"
+        assert f"tau --fork {OLD}" in error["message"]
+    assert not (home.tau / "serve" / f"{OLD}.json").exists()
+
+
+def test_d_racing_a_server_that_is_starting_prints_that_server(home: World) -> None:
+    """The holder is a foreground server still in its start: the `-d` whose child lost the
+    session waits for that server's record, and prints it."""
+    gate, begun = home.home / "gate", home.home / "begun"
+    slow_start(home, gate, begun)
+    existing(home)
+    server = start_foreground(home, "--json", "--session", OLD)
+    racer: subprocess.Popen[str] | None = None
+    try:
+        wait_until(begun.exists, "the server's start")
+        assert (home.tau / "serve" / f"{OLD}.starting").exists(), "it marked itself starting"
+        racer = detach(home)
+        wait_until(lambda: lost_the_session(home), "the -d's child failing Leased and exiting")
+        gate.touch()
+        code, record = settled(racer)
+        assert code == 0, record
+        assert record["started"] is False
+        assert record["pid"] == server.pid
+        assert json.loads(first_line(server))["pid"] == server.pid
+        assert not (home.tau / "serve" / f"{OLD}.starting").exists(), "the record replaced it"
+    finally:
+        if racer is not None:
+            racer.kill()
+            racer.communicate()
+        signal_to(server, CLEAN_STOPS[0])
+        server.communicate(timeout=SETTLES)
+
+
+def test_a_starting_mark_whose_holder_is_gone_is_ignored_and_removed(home: World) -> None:
+    """A mark names a live pid that holds nothing (a server died, its pid was reused): while the
+    lease is held the `-d` cannot tell, and once the lease is free it fails `Leased` at once and
+    removes the mark."""
+    serve_dir = home.tau / "serve"
+    serve_dir.mkdir(mode=0o700)
+    mark = serve_dir / f"{OLD}.starting"
+    mark.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+    held = Session.load(existing(home))
+    racer = detach(home)
+    try:
+        wait_until(lambda: lost_the_session(home), "the -d's child failing Leased and exiting")
+    finally:
+        held.close()
+    code, said = settled(racer)
+    assert code == 1, said
+    error = said["error"]
+    assert isinstance(error, dict)
+    assert error["type"] == "Leased"
+    assert not mark.exists(), "a stale mark is removed where it is found"
+
+
+STUBBORN = """
+import argparse
+import asyncio
+import os
+import signal
+import sys
+from pathlib import Path
+
+from tau import start_session
+from tau.cli import extension_flags, session_flags
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(parents=[extension_flags(), session_flags()])
+    args = parser.parse_args(["--session", sys.argv[1]])
+    started = await start_session(args, environ=os.environ, cwd=Path.cwd())
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # caught, and nothing done about it
+    await started.serve()
+    print("serving", flush=True)
+    await asyncio.Event().wait()
+
+
+asyncio.run(main())
+"""
+
+
+@posix_only
+def test_stop_says_what_it_waits_for_when_the_server_does_not_exit(home: World) -> None:
+    """A program that serves the session and ignores SIGTERM: `--stop` keeps waiting (failing
+    would be a guess) and says once, on stderr, what for and how to force it."""
+    existing(home)
+    program, env = interpreter({**home.environ, "PYTHONUNBUFFERED": "1"})
+    server = subprocess.Popen(
+        [program, "-c", STUBBORN, OLD],
+        cwd=work(home),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    stop: subprocess.Popen[str] | None = None
+    bound: threading.Timer | None = None
+    try:
+        assert first_line(server) == "serving\n"
+        stop = start_foreground(home, "--stop", "--json", "--session", OLD)
+        bound = threading.Timer(SETTLES, stop.kill)  # a failure bound: the notice never came
+        bound.start()
+        assert stop.stderr is not None
+        notice = stop.stderr.readline()
+        assert f"waiting for the server of {OLD} (pid {server.pid}) to exit" in notice, notice
+        assert f"kill -9 {server.pid}" in notice
+        assert alive(server.pid), "it is still running: the notice does not stop the wait"
+    finally:
+        if bound is not None:
+            bound.cancel()
+        server.kill()
+        server.communicate()
+    assert stop is not None
+    out, err = stop.communicate(timeout=SETTLES)
+    assert stop.returncode == 0, err
+    assert json.loads(out) == {"session": OLD, "pid": server.pid, "stopped": True}
 
 
 def test_a_start_that_fails_prints_its_message_intact_and_exits_1(home: World) -> None:

@@ -398,12 +398,14 @@ class TauApp(App[None]):
     # Keys
 
     async def on_event(self, event: events.Event) -> None:
-        """A key typed while a dialog is on its way waits for it, and goes to it when the dialog
-        is `Ready` (`tau.tui._ahead`)."""
+        """A key or a paste typed while a request has no ready dialog up waits, and goes to its
+        dialog when the dialog is `Ready`, or on when the request ends (`tau.tui._ahead`)."""
         if isinstance(event, TauDialog.Ready):
             await self._ahead.give()
         elif not (
-            isinstance(event, events.Key) and not event.is_forwarded and self._ahead.take(event)
+            isinstance(event, events.Key | events.Paste)
+            and not event.is_forwarded
+            and self._ahead.take(event)
         ):
             await super().on_event(event)
 
@@ -437,8 +439,8 @@ class TauApp(App[None]):
 
     def action_move(self, what: str) -> None:
         """Alt+Left, Alt+Right, Ctrl+Z, Ctrl+G, Ctrl+O, Ctrl+N: a move (`tau.tui._moves`), a task
-        of its own because it may ask a question. The keys typed until its dialog has the
-        keyboard, or until it is done, wait (`tau.tui._ahead`)."""
+        of its own because it may ask a question. What is typed while it has no ready dialog up
+        waits, until one is or it is done (`tau.tui._ahead`)."""
         self.run_worker(self._moves.run(what, self._ahead.hold()), group="moves", exclusive=True)
 
     def action_scroll(self, direction: str) -> None:

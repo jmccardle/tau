@@ -40,7 +40,7 @@ class ChatInput(TextArea):
     """The message editor. Enter sends, Ctrl+J (or Shift+Enter where the terminal says so) starts a
     new line, Up and Down at the first and last line walk the lines sent before, and Tab finishes
     the last word through `completer`; further Tabs cycle through the candidates. Enter on a `/`
-    line holds the keys typed after it (`ahead`): the line may open a dialog."""
+    line holds the keys and pastes typed after it (`ahead`): the line may open dialogs."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+j", "newline", "New line", show=False),
@@ -49,8 +49,8 @@ class ChatInput(TextArea):
 
     class Submitted(Message):
         """Enter: `text` is the draft. The app decides what it is (a message, a command), and
-        calls `end` once it has opened the line's dialog, or knows it opens none, to let the keys
-        typed after Enter go on."""
+        calls `end` once it knows the line opens no more dialogs, or is done, to let what is typed
+        after Enter go on."""
 
         def __init__(self, text: str, end: Callable[[], None]) -> None:
             super().__init__()
@@ -122,6 +122,11 @@ class ChatInput(TextArea):
         """Empty the editor."""
         self.clear()
         self._at, self._cycle = -1, []
+
+    def on_paste(self, event: events.Paste) -> None:
+        if self._ahead.take(event):  # it came before Enter on a `/` line was taken up
+            event.prevent_default()
+            event.stop()
 
     def on_key(self, event: events.Key) -> None:
         if self._ahead.take(event):  # it came before Enter on a `/` line was taken up

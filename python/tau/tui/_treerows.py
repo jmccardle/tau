@@ -3,7 +3,7 @@ which gives a `TreePlan`'s rows widgets a level at a time, fits their words to t
 puts the highlight on a node. No keys and no session: `_tree` decides what to draw and when.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -43,6 +43,7 @@ class ZoneTree(Tree[TreeRow]):
 
     def __init__(self, label: str, *, id: str | None = None) -> None:
         super().__init__(label, id=id)
+        self._placing: Callable[[], None] | None = None
         self._path: frozenset[int] = frozenset()
         self._paint: dict[Key, tuple[str, int, int | None]] = {}
 
@@ -91,32 +92,51 @@ class ZoneTree(Tree[TreeRow]):
             text.stylize(self.get_component_rich_style("tree--zone-path", partial=True), 0, split)
         return text
 
-    def on_click(self) -> None:
-        """A click moves the highlight."""
+    def place_soon(self, place: Callable[[], None]) -> None:
+        """Call `place` (a placing of the highlight by the screen) once the rows are laid out,
+        or before the person next moves the highlight, whichever is first; a later one replaces
+        it."""
+        self._placing = place
+        self.call_after_refresh(self.settle)
+
+    def settle(self) -> None:
+        """Make the placing that `place_soon` holds, now: a move of the person's starts from
+        where the screen meant the highlight to be, as if they had waited for it."""
+        place, self._placing = self._placing, None
+        if place is not None:
+            _ = self.last_line  # the rows' lines, which the placing reads, are built on demand
+            place()
+
+    def _person_moved(self) -> None:
+        self.settle()
         self.post_message(self.Moved())
 
+    def on_click(self) -> None:
+        """A click moves the highlight."""
+        self._person_moved()
+
     def action_cursor_up(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_cursor_up()
 
     def action_cursor_down(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_cursor_down()
 
     def action_page_up(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_page_up()
 
     def action_page_down(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_page_down()
 
     def action_scroll_home(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_scroll_home()
 
     def action_scroll_end(self) -> None:
-        self.post_message(self.Moved())
+        self._person_moved()
         super().action_scroll_end()
 
 

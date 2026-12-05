@@ -3,6 +3,7 @@ again, and what happens when a server fails to start or exits; over stdio (tests
 and streamable HTTP (tests/mcp_http.py)."""
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import sys
@@ -373,25 +374,57 @@ async def test_a_start_cancelled_while_the_server_is_being_started_ends_what_it_
     creating = asyncio.ensure_future(
         Harness.create(tmp_path, provider=FakeProvider([]), extensions=[Mcp([server], tmp_path)])
     )
-    async with asyncio.timeout(5):
-        while not with_argument(marker):
-            await asyncio.sleep(0)
-    deadline = time.monotonic() + 5
+    while not with_argument(marker):  # pytest-timeout is the bound
+        await asyncio.sleep(0)
     while not (child := _child_logged(log)):  # the loop is held: no await
-        assert time.monotonic() < deadline, "the server never logged its child"
         time.sleep(0.001)
     try:
         creating.cancel()
-        async with asyncio.timeout(5):
-            await asyncio.gather(creating, return_exceptions=True)
-        for _ in range(100):  # what it started was signalled; its new parent reaps it
-            if not running(child):
-                break
+        await asyncio.gather(creating, return_exceptions=True)
+        while running(child):  # what it started was signalled; its new parent reaps it
             await asyncio.sleep(0.02)
-        assert not running(child), "what the server started is still running"
     finally:
-        if running(child):
+        with contextlib.suppress(ProcessLookupError):  # gone already: as it should be
             kill(child)
+
+
+@scenario
+async def test_a_start_cancelled_while_a_slow_server_is_being_stopped_stops_every_server(
+    tmp_path: Path,
+) -> None:
+    """The start's timeout cancels a slow server's start, which then stops it: its stdin closed,
+    a wait, SIGTERM, a wait, SIGKILL. A cancellation of the start meanwhile lets that stop run to
+    its end, and stops the server that had started as well. The start is cancelled from when the
+    slow server's stdin is closed, on every turn of the loop until it is done, so a cancellation
+    lands at each step of the cleanup. The slow server ignores SIGTERM and its stdin's end: only
+    the SIGKILL at the end of its stop ends it."""
+    catalog = dataclasses.replace(fake_catalog(), timeouts={"mcp": (1.0, None)})
+    quick_log, hung_log = tmp_path / "quick.log", tmp_path / "hung.log"
+    servers = [stdio(quick_log, "quick"), stdio(hung_log, "hung", HANG_START="1", STUBBORN="1")]
+    creating = asyncio.ensure_future(
+        Harness.create(
+            tmp_path,
+            provider=FakeProvider([]),
+            catalog=catalog,
+            extensions=[Mcp(servers, tmp_path, start_timeout=1.0)],
+        )
+    )
+    while not (hung_log.exists() and '{"stdin": "closed"}\n' in hung_log.read_text()):
+        await asyncio.sleep(0.01)  # pytest-timeout is the bound
+    quick = next(int(e["started"]) for e in logged(quick_log) if "started" in e)  # type: ignore[arg-type]
+    hung = next(int(e["started"]) for e in logged(hung_log) if "started" in e)  # type: ignore[arg-type]
+    try:
+        assert running(hung), "the slow server's stop ended before the test could cancel it"
+        while not creating.done():
+            creating.cancel()
+            await asyncio.sleep(0)
+        assert creating.cancelled()
+        assert not running(quick), "the server that had started is still running"
+        assert not running(hung), "the slow server is still running"
+    finally:
+        for pid in (quick, hung):
+            with contextlib.suppress(ProcessLookupError):  # gone already: as it should be
+                kill(pid)
 
 
 def _child_logged(log: Path) -> int | None:

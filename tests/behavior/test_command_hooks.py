@@ -3,6 +3,7 @@ Gemini CLI share. Every test runs real small `sh` scripts that read the event on
 and answer with an exit code or JSON, through a session and the files a person writes."""
 
 import asyncio
+import contextlib
 import json
 import os
 import shlex
@@ -536,18 +537,49 @@ async def test_a_stop_while_the_command_is_being_started_ends_what_it_started(
     hooks_file(world, PreToolUse=[group(slow)])
     h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
-    async with asyncio.timeout(5):
-        while not with_argument(str(world.home / "starting.sh")):
-            await asyncio.sleep(0)
-    deadline = time.monotonic() + 5
+    while not with_argument(str(world.home / "starting.sh")):  # pytest-timeout is the bound
+        await asyncio.sleep(0)
     while not pid.exists() or not pid.read_text().strip():  # the loop is held: no await
-        assert time.monotonic() < deadline, "the command never wrote its child's pid"
         time.sleep(0.001)
     child = int(pid.read_text())
     async with asyncio.timeout(5):
         await h.driver.stop()
     assert ended(child), f"what it started is still there: {shown(child)}"
     assert tool.calls == []
+
+
+@scenario
+async def test_a_second_stop_while_the_command_is_being_started_still_ends_what_it_started(
+    tmp_path: Path, world: World
+) -> None:
+    """A stop cancels the hook while its command is being started, and the start is let finish
+    so that the command's whole group can be ended; cancelling that stop cancels the hook again,
+    during that cleanup, and the group is still ended. The loop is held as in the test above,
+    then the stop is cancelled on every turn of the loop until it is done, so a cancellation
+    lands at each step of the cleanup, whatever their number."""
+    pid = world.home / "child.pid"
+    slow = script(world, "starting.sh", f"sleep 3000 &\necho $! > {shlex.quote(str(pid))}\nwait")
+    hooks_file(world, PreToolUse=[group(slow)])
+    h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
+    await h.send("go")
+    while not with_argument(str(world.home / "starting.sh")):  # pytest-timeout is the bound
+        await asyncio.sleep(0)
+    while not pid.exists() or not pid.read_text().strip():  # the loop is held: no await
+        time.sleep(0.001)
+    child = int(pid.read_text())
+    try:
+        stopping = asyncio.ensure_future(h.driver.stop())
+        await asyncio.sleep(0)  # the stop's first turn (it was scheduled first): it cancels
+        while not stopping.done():  # and its own cancellation cancels them, every turn
+            stopping.cancel()
+            await asyncio.sleep(0)
+        await h.driver.stop()
+        while not ended(child):  # its group was signalled; its new parent reaps it
+            await asyncio.sleep(0.02)
+        assert tool.calls == []
+    finally:
+        with contextlib.suppress(ProcessLookupError):  # gone already: as it should be
+            os.killpg(os.getpgid(child), signal.SIGKILL)
 
 
 @scenario

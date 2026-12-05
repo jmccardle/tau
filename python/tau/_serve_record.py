@@ -12,6 +12,11 @@ The record is the discovery: `{pid, session, cwd, protocol, version, since, log}
 when the server listens on one and `url`, `host`, `port` and `token` when it has an HTTP edge, and
 the session's `name` if it has one. A record whose server answers `hello` is a live server; one
 whose server does not is stale (a crash left it) and `live_record` removes it.
+
+`<session id>.starting` is a server's **starting mark**, `{"pid"}`: `tau serve` writes it as soon
+as it holds the session's lease, before its slow start (extensions, MCP), and removes it once its
+record is written. A `-d` whose child lost the session waits only while `starting` says a server
+holds it: the mark is there, its pid lives, and the session's lease is held.
 """
 
 import asyncio
@@ -125,6 +130,67 @@ def record_path(directory: Path, session: str) -> Path:
 
 def log_path(directory: Path, session: str) -> Path:
     return directory / f"{session}.log"
+
+
+def mark_path(directory: Path, session: str) -> Path:
+    return directory / f"{session}.starting"
+
+
+def write_mark(directory: Path, session: str) -> None:
+    """Say that this process, which holds the lease of `session`, is a server starting: its
+    starting mark, written atomically."""
+    write_atomically(mark_path(directory, session), json.dumps({"pid": os.getpid()}) + "\n")
+
+
+def remove_mark(directory: Path, session: str) -> None:
+    """Remove this process's starting mark of `session`; another process's is left alone."""
+    path = mark_path(directory, session)
+    with contextlib.suppress(FileNotFoundError):
+        if _marked_by(path) == os.getpid():
+            path.unlink()
+
+
+def starting(directory: Path, session: str, lease: Path) -> bool:
+    """Whether a server is starting `session` (`lease` is its directory): its starting mark is
+    there, the process that wrote it lives, and the session's lease is held. The lease is let go
+    when its holder dies, so a reused pid alone does not pass. A mark that fails this was left by a
+    server that died: it is removed, if it is still the same file. `ConfigError` for a mark that is
+    not one."""
+    path = mark_path(directory, session)
+    try:
+        seen = path.stat()
+        pid = _marked_by(path)
+    except FileNotFoundError:
+        return False
+    if alive(pid) and is_leased(lease):
+        return True
+    with contextlib.suppress(FileNotFoundError):
+        if _same_file(path.stat(), seen):
+            path.unlink()
+    return False
+
+
+def _same_file(one: os.stat_result, other: os.stat_result) -> bool:
+    """Whether two looks at a path saw the same file: a mark is renamed into place, so a new one
+    is a new file."""
+    return (one.st_dev, one.st_ino, one.st_mtime_ns) == (
+        other.st_dev,
+        other.st_ino,
+        other.st_mtime_ns,
+    )
+
+
+def _marked_by(path: Path) -> int:
+    """The pid in the starting mark `path`. `FileNotFoundError` if there is none, `ConfigError`
+    if it is not a starting mark."""
+    text = _read_text(path)
+    try:
+        pid = json.loads(text)["pid"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ConfigError(f"{path} is not a starting mark: {e!r}") from e
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        raise ConfigError(f"{path} is not a starting mark: pid {pid!r}")
+    return pid
 
 
 def read_record(path: Path) -> ServeRecord | None:

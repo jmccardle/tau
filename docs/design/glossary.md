@@ -1932,15 +1932,20 @@ The variables of τ's environment a stdio MCP server's process gets: `HOME`, `LO
 a key above all, reaches it.
 
 ### whole start (of a process in a session of its own)
-`tau._process_start.start_whole` (private); used by `_command_hooks_run` and `_mcp_process.spawn` · D24 section 12, D34 · new (0.18)
+`tau._process_start.start_whole`, `finish` (private); used by `_command_hooks_run`, `_mcp_process.spawn` and `Mcp.start` · D24 section 12, D34 · new (0.18)
 
 asyncio starts a process, then connects its pipes over several turns of the loop; the process
 runs meanwhile and may already have started children. A cancellation in that time would have
 asyncio kill the process alone (SIGKILL to its pid, not its group), leaving its children running.
 `start_whole` lets the start complete and then ends the whole process group the caller's way (a
 hook command's `terminate`, an MCP server's `stop`), and the cancellation goes on; a start that
-failed started nothing. A cancelled `Mcp.start` likewise cancels its server starts and stops the
-servers that had started (`asyncio.wait` leaves them running).
+failed started nothing, and the cancellation goes on with its error as the cause. The cleanup
+runs to its end through further cancellations (`finish` waits for a task and swallows none for
+good: the cleanup raises the first cancellation again, and `Task.cancelling` counts them all). A
+cancelled (or failed) `Mcp.start` likewise ends every server start, stopping each server that
+had started, from its first wait until it keeps the servers: a start the timeout already
+cancelled is not cancelled again mid-cleanup, and both waits are `asyncio.wait`, which leaves
+the starts running when it is cancelled, where `gather` would cancel them.
 
 ### standing notice
 `Hub.stand`, `Hub.forget_standing` (private); `TreeHandle.tell` from a `start` · D24 section 12 (amends D32 §2, §4) · new (0.18)
@@ -2419,22 +2424,44 @@ the pointer: `get_widget_at` raises `NoWidget` and `get_widget_and_offset_at` an
 its `_default` mode's screen.
 
 ### keys typed ahead, KeysAhead, TauDialog.Ready
-`tau.tui._ahead.KeysAhead` (private), `tau.tui.TauDialog.Ready`, `TauDialog.ready` · D23 §2 · new (0.18)
+`tau.tui._ahead.KeysAhead`, `tau.tui._ahead.Typed` (private), `tau.tui.TauDialog.Ready`, `TauDialog.ready` · D23 §2 · new (0.18)
 
-The keys a person types after asking for a dialog and before its field has the keyboard. A
-dialog is opened by a task, after calls to the session (Ctrl+O lists and probes the sessions; a
-`/` line is parsed), and once pushed it takes the keyboard a message after it is mounted; a key
-typed in either gap went to the editor or to a screen with nothing focused. `TauApp` holds such
-keys: from the move key (the moves are priority bindings, so the app sees them before the next
-key, and only over the transcript's screen), from Enter on a `/` line (the editor hands over the
-keys already queued to it), and while the top screen is a `TauDialog` that is not yet `ready`.
-A dialog posts `TauDialog.Ready` (an event, which `TauApp.on_event` takes with the keys) to the
-app after its `on_mount` has asked for the keyboard; the held keys then go, in the order typed
-(`Message.time`), to its field. A request that ends without
-a dialog (none was needed, it was refused, it failed, it was cancelled) ends its **hold**, and the
-keys go to wherever the keyboard is then, the editor, after any line given back to it: where they
+The keys and bracketed pastes (`Typed`) a person types after asking for something that opens
+dialogs, while none of them has the keyboard. A **request** (a move, Enter on a `/` line) is a
+task that calls the session before its first dialog and may call it again between dialogs
+(`/config` alone: the picker, then the options, then their form; a command missing arguments: a
+picker per closed argument, then the form), and a dialog once pushed takes the keyboard a message
+after it is mounted; a key typed in any of those gaps went to the editor or to a screen with
+nothing focused. Each request has a **hold** for as long as it runs: from the move key (the moves
+are priority bindings, so the app sees them before the next key, and only over the transcript's
+screen), or from Enter on a `/` line (the editor hands over the keys and pastes already queued to
+it), until the request ends or knows it opens no more dialogs. `TauApp` holds what is typed while
+a hold is on and the transcript's screen is on top, or while the top screen is a `TauDialog` that
+is not yet `ready`; also anything typed after something held, so nothing overtakes it. While a
+ready dialog is on top (the request's or any other) or another screen is (the command palette),
+typing goes to it as it comes. A dialog posts `TauDialog.Ready` (an event, which
+`TauApp.on_event` takes) to the app after its `on_mount` has asked for the keyboard; what is held
+then goes, in the order typed (`Message.time`), to its field. A `Ready` never ends a hold, so a
+dialog that is not a request's own cannot release that request's typing. When the last hold ends
+(none was needed, it was refused, it failed, it was cancelled, its last dialog closed), what is
+held goes to wherever the keyboard is then, the editor, after any line given back to it: where it
 would have landed had the person waited. Escape is held like any key, so one typed ahead closes
 the dialog once it is up. Ctrl+C and Ctrl+Q are never held.
+
+### terminal gone (the TUI's hangup without SIGHUP)
+`tau.tui._run._watch_hangup`, `_Ended.lost`, `_Ended.hung_up`, `_Ended.gone` (private) · D23 §2 Signals · new (0.18)
+
+The kernel sends SIGHUP to the leader of the terminal's session: τ only when nothing started it.
+Under a shell the shell has it and passes it on later, while τ's terminal already answers EIO.
+An `OSError` that ends the app is the hangup when τ has had SIGHUP, or when the terminal is
+**gone**: `os.tcgetpgrp` on it fails with EIO, which Linux answers on a hung-up terminal (and
+ENOTTY on what was never one). Nothing in Textual ends the app on a terminal that is gone (its
+input thread reads end of file over and over, its output thread dies of EIO, and the app then
+blocks on its full output queue), so `_watch_hangup` keeps a thread in `poll` on the terminal
+for POLLHUP while the launch runs, and on a hangup it proves with `os.tcgetpgrp` it ends the
+launch as SIGHUP would (`lost`). Either way the launch ends as on SIGHUP (129), and the shell's
+SIGHUP, when it comes, is that same hangup (`gone`), not a second signal that would cancel the
+close.
 
 ### transcript
 `tau.tui._transcript.ChatDisplay` · D23 §2 · new
@@ -2525,6 +2552,9 @@ tinted.
 **Following**: while the screen is open the highlight tracks the viewed cursor as it moves (the
 screen reads the app's `SessionView`, which the stream keeps current; it redraws at most every
 100 ms). Moving the highlight by hand pauses following; `f` resumes it; the title says which.
+A redraw (or `[` `]` `p`) places the highlight once the rows are laid out, a refresh later
+(`ZoneTree.place_soon`); a key that comes first makes that placing before it acts
+(`ZoneTree.settle`), so it moves from where the highlight was meant to be.
 Keys: ↑ ↓ PgUp PgDn Home End move; ← → fold and unfold; Enter **goes to** the node; `v` **views**
 the cursor at the highlight and redraws with its walk as the spine; `o` **opens a cursor** there;
 `l` **labels** the viewed cursor; `[` `]` jump to the previous and next cursor mark; Esc leaves.
@@ -3834,13 +3864,19 @@ fails (exit 1). `-d [--json]` starts it detached (its output in `<id>.log`) and 
 once a `hello` answers; a server already serving the session is printed with `"started": false`,
 a record whose socket does not answer is stale and replaced, and two `-d` at once race for the lease
 (the loser prints the winner's record). `-d` waits for events, never a length of time: the record
-answering, or its child exiting. While it waits for a server of an existing session it keeps a
-claim, `.wanting-*` in the serve directory (`{"session", "pid"}`), so that a `-d` whose child lost
-the race waits on for the winner's record; a session held by a process that is not a server fails
-with the `Leased` error as soon as no live claim for it remains. A detached server exits after 10 minutes with no client
+answering, or its child exiting. A server (foreground, or the child of `-d`) writes its
+**starting mark** `<session id>.starting` (`{"pid"}`, written atomically; `write_mark`,
+`remove_mark`, `starting` in `_serve_record.py`; the shared start calls it through
+`start_session_on_lease`, the private form of `start_session`) as soon as it holds the session's
+lease, before its config and extensions load, and removes it once its record is written. A `-d`
+whose child failed `Leased` waits on while the mark is there, its pid lives and the session's
+lease is held (`is_leased`), so it prints the record of a server that is starting; a session held
+by a process that is not a server fails with the `Leased` error at once. A mark that fails that
+test (its server died) is removed where found, if it is still the same file. A detached server exits after 10 minutes with no client
 connected and every cursor at rest (a cursor with an open question is not at rest). `--stop`
 asks the recorded pid to stop once it answers `hello` (`POST /shutdown` on its edge, D29 §10;
-SIGTERM to a server with no edge) and waits for the record to go or its process to exit. The
+SIGTERM to a server with no edge) and waits for the record to go or its process to exit, with no
+bound (after `NOTICE_SECONDS`, 3, it says once on stderr what it waits for and how to force it). The
 server, on SIGTERM or SIGINT, first aborts every cursor and waits (3 seconds at most) for each to
 rest, so an agent's tool is cancelled and closes the agent's cursor, as an interrupted `-p` does;
 then the server closes as above;

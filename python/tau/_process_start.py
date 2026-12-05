@@ -10,6 +10,7 @@ caller's own way of ending it, the one a cancellation after the start takes.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
@@ -19,15 +20,32 @@ async def start_whole[T](
 ) -> T:
     """What `starting` (an asyncio subprocess start) started. Cancelled meanwhile, the start
     still completes, `end` ends what it started (its whole process group), and the cancellation
-    is raised; a start that failed (`OSError`) started nothing, and there is nothing to end. The
-    start's own failures are raised as they are."""
+    is raised; further cancellations meanwhile interrupt neither. A start that failed started
+    nothing (asyncio has cleaned up after it), and there is nothing to end: the cancellation is
+    raised all the same, with the start's error as its cause. Not cancelled, the start's own
+    failures are raised as they are."""
     start = asyncio.ensure_future(starting)
     try:
         return await asyncio.shield(start)
     except asyncio.CancelledError as cancelled:
-        try:
-            began = await asyncio.shield(start)
-        except OSError:
-            raise cancelled from None
-        await end(began)
+        await finish(start)
+        if start.cancelled():
+            raise
+        if (failed := start.exception()) is not None:
+            raise cancelled from failed
+        ending = asyncio.ensure_future(end(start.result()))
+        await finish(ending)
+        if not ending.cancelled() and (failed := ending.exception()) is not None:
+            raise cancelled from failed
         raise
+
+
+async def finish(task: "asyncio.Future[Any]") -> None:
+    """Wait until `task` is done, through every cancellation of the caller meanwhile: `task` is
+    not cancelled by them, and the wait goes on. Only for the cleanup in an `except` that raises
+    again, so that the cancellation it is cleaning up after is raised in the end; the ones caught
+    here were asked for after it, and `Task.cancelling` still counts them all. Its outcome is the
+    caller's to read (`task.exception()`)."""
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait((task,))

@@ -15,9 +15,12 @@ started for it (D23 section 5).
 """
 
 import asyncio
+import errno
 import os
+import select
 import sys
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol, TextIO
 
@@ -91,16 +94,89 @@ class _Ended:
         self.signal: int | None = None
         self.app: TauApp | None = None
         self.task: asyncio.Task[tuple[int, Switch | None]] | None = None
+        self.gone = False  # the terminal was found gone before SIGHUP came
 
     def __call__(self, number: int) -> None:
         """The app leaves as on a quit; before it runs, or on a second signal, the launch is
-        cancelled. Either way `launch` closes the session on its way out."""
+        cancelled. Either way `launch` closes the session on its way out. A SIGHUP after the
+        terminal was found gone is that hangup, not a second signal."""
+        if self.gone and number == HANGUP:
+            return
         first = self.signal is None
         self.signal = self.signal or number
         if first and self.app is not None and self.app.is_running:
             self.app.exit(return_code=status(number))
         elif self.task is not None:
             self.task.cancel()
+
+    def hung_up(self, terminal: TextIO) -> bool:
+        """Whether the app ended by the hangup of `terminal`: τ has had SIGHUP, or the terminal
+        is gone. The kernel sends SIGHUP to the session's leader, which is τ only when nothing
+        started it; under a shell the shell is, and passes it on later (or never), while τ's
+        reads and writes fail already. Gone, the launch ends as on SIGHUP."""
+        if self.signal is not None:
+            return self.signal == HANGUP
+        if HANGUP is None or not _gone(terminal):
+            return False
+        self.signal = HANGUP
+        self.gone = True
+        return True
+
+    def lost(self) -> None:
+        """The terminal hung up (`_watch_hangup` saw it): the launch ends as on SIGHUP, which
+        may never come, unless a signal already ends it; the SIGHUP after it is the same
+        hangup."""
+        if self.signal is None and HANGUP is not None:
+            self(HANGUP)
+        self.gone = True
+
+
+def _gone(terminal: TextIO) -> bool:
+    """Whether `terminal` has hung up. On Linux a terminal's descriptor answers EIO to every
+    request once the kernel has hung it up (`hung_up_tty_ioctl`); asking for its foreground
+    process group is the least of them, and answers ENOTTY, not EIO, for what was never a
+    terminal. Where a hung-up terminal answers otherwise, it is not taken as gone, and the
+    error stands."""
+    try:
+        os.tcgetpgrp(terminal.fileno())
+    except OSError as e:
+        return e.errno == errno.EIO
+    return False
+
+
+def _watch_hangup(
+    terminal: TextIO, loop: asyncio.AbstractEventLoop, then: Callable[[], None]
+) -> Callable[[], None]:
+    """Run `then` in `loop` once `terminal` has hung up (`_gone`); the function that stops the
+    watch. Only the session's leader hears of a hangup by signal, and under a shell that is the
+    shell, which may pass SIGHUP on late or never. Meanwhile Textual reads end of file again and
+    again in its input thread, and its output thread dies of EIO at its next write, after which
+    the app blocks once its output queue is full: nothing in the app ends it. A thread waits in
+    `poll` for the terminal's POLLHUP (asked for by no event at all, so input does not wake it),
+    or for the stop."""
+    fd = terminal.fileno()
+    wake, woken = os.pipe()
+
+    def watch() -> None:
+        waiting = select.poll()
+        waiting.register(fd, 0)
+        waiting.register(wake, select.POLLIN)
+        ready = dict(waiting.poll())
+        # Woken by the terminal and not gone (POLLNVAL: a system that cannot poll a terminal),
+        # the watch ends rather than spin; the error the app ends with is still looked at.
+        if wake not in ready and _gone(terminal):
+            loop.call_soon_threadsafe(then)
+
+    thread = threading.Thread(target=watch, name="tau-hangup", daemon=True)
+    thread.start()
+
+    def stop() -> None:
+        os.write(woken, b"x")
+        thread.join()
+        os.close(wake)
+        os.close(woken)
+
+    return stop
 
 
 async def launch(
@@ -113,9 +189,12 @@ async def launch(
     loop = asyncio.get_running_loop()
     ended.task = asyncio.current_task()
     on_ending(loop, ended)
+    unwatch = _watch_hangup(process.stdin, loop, ended.lost) if HANGUP is not None else None
     try:
         return await _launch(process, args, theme, home, ended)
     finally:
+        if unwatch is not None:
+            unwatch()
         off_ending(loop)
 
 
@@ -155,9 +234,10 @@ async def _launch(
         except OSError:
             # The terminal closed: the kernel sends SIGHUP, and the terminal reads and writes
             # EIO. Textual's input thread may read that first and make it the error the app
-            # prints as it ends, a write that fails in turn. Both are the hangup, already in
-            # `ended.signal`; any other OSError is not.
-            if ended.signal is None or ended.signal != HANGUP:
+            # prints as it ends, a write that fails in turn. Both are the hangup: in
+            # `ended.signal` once τ has had SIGHUP, else seen in the terminal itself; any other
+            # OSError is not.
+            if not ended.hung_up(process.stdin):
                 raise
         if ended.signal is not None:
             return status(ended.signal), None

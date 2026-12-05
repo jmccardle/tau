@@ -82,8 +82,9 @@ markers = [
     "local_only(reason): a behavior test of something a wire cannot carry; it runs with local clients only",
     "tokenizers: needs the tokenizer wheel (ffwf-tau-tokens); every test under tests/tokens has it, and without the wheel it is an error unless the run says -m 'not tokenizers'",
 ]
-faulthandler_timeout = 120  # a hung test dumps every thread's stack instead of hanging silently
-timeout = 300  # pytest-timeout: a test still running ends, failed, with its stack (a hang detector)
+timeout = 300  # pytest-timeout: a test still running ends, failed, with every thread's stack (a hang detector)
+# No faulthandler_timeout: dumping other threads' stacks while they run can crash the
+# worker (an access violation on Windows), and that hid the hang it was meant to show.
 
 [tool.ruff]
 line-length = 100

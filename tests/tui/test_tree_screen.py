@@ -12,7 +12,7 @@ from rich.text import Text
 from textual.app import App
 from textual.pilot import Pilot
 from textual.widgets import Static, Tree
-from tuikit import SIZE, press, rest, running, say, shows, type_line, until
+from tuikit import SIZE, key_event, press, rest, running, say, shows, type_line, until
 
 from tau import Part, Progress
 from tau.tui import TauApp
@@ -37,6 +37,13 @@ def highlighted(app: App[None]) -> Any:
     assert node is not None
     assert node.data is not None
     return node.data
+
+
+def under_highlight(app: App[None]) -> str:
+    """The text of the row under the highlight: the screen places it after the rows are laid
+    out, a refresh after it draws them."""
+    node = app.screen.query_one(Tree).cursor_node
+    return "" if node is None else str(node.label)
 
 
 def title(app: App[None]) -> str:
@@ -142,6 +149,7 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await press(pilot, "v")
         await until(pilot, lambda: app.cursor == scout)
         await until(pilot, lambda: rows(app)[-1].startswith("assistant: second"))
+        await until(pilot, lambda: under_highlight(app).startswith("assistant: second"))
         listed = rows(app)
         assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◂ 0"), "cursor 0's branch is the stub now"
         assert listed[-1] == "assistant: second  ◂ [1]"
@@ -149,7 +157,8 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         before = (await h.view()).at
         await press(pilot, "up", "enter")  # the choice is made on the cursor now viewed
         await until(pilot, lambda: not app.screen.query(Tree))
-        await until(pilot, lambda: app.session.views[scout].at == 4)  # the go, after the dismiss
+        await until(pilot, lambda: app.session.views[scout].at != 5)  # the go, after the dismiss
+        assert app.session.views[scout].at == 4, "the node above the one the highlight was on"
         assert (await h.view()).at == before
     await h.close()
 
@@ -172,6 +181,25 @@ async def test_brackets_jump_between_cursor_marks_and_unfold_what_hides_them(
         assert "paused" in title(app)
         await press(pilot, "left_square_bracket")
         await until(pilot, lambda: highlighted(app).node.id == 3)
+    await h.close()
+
+
+@scenario
+async def test_a_key_typed_as_the_highlight_is_placed_moves_it_from_the_place(
+    tmp_path: Path,
+) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
+    async with running(h, tmp_path) as (app, pilot):
+        await send(pilot, app, "one", "first")
+        scout = await h.client.open(SYS)
+        await h.client.send(scout, "side")
+        await until(pilot, lambda: len(h.nodes()) == 6)
+        await open_tree(pilot, app)
+        await until(pilot, lambda: highlighted(app).node.id == 3)
+        for key in ("right_square_bracket", "up"):  # in one burst: `]` places the highlight late
+            app.post_message(key_event(key))
+        await rest(pilot)
+        assert highlighted(app).node.id == 4, "up from node 5, where `]` put the highlight"
     await h.close()
 
 

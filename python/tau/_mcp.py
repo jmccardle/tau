@@ -62,6 +62,7 @@ from tau._mcp_config import (
     servers,
 )
 from tau._mcp_oauth import OAuthError
+from tau._process_start import finish
 from tau._protocols import Tool
 from tau._startup import LoadedConfig
 
@@ -258,15 +259,22 @@ class Mcp:
         for authorization in self._authorizations.values():
             authorization.load()
         tasks = {s.name: asyncio.ensure_future(self._start_one(s)) for s in self.servers}
-        if tasks:
-            try:
-                _, slow = await asyncio.wait(tasks.values(), timeout=self._within)
-            except asyncio.CancelledError:
-                await _abandon(list(tasks.values()))
-                raise
-            for task in slow:
-                task.cancel()
-            await asyncio.gather(*slow, return_exceptions=True)
+        try:  # until the servers are kept, a cancellation (or a failure) is theirs to end
+            await _settle(list(tasks.values()), self._within)
+            started = self._sort(tasks)
+            self._clients = {client.name: client for client, _ in started}
+        except BaseException as failure:
+            if (error := await _abandon(list(tasks.values()))) is not None:
+                raise failure from error
+            raise
+        self._tools = _named(started, self._report)
+        self._listed = {c.name: tools for c, tools in started}
+        for client, _ in started:
+            self._watch(client)
+
+    def _sort(self, tasks: "dict[str, asyncio.Task[_Started]]") -> "list[_Started]":
+        """The servers that started, in configuration order; each one that did not is in
+        `failed` and reported."""
         started: list[_Started] = []
         for server in self.servers:
             task = tasks[server.name]
@@ -281,11 +289,7 @@ class Mcp:
                 self._report(f"{why}; τ starts without it", level="warning")
             else:
                 self._report(f"{why}; τ starts without it")
-        self._clients = {client.name: client for client, _ in started}
-        self._tools = _named(started, self._report)
-        self._listed = {c.name: tools for c, tools in started}
-        for client, _ in started:
-            self._watch(client)
+        return started
 
     def _watch(self, client: McpClient) -> None:
         client.on_change = lambda: self._changed(client)
@@ -484,16 +488,45 @@ def _default_start() -> float:
     return START_TIMEOUT
 
 
-async def _abandon(tasks: "list[asyncio.Future[_Started]]") -> None:
-    """End the server starts of a `start` that was cancelled: `asyncio.wait` leaves them running.
-    A start still under way is cancelled (and stops what it started); a server that had started
-    is stopped."""
-    for task in tasks:
+async def _settle(tasks: "list[asyncio.Task[_Started]]", within: float) -> None:
+    """Wait `within` seconds for the server starts, then cancel each still under way and wait
+    for it to end (it stops what it started). `asyncio.wait`, not `gather`, both times: a
+    cancellation of this wait must not cancel the starts again, least of all mid-cleanup."""
+    if not tasks:
+        return
+    _, slow = await asyncio.wait(tasks, timeout=within)
+    for task in slow:
         task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    if slow:
+        await asyncio.wait(slow)
+
+
+async def _abandon(tasks: "list[asyncio.Task[_Started]]") -> BaseException | None:
+    """End the server starts of a `start` that was cancelled (or failed) before it kept the
+    servers: `asyncio.wait` leaves them running. A start still under way is cancelled, unless it
+    was already (by the start's timeout: cancelling it again would interrupt its cleanup); each is
+    waited for, and a server that had started is stopped. All of it to the end, through further
+    cancellations (`finish`). What the stopping failed with, if it did."""
     for task in tasks:
-        if not task.cancelled() and task.exception() is None:
-            await task.result()[0].stop(grace=_KILL_GRACE)
+        if not task.done() and not task.cancelling():
+            task.cancel()
+    stopping = asyncio.ensure_future(_stop_started(tasks))
+    await finish(stopping)
+    return None if stopping.cancelled() else stopping.exception()
+
+
+async def _stop_started(tasks: "list[asyncio.Task[_Started]]") -> None:
+    """Once every start has ended, stop each server that started; the first failure is raised
+    after all of them have stopped."""
+    if tasks:
+        await asyncio.wait(tasks)
+    clients = [t.result()[0] for t in tasks if not t.cancelled() and t.exception() is None]
+    stopped = await asyncio.gather(
+        *(c.stop(grace=_KILL_GRACE) for c in clients), return_exceptions=True
+    )
+    for outcome in stopped:
+        if isinstance(outcome, BaseException):
+            raise outcome
 
 
 def _why_not(task: "asyncio.Future[_Started]", server: McpServer, within: float) -> str | None:

@@ -254,12 +254,24 @@ Three new `Client` calls, so local and remote stay one contract (amends D16 §5)
     `Leased`, and its parent prints the winner's record with `"started": false`.
   - **A session held by a process that is not a server** never yields a record. The parent
     fails with D18's `Leased` error, naming the session and suggesting `--fork` (review,
-    2026-10-31), as soon as its child has failed `Leased` and no other `-d` for the session is
-    still waiting for its server (amended 2026-12-05: a claim file each `-d` keeps in the serve
-    directory while it waits; it replaced a 5-second bound, which a loaded machine outran). The
-    parent waits for events, not a length of time: the record answering, its child exiting, or
-    the other `-d` ending. Each step of a child's start has its own bound (an extension's
-    `start_timeout`), so none of these waits is infinite.
+    2026-10-31), as soon as its child has failed `Leased` and the holder is not a server
+    starting (amended 2026-12-05, twice). A server, in the foreground or the child of `-d`,
+    writes its **starting mark** `$TAU_HOME/serve/<session id>.starting` (`{"pid"}`, written
+    atomically) as soon as it holds the session's lease, before its slow start (config,
+    extensions, MCP), and removes it once its record is written; only the lease holder writes
+    one. A parent whose child failed `Leased` waits while the mark is there, its pid lives and
+    the session's lease is held (`is_leased`, which takes the lock and lets it go); it then
+    connects to the record as above, or, once any of the three fails, takes a last look for the
+    record and else fails `Leased`. The lease goes when its holder dies, so a reused pid does
+    not keep a parent waiting, and a mark that fails the test (its server died) is removed where
+    it is found, if it is still the same file. Two `-d` never wait on each other: only one
+    process holds the lease, and a parent waits only on that holder's mark. The wait has no
+    bound of its own: it is bounded by the holder's start, each step of which has its own bound
+    (an extension's `start_timeout`, an MCP server's), so the holder writes its record, exits
+    or dies. (The first amendment, a claim file each waiting `-d` kept, replaced a 5-second
+    bound that a loaded machine outran; two `-d` against a session a non-server held each saw
+    the other's claim and waited forever, and a killed `-d`'s claim outlived it. The mark
+    replaced it.)
   - A failure before the record appears (`ContextFileError`, `ExtensionLoadError`, `Leased`)
     is printed with its message intact, and exits 1. **`--json` output is one JSON object per
     line** (review, 2026-10-31): the record, an error `{"error": {"type", "message"}}`, and
@@ -267,6 +279,10 @@ Three new `Client` calls, so local and remote stay one contract (amends D16 §5)
     schema document.
 - `tau serve --stop [session flags] [--json]` checks with `hello` that the recorded pid answers
   on its socket and sends SIGTERM (the stop above: abort, close agents, then exit). There is no `shutdown` call on the wire.
+  It waits for the record to go with no bound of time, since the server's stop is bounded
+  (amended 2026-12-05): a program that catches the signal and goes on is waited for, and after
+  3 seconds (`NOTICE_SECONDS`) `--stop` says once on stderr what it waits for (the session and
+  pid) and how to force it (`kill -9 PID`; `taskkill /F /PID PID` on Windows).
 - **Discovery** is the record (`$TAU_HOME/serve/<id>.json`, or list the directory). The Phase 8
   TUI opening a served session connects to it instead of failing with `Leased`.
 - **`RemoteClient`** (`tau.RemoteClient`): `await RemoteClient.connect(socket, client, *,
@@ -282,8 +298,8 @@ Three new `Client` calls, so local and remote stay one contract (amends D16 §5)
   host's. `settle` adds one round trip per remote client once the driver is quiet; by §3's
   order its response comes after every event published before it. Tests that call
   `driver.client(...)` move to `h.connect(...)`. Wire-only tests go in `tests/serve/`
-  (handshake, bad params, each `end`, `-d` idempotence, race, stale record and bounded
-  `Leased` wait, `--stop`, the schema).
+  (handshake, bad params, each `end`, `-d` idempotence, race, stale record, the `Leased` wait
+  on a starting mark and a stale mark, `--stop` and its notice, the schema).
 
 ### 10. What tau-code changes
 

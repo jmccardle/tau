@@ -15,6 +15,7 @@ The data is 0.16's: the rows come from `Client.nodes` in ranges (`read_nodes`) a
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from time import perf_counter
 from typing import Any, ClassVar, Literal, Protocol
 
@@ -187,7 +188,7 @@ class TreeScreen(TauDialog[TreeIntent | None]):
         elif not self._following and kept is not None:
             target = (kept.node.id, kept.key)
         self._redrawing = started
-        self.query_one(ZoneTree).call_after_refresh(self._place, *target)
+        self.query_one(ZoneTree).place_soon(partial(self._place, *target))
 
     async def _read_more(self) -> None:
         """Read the nodes the session has that this screen has not, and draw."""
@@ -196,8 +197,9 @@ class TreeScreen(TauDialog[TreeIntent | None]):
         self._redraw()
 
     def _place(self, node_id: int, key: Key | None = None) -> None:
-        """Highlight the row for `node_id`, once the rows are laid out. A redraw asks for this
-        when it begins, and the person may have pressed `f` since: following is read now."""
+        """Highlight the row for `node_id`, once the rows are laid out, or before the person moves
+        the highlight (`ZoneTree.place_soon`). A redraw asks for this when it begins, and the
+        person may have pressed `f` since: following is read now."""
         if self._following:
             node_id, key = self._rows.viewed_at, None
         self._rows.place(node_id, key)
@@ -262,6 +264,7 @@ class TreeScreen(TauDialog[TreeIntent | None]):
     def action_act(self, action: TreeAction) -> None:
         """Enter and `o`: go to, or open a cursor at, the highlighted node. A folded branch is
         not a node: it is asked to be unfolded first."""
+        self.query_one(ZoneTree).settle()  # it acts where the highlight was meant to be
         row = self._rows.highlighted()
         if row is None:
             return
@@ -273,6 +276,7 @@ class TreeScreen(TauDialog[TreeIntent | None]):
 
     def action_label(self) -> None:
         """`l`: ask for a label and put it on the viewed cursor."""
+        self.query_one(ZoneTree).settle()  # it acts where the highlight was meant to be
         row = self._rows.highlighted()
         if row is None:
             return
@@ -290,6 +294,7 @@ class TreeScreen(TauDialog[TreeIntent | None]):
     async def action_view(self) -> None:
         """`v`: view the cursor at the highlight (or on the branch the highlight is on); the tree
         is drawn again with its walk as the spine, and follows it."""
+        self.query_one(ZoneTree).settle()  # it acts where the highlight was meant to be
         row = self._rows.highlighted()
         if row is None:
             return
@@ -312,6 +317,7 @@ class TreeScreen(TauDialog[TreeIntent | None]):
         """`[` and `]`: highlight the previous or next node with a cursor at it, open or closed,
         in node order, around the ends; a branch folded over it is unfolded."""
         marks = self._rows.plan.marks()
+        self.query_one(ZoneTree).settle()  # it acts where the highlight was meant to be
         row = self._rows.highlighted()
         if not marks or row is None:
             self.notify("No cursors to jump to", severity="warning")
@@ -322,11 +328,12 @@ class TreeScreen(TauDialog[TreeIntent | None]):
         self._set_following(False)
         self._rows.reveal(target)
         self._wanted = target
-        self.query_one(ZoneTree).call_after_refresh(self._place, target)
+        self.query_one(ZoneTree).place_soon(partial(self._place, target))
 
     def action_source(self) -> None:
         """`p`: highlight the node the highlighted one was copied or derived from, unfolding what
         hides it. A node that came from none says so."""
+        self.query_one(ZoneTree).settle()  # it acts where the highlight was meant to be
         row = self._rows.highlighted()
         if row is None:
             return
@@ -340,12 +347,13 @@ class TreeScreen(TauDialog[TreeIntent | None]):
         self._set_following(False)
         self._rows.reveal(source)
         self._wanted = source
-        self.query_one(ZoneTree).call_after_refresh(self._place, source)
+        self.query_one(ZoneTree).place_soon(partial(self._place, source))
 
     def action_collapse(self) -> None:
         """Left: fold the turn or branch the highlight is on, else step out to the row around
         it."""
         tree = self.query_one(ZoneTree)
+        tree.settle()
         node = tree.cursor_node
         if node is None:
             return
@@ -357,7 +365,9 @@ class TreeScreen(TauDialog[TreeIntent | None]):
 
     def action_expand(self) -> None:
         """Right: unfold the turn or branch the highlight is on."""
-        node = self.query_one(ZoneTree).cursor_node
+        tree = self.query_one(ZoneTree)
+        tree.settle()
+        node = tree.cursor_node
         if node is not None and node.allow_expand and not node.is_expanded:
             self._rows.fill(node)
             node.expand()

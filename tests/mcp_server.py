@@ -7,13 +7,15 @@ NO_TOOLS, to declare no `tools` capability; SPAWN_CHILD, to start a `sleep` chil
 pid; FAIL_START, to write it to stderr and exit 2 before reading anything; STDOUT_EXIT, to write
 it to stdout (not JSON) and exit 2 before anything else; BANNER, to write it to stdout (not JSON)
 as it starts; BAD_TOOLS, to list tools τ must leave out (no input schema, one that is not an
-object, a name too long). It always
+object, a name too long); STUBBORN, to ignore SIGTERM and stay after its stdin closes, until
+SIGKILL. It always
 writes a line to stderr when it starts, which τ must not show. The `garbage` tool writes a line
 that is not JSON on stdout before it answers.
 """
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -161,9 +163,11 @@ if os.environ.get("FAIL_START"):
 if os.environ.get("BANNER"):
     sys.stdout.write(os.environ["BANNER"] + "\n")
     sys.stdout.flush()
+if os.environ.get("STUBBORN"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 log({"started": os.getpid(), "cwd": os.getcwd(), "environ": dict(os.environ)})
 if os.environ.get("SPAWN_CHILD"):  # a grandchild, in our process group
-    log({"child": subprocess.Popen(["sleep", "300"]).pid})
+    log({"child": subprocess.Popen(["sleep", "3600"]).pid})
 for line in sys.stdin:
     message = json.loads(line)
     log(
@@ -175,3 +179,5 @@ for line in sys.stdin:
     )
     handle(message)
 log({"stdin": "closed"})
+if os.environ.get("STUBBORN"):
+    threading.Event().wait()

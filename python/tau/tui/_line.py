@@ -190,8 +190,9 @@ class CommandLine:
         """Send the draft (already out of the editor) as a message, or run it as a command line.
         A line that was not taken, because it was refused, the session could not take it, or the
         form was cancelled, goes back to the editor, and a refusal is a toast saying why. `end`
-        lets the keys typed after Enter go on: called once the line is known to open no dialog,
-        and when it is done (a dialog it opens takes them when it is ready)."""
+        lets what is typed after Enter go on: called once the line is known to open no dialog,
+        and when it is done (until then, a dialog it opens takes it when the dialog is ready, and
+        what is typed between its dialogs waits for the next)."""
         try:
             await self._submit(text, end)
         finally:
@@ -236,9 +237,8 @@ class CommandLine:
         if parsed.command.name == "config" and parsed.missing:
             return await self._configure_which()
         if parsed.missing:
-            return await self._ask_then_run(parsed)
-        end()
-        await self._run(parsed)
+            return await self._ask_then_run(parsed, end)
+        await self._run(parsed, end)
         return True
 
     async def _configure_which(self) -> bool:
@@ -267,7 +267,7 @@ class CommandLine:
         app.toast(f"{shown} ({where})", title=f"/config {extension}")
         return True
 
-    async def _ask_then_run(self, parsed: Parsed) -> bool:
+    async def _ask_then_run(self, parsed: Parsed, end: Callable[[], None]) -> bool:
         """Ask for the arguments a command line lacks: a closed set of names (the models) is
         picked from a list over `complete`, anything else is a field of the form."""
         app = self.app
@@ -300,12 +300,14 @@ class CommandLine:
             if asked is None:
                 return False
             arguments = asked
-        await self._run(replace(parsed, args=arguments, missing=()))
+        await self._run(replace(parsed, args=arguments, missing=()), end)
         return True
 
-    async def _run(self, parsed: Parsed) -> None:
+    async def _run(self, parsed: Parsed, end: Callable[[], None]) -> None:
         """Run a command whose arguments are complete; its result is a toast. A typed `/undo` runs
-        as Ctrl+Z runs it (`run_undo`)."""
+        as Ctrl+Z runs it (`run_undo`). It opens no dialog: `end` lets what is typed go on first,
+        not after however long the command takes."""
+        end()
         if parsed.command.qualified == UNDO and "format" not in parsed.args:
             await run_undo(self.app, self.app.cursor, parsed.args)
             return
