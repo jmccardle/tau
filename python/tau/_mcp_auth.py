@@ -156,6 +156,23 @@ class TokenStore:
         self._change(url, forget)
         return had[0]
 
+    def renewed(self, url: str, started: Tokens, tokens: Tokens) -> Grant | None:
+        """Keep `tokens`, a refresh of `started`, for the server at `url`, only if the grant stored
+        is still the one the refresh started from (another τ, or a sign-in or sign-out, may have
+        changed it while the refresh was out): the grant stored then, `None` if there is none."""
+        stored: list[Grant | None] = []
+
+        def keep(grant: Grant | None) -> Grant | None:
+            if grant is not None and grant.tokens == started:
+                grant = dataclasses.replace(grant, tokens=tokens)
+                stored.append(grant)
+                return grant
+            stored.append(grant)
+            return None
+
+        self._change(url, keep)
+        return stored[0]
+
     def _change(self, url: str, change: Callable[[Grant | None], Grant | None]) -> None:
         """Replace the grant for `url` with `change` of it (`None`: leave the file as it is),
         holding the file's lock from the read to the replace, so that another τ's change to
@@ -258,19 +275,29 @@ class Authorization:
         """The scope a step-up needs beyond what the challenge names."""
         self._grant: Grant | None = None
         self._lapsed = False  # the tokens in `_grant` are refused: none is sent
+        self._unreadable: OAuthError | None = None  # why the token file could not be used at start
         self._renewing = asyncio.Lock()
 
     def load(self) -> None:
         """Take the grant the token file holds for this address, at the start."""
         if self.fixed:
             return
-        with contextlib.suppress(OAuthError):  # read again where it is needed, which says why
+        try:
             self._grant = self.store.get(self.url)
+        except OAuthError as e:
+            self._unreadable = e  # no matter to a server that needs no token; read again, and
+            # raised, where a sign-in or a renewal needs the file
 
     @property
     def needed(self) -> bool:
         """Whether it waits for a sign-in."""
         return self.challenge is not None
+
+    @property
+    def unreadable(self) -> str | None:
+        """Why the token file could not be used at the start, if it could not: what a server that
+        then refuses for want of a token says, since a sign-in it had may be in that file."""
+        return None if self._unreadable is None else str(self._unreadable)
 
     @property
     def lapsed(self) -> bool:
@@ -322,6 +349,9 @@ class Authorization:
     async def _renew(self, used: str, said: Challenge) -> bool:
         async with self._renewing:
             if await self._another(used):
+                if self._lapsed:  # another request, or another τ, found tokens that work
+                    self._lapsed = False
+                    self.challenge = None
                 return True
             self._lapse(said)
             return False
@@ -342,7 +372,9 @@ class Authorization:
         return await self._refreshed(grant, grant.tokens.refresh)
 
     async def _refreshed(self, grant: Grant, refresh: str) -> bool:
-        """Trade `refresh` for new tokens and keep them; whether there are tokens to try."""
+        """Trade `refresh` for new tokens and keep them, unless what is stored changed while the
+        refresh was out (then that is taken); whether there are tokens to try."""
+        assert grant.tokens is not None
         async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
             tokens = await oauth.renew(http, grant.endpoints, grant.registration, refresh)
         if tokens is None:  # invalid_grant: another τ's rotation looks the same
@@ -351,24 +383,26 @@ class Authorization:
                 return False
             self._grant = again
             return True
-        self._grant = dataclasses.replace(grant, tokens=tokens)
-        self.store.put(self.url, self._grant)
-        return True
+        self._grant = stored = self.store.renewed(self.url, grant.tokens, tokens)
+        return stored is not None and stored.tokens is not None
 
-    def signed_in(self, grant: Grant) -> None:
-        """A sign-in ended with `grant` (already kept in the store)."""
-        self._grant = grant
-        self.challenge = self.scope = None
-        self._lapsed = False
+    async def signed_in(self, grant: Grant) -> None:
+        """A sign-in ended with `grant`: keep it, after any renewal under way."""
+        async with self._renewing:
+            self.store.put(self.url, grant)
+            self._grant = grant
+            self.challenge = self.scope = self._unreadable = None
+            self._lapsed = False
 
-    def sign_out(self) -> bool:
-        """Forget the tokens (the client is kept): whether there were any. `OAuthError` if the
-        token file cannot be used."""
-        had = self.store.sign_out(self.url)
-        self._grant = self.store.get(self.url)
-        self.challenge = self.scope = None
-        self._lapsed = False
-        return had
+    async def sign_out(self) -> bool:
+        """Forget the tokens (the client is kept), after any renewal under way: whether there
+        were any. `OAuthError` if the token file cannot be used."""
+        async with self._renewing:
+            had = self.store.sign_out(self.url)
+            self._grant = self.store.get(self.url)
+            self.challenge = self.scope = self._unreadable = None
+            self._lapsed = False
+            return had
 
 
 class Loopback:
@@ -596,8 +630,7 @@ async def sign_in(
                 grant = await _steps(ask, http, server, authorization, None, how)
     except httpx.HTTPError as e:
         raise OAuthError(f"the sign-in could not be finished ({type(e).__name__})") from None
-    authorization.store.put(server.url, grant)
-    authorization.signed_in(grant)
+    await authorization.signed_in(grant)
     return grant
 
 

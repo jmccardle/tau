@@ -438,11 +438,12 @@ class Mcp:
     async def mcp_logout(self, server: Annotated[str, "the server's name"]) -> str:
         """Forget the sign-in to an MCP server, and stop it."""
         found = self._signs_in(server)
+        await self._drop(found.name)  # while its token is still the one the server knows
         try:
-            had = self._authorizations[found.name].sign_out()
+            had = await self._authorizations[found.name].sign_out()
         except OAuthError as e:
+            self.failed[found.name] = f"MCP server {found.name}: stopped; the sign-out failed ({e})"
             raise CommandFailed(f"MCP server {found.name}: {e}") from None
-        await self._drop(found.name)
         self.failed[found.name] = f"MCP server {found.name}: signed out (/mcp_login {found.name})"
         return (
             f"signed out of MCP server {found.name}"

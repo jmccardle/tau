@@ -470,8 +470,10 @@ class _Http:
                 f"{self._url} no longer accepts your sign-in ({status}{detail}); sign in again "
                 f"with /mcp_login {name}"
             )
+        unusable = self._authorization.unreadable
+        why = f"; the token file could not be used: {unusable}" if unusable else ""
         return (
-            f"{self._url} needs authorization ({status}{detail}): sign in with /mcp_login "
+            f"{self._url} needs authorization ({status}{detail}{why}): sign in with /mcp_login "
             f"{name}, or give it a token in `headers`"
         )
 

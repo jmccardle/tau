@@ -20,6 +20,7 @@ class HttpMcp:
         self.sse = sse
         self.token = token
         self.log: list[dict[str, Any]] = []
+        self.deleted_with: list[str | None] = []  # the `Authorization` of each `DELETE`
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -28,6 +29,7 @@ class HttpMcp:
 
             def do_DELETE(self) -> None:
                 owner.log.append({"delete": self.headers.get("Mcp-Session-Id")})
+                owner.deleted_with.append(self.headers.get("Authorization"))
                 self.send_response(200)
                 self.end_headers()
 

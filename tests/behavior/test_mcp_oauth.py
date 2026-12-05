@@ -449,7 +449,7 @@ async def test_a_server_at_plain_http_on_another_machine_is_never_signed_in_to(
     await h.close()
 
 
-def kept_tokens(tmp_path: Path, server: OAuthMcp) -> dict[str, object]:
+def kept_tokens(tmp_path: Path, server: OAuthMcp) -> Any:
     return json.loads((tmp_path / "mcp-auth.json").read_text())["servers"][server.url]["tokens"]
 
 
@@ -626,6 +626,20 @@ async def test_a_corrupt_token_file_does_not_break_a_server_that_needs_no_sign_i
     assert h.notice_events() == []
     await h.close()
     plain.close()
+
+    # a server that does want a token says why a sign-in it may have had was not used
+    server = OAuthMcp()
+    h = await start(tmp_path, server)
+    await h.settle()
+    (notice,) = h.notice_events()
+    file = tmp_path / "mcp-auth.json"
+    assert notice.text == (
+        f"MCP server web: {server.url} needs authorization (HTTP 401; the token file could not "
+        f"be used: {file} is not a token file; delete it and sign in again): sign in with "
+        "/mcp_login web, or give it a token in `headers`; τ starts without it"
+    )
+    await h.close()
+    server.close()
 
 
 @scenario
@@ -847,4 +861,39 @@ async def test_a_callback_port_set_after_a_registration_registers_again_at_that_
     assert await running == "signed in to MCP server web: 1 tools"
     assert [kind for kind, _ in server.requests].count("register") == 2
     await h.close()
+    server.close()
+
+
+@scenario
+async def test_signing_out_ends_the_servers_session_with_the_token_it_knows(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp()
+    h = await signed_in(tmp_path, server)
+    access = kept_tokens(tmp_path, server)["access"]
+    await h.run("mcp_logout", {"server": "web"})
+    assert server.deleted_with == [f"Bearer {access}"]
+    await h.close()
+    server.close()
+
+
+@scenario
+async def test_a_refresh_that_finishes_after_another_tau_signed_out_does_not_sign_in_again(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp()
+    first = await signed_in(tmp_path, server, ECHO)
+    second = await start(tmp_path, server, ECHO, DONE)  # the same token file
+    await second.settle()
+    server.expire()
+    server.hold()
+    await second.send("go")  # its refresh is out, held at the authorization server
+    assert await asyncio.to_thread(server.holding.wait, 10)
+    await first.run("mcp_logout", {"server": "web"})  # the other τ signs out meanwhile
+    server.release()
+    await second.settle()
+    assert isinstance(outcome_of(second), Outcome.Err)
+    assert kept_tokens(tmp_path, server) is None, "the refresh did not write its tokens back"
+    await first.close()
+    await second.close()
     server.close()
