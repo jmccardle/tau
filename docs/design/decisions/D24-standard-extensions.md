@@ -731,7 +731,10 @@ sends its access token with no file IO, and a file that cannot be read at the st
 to a server that never needs a token (it is read again, and the error raised, where a sign-in or
 a renewal needs it). When a request's token is refused (401), the file is read again first: a τ
 whose token was refused looks for one another τ already renewed before it spends the refresh
-token. The trade-off, decided: another τ's `/mcp_logout` takes effect here only when our token is
+token. A renewal keeps its tokens only if the grant stored is still the one it began from (a sign-in or
+sign-out by another τ, or here, wins), and a sign-in or sign-out here waits for a renewal under
+way. A server whose file could not be read at the start says so when it then refuses for want of
+a token. The trade-off, decided: another τ's `/mcp_logout` takes effect here only when our token is
 refused. Only `invalid_grant` from the refresh means the sign-in is gone, and even then
 the file is read once more first: a refresh token another τ rotated a moment earlier is refused
 the same way, and its new tokens are taken. Any other failure (the authorization server

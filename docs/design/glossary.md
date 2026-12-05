@@ -1902,7 +1902,8 @@ name); a **`Registration`** the OAuth client τ is there (`client_id`, `redirect
 any, and the `auth_method` it says who it is by at the token and device endpoints); **`Tokens`** an access token and its refresh token; a **`DeviceCode`** one RFC 8628
 authorization; `OAuthError` a failed step, `NotTheAddress` a pasted answer that is not this
 sign-in's, `Refused` an authorization server's OAuth error (`invalid_client` or `unauthorized_client` from
-a client τ kept drops it and runs the sign-in's steps once more: a `Source` says where the client
+a client τ kept drops it and runs the sign-in's steps once more (`_Forgotten` is the private
+signal that says so, from the steps to `sign_in`): a `Source` says where the client
 came from, `configured`, `kept` or `registered`). In `_mcp_auth`: a **`Grant`** is what τ keeps for
 one server address (endpoints, registration, tokens or `None` once signed out); the
 **`TokenStore`** is the **token file** `$TAU_HOME/mcp-auth.json` (mode 0600, keyed by address,
@@ -1911,7 +1912,8 @@ no `auth_file`; an **`Authorization`** is one HTTP
 server's standing: fixed (its `headers` set `Authorization`), unsigned, granted (the grant held in
 memory, its token sent with no file read) or needed (it refused: the `challenge` and any step-up
 `scope` wait for `/mcp_login`), and it renews the token on a 401 (the file is read then, never per
-request); the **`Loopback`** is the listener at the redirect address
+request; its tokens are kept only if the grant stored is still the one the renewal began from,
+and a sign-in or sign-out waits for a renewal under way); the **`Loopback`** is the listener at the redirect address
 `http://127.0.0.1:PORT/callback`; `How` is `auto`, `device` or `browser`; `SignInCancelled` a
 declined question. In `_mcp_client`: `McpUnauthorized` (a refusal with its `Challenge`) and
 `McpSignIn` (a start that failed for one).
