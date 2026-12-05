@@ -34,6 +34,7 @@ definitions.
 
 import asyncio
 import json
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -210,6 +211,10 @@ _Settled = tuple[dict[int, Count], dict[int, tuple[int, ...]], Count | Span | No
 first node, and for the first report the base, for any other the span it proves, if it does."""
 
 
+KEPT_WALKS = 16
+"""How many finished measures a `Meter` keeps (the least recently asked about go first)."""
+
+
 class Meter:
     """Measures the walk to a node, from `node` (a node by id), counting its images by an
     `ImageRule`.
@@ -217,19 +222,20 @@ class Meter:
     What a report settles is kept, by the report and the rule: the counts of the nodes before the
     first report, and of the nodes from one report up to the next (whether that span is proved,
     and every count in it, depend only on the nodes between the two, which never change). So a walk
-    is measured again only from its newest report on. The finished measure of a walk is kept too,
-    by its last node and the rule: a walk is asked about again and again (a compaction counts the
-    line it wrote, each hook the same tip, an original by every run of its copies), and one with
-    no report since its last prune would otherwise be measured whole each time. What is kept grows
-    with the nodes measured and the reports in the tree, not with how often a node is asked about;
-    `measure` hands out copies, so a caller cannot change what is kept. Whether a node reports, and
-    what, is kept by node for the same reason."""
+    is measured again only from its newest report on. The last `KEPT_WALKS` finished measures are
+    kept too, by their last node and the rule: a walk is asked about again and again within a step
+    (a compaction counts the line it wrote, each hook the same tip), and one with no report since
+    its last prune would otherwise be measured whole each time. Within one measure each walk it
+    asks about (an original, a summary's source) is measured once. A miss is cheap, since the
+    spans are settled per report. `measure` hands out copies, so a caller cannot change what is
+    kept. Whether a node reports, and what, is kept by node for the same reason."""
 
     def __init__(self, node: Callable[[int], Node]) -> None:
         self._node = node
         self._reports: dict[int, _Report | None] = {}
         self._settled: dict[tuple[int, ImageRule], _Settled] = {}
-        self._done: dict[tuple[int, ImageRule], Measured] = {}
+        self._done: OrderedDict[tuple[int, ImageRule], Measured] = OrderedDict()
+        self._within: dict[tuple[int, ImageRule], Measured] = {}  # the measure under way
 
     def walk(self, at: int) -> list[Node]:
         """The nodes from the root to `at`."""
@@ -243,15 +249,27 @@ class Meter:
 
     def measure(self, at: int, images: ImageRule) -> Measured:
         """The walk to `at` measured, its images counted by `images`."""
-        found = self._measured(at, images)
+        key = (at, images)
+        found = self._done.get(key)
+        if found is None:
+            self._within = {}
+            try:
+                found = self._measured(at, images)
+            finally:
+                self._within = {}
+            self._done[key] = found
+            while len(self._done) > KEPT_WALKS:
+                self._done.popitem(last=False)
+        else:
+            self._done.move_to_end(key)
         request = replace(found.request, nodes=dict(found.request.nodes))
         return replace(found, request=request, lumps=dict(found.lumps))
 
     def _measured(self, at: int, images: ImageRule) -> Measured:
         key = (at, images)
-        found = self._done.get(key)
+        found = self._within.get(key)
         if found is None:
-            found = self._done[key] = self._measure(self.walk(at), images)
+            found = self._within[key] = self._measure(self.walk(at), images)
         return found
 
     def _marks(self, walk: list[Node]) -> list[_Report]:
