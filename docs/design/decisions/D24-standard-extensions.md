@@ -678,6 +678,34 @@ machine). The MCP server's own address is held to the same rule: `/mcp_login` re
 plain `http` on another machine before any request, saying why, and a token kept for one is never
 sent (its start fails saying the same), since a bearer token in the clear is anyone's on the way.
 
+**A server's standing** is its `Authorization`: *Fixed* (its `headers` set `Authorization`: a 401
+or 403 is an `error` saying that header was refused, and no sign-in applies), *Unsigned* (no grant:
+requests go out without a token; a 401 makes it Needed), *Granted* (the token is sent; a 401
+renews it, and a 403 `insufficient_scope` makes it Needed with the scope that was granted joined
+to the one the challenge names, with no refresh, since a refresh cannot widen scope), and
+*Needed* (waits for `/mcp_login`, with the challenge and scope that were refused, recorded
+where the refusal happened, at the start or during a call). `/mcp_logout` keeps the client and
+drops the tokens: Unsigned again.
+
+**A sign-in is a fixed pipeline**: discover the authorization server from the challenge; the
+scope (the user's `oauth.scope` joined with a step-up's recorded scope; else the challenge's;
+else the metadata's); the client with its redirect (the listener opens on that redirect's port);
+the flow, a device code or the browser. Discovery tells *absent* (404, and only that) from *failed*
+(an error status, a redirect, a body that is not a JSON object, an unreachable address), and
+failed is an error naming the address. A `resource_metadata` address the challenge names is tried
+alone and must answer; the origin is taken to be the authorization server (the 2025-03-26
+specification) only when no address was named and every well-known address answered 404; for the
+authorization server's metadata, 404 means the next address and anything else is an error. A
+client authenticates by its registration's `auth_method` (`client_secret_basic`,
+`client_secret_post` or `none`; what the registration response says, else what τ asked for;
+a registration for anything else, `private_key_jwt` for one, is refused) at the token endpoint and
+at the device endpoint alike (RFC 8628 section 3.1); a configured client's method is the first the
+metadata lists of basic and post if it has a secret, else none. A kept registration is reused only
+at the same issuer and, when `callbackPort` is set, only if its redirect is at that port. The one
+recovery rule: `invalid_client` or `unauthorized_client` from a kept registration drops it and runs
+the pipeline once more; in `auto`, a device endpoint's `invalid_client` for a configured client
+sends the person to the browser, where the token endpoint gives the verdict.
+
 **The client τ is.** In order: the one the user registered (`"oauth": {"clientId", "clientSecret",
 "callbackPort", "scope"}` on the server, Claude Code's keys, `${VAR}` replaced); the one τ
 registered at that authorization server before (kept with the tokens, so its exact redirect
@@ -696,9 +724,15 @@ Windows) from the read to the rename, so two τ signing in to two servers at onc
 theirs. It is keyed by the server's **address**, never its name: a project's `.mcp.json` cannot name a server
 `github` and be sent the token another address was given, and the token only ever goes to the
 address it was granted for (httpx follows no redirects). It holds the endpoints, the client and
-the tokens, so a renewal needs no discovery. It is read again at each use: several τ share one
-sign-in, and a τ whose token was refused looks for one another τ already renewed before it spends
-the refresh token. Only `invalid_grant` from the refresh means the sign-in is gone, and even then
+the tokens, so a renewal needs no discovery. **It is read at the start, after a refusal, and at
+sign-in and sign-out; never per request, and never for a server with no grant.** Each HTTP server
+has one `Authorization` (`_mcp_auth`) holding what the start read, the grant, in memory: a request
+sends its access token with no file IO, and a file that cannot be read at the start is no matter
+to a server that never needs a token (it is read again, and the error raised, where a sign-in or
+a renewal needs it). When a request's token is refused (401), the file is read again first: a τ
+whose token was refused looks for one another τ already renewed before it spends the refresh
+token. The trade-off, decided: another τ's `/mcp_logout` takes effect here only when our token is
+refused. Only `invalid_grant` from the refresh means the sign-in is gone, and even then
 the file is read once more first: a refresh token another τ rotated a moment earlier is refused
 the same way, and its new tokens are taken. Any other failure (the authorization server
 unreachable, an HTTP error, another OAuth error) is the call's error, naming it, and the tokens
@@ -725,7 +759,9 @@ by reference; a keyring is a later choice behind the same `TokenStore`.
   server needed one at the start (D32's standing notices are forgotten per extension, on stop).
 - *Signing in outside a session* (`tau mcp login NAME`), for `tau -p` and scripts: the same
   `sign_in` over a terminal prompt.
-- Token revocation at sign-out (RFC 7009), and step-up within a call on `insufficient_scope`.
+- Token revocation at sign-out (RFC 7009), and a step-up that signs in by itself: a 403
+  `insufficient_scope` is said (`/mcp_login NAME` asks for the old scope and the new together,
+  and nothing starts it without the person).
 - *A lock held across a refresh.* The file's lock covers a change to it, not the request to the
   authorization server: two τ can spend one refresh token at once. The one refused
   (`invalid_grant`) reads the file again and takes the other's tokens, unless the other has not
