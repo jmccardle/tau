@@ -193,7 +193,13 @@ def test_the_tui_ends_its_extensions_processes_when_its_terminal_closes(rig: Rig
     screen = _screen(rig)
     os.close(screen.fd)
     try:
-        assert screen.process.wait(timeout=30) == 128 + signal.SIGHUP
+        code = screen.process.wait(timeout=30)
+        # The TUI draws on its standard error, which is this terminal: once it is closed there is
+        # nowhere to read what the TUI said as it ended. What it drew before is the clue left.
+        assert code == 128 + signal.SIGHUP, (
+            f"exit status {code}, not {128 + signal.SIGHUP}; the last it drew:\n"
+            f"{screen.text()[-1500:]}"
+        )
     finally:
         if screen.process.poll() is None:
             screen.process.kill()
