@@ -12,10 +12,19 @@ every access token (a refresh still works); `revoke` the refresh tokens too. `fa
 `/token` answer a refresh with that HTTP status (no OAuth error). `hold` holds the next refresh
 request, before it is looked at, from the moment `holding` is set until `release`: two τ racing
 to rotate one refresh token. `requests` records each request to the authorization server.
+
+`enforce` is the client authentication (`client_secret_basic`, `client_secret_post`) the token
+and device endpoints demand of a client that has a secret in `secrets` (a client registered here
+gets one), and what the metadata lists; `registers_as` is what a registration says the client
+authenticates by (`enforce`, else nothing). `faults` answers a GET of a path with a status and
+a body (`(404, "")`: none there). `names_metadata=False` leaves the protected resource metadata
+out of the 401's challenge. Tokens carry the scope they were asked for (`scopes`), and with
+`require` a `tools/call` needs a token whose scope has it: else 403 `insufficient_scope`.
 """
 
 import base64
 import hashlib
+import io
 import itertools
 import json
 import threading
@@ -42,7 +51,7 @@ def arrive(address: str) -> str:
 
 
 class OAuthMcp(HttpMcp):
-    def __init__(
+    def __init__(  # noqa: PLR0913 - each knob of the fake authorization server
         self,
         *,
         device: bool = False,
@@ -50,6 +59,10 @@ class OAuthMcp(HttpMcp):
         registers: bool = True,
         resource: str | None = None,
         deny: bool = False,
+        enforce: str | None = None,
+        registers_as: str | None = None,
+        names_metadata: bool = True,
+        require: str | None = None,
     ) -> None:
         super().__init__()
         self.origin = self.url.removesuffix("/mcp")
@@ -58,6 +71,13 @@ class OAuthMcp(HttpMcp):
         self.registers = registers
         self.resource = resource or self.url
         self.deny = deny
+        self.enforce = enforce
+        self.registers_as = registers_as or enforce
+        self.names_metadata = names_metadata
+        self.require = require
+        self.secrets: dict[str, str] = {}
+        self.faults: dict[str, tuple[int, str]] = {}
+        self.scopes: dict[str, str] = {}
         self.valid: set[str] = set()
         self.refresh: set[str] = set()
         self.codes: dict[str, dict[str, str]] = {}
@@ -104,16 +124,27 @@ class OAuthMcp(HttpMcp):
             self._authorization_server(request, path, raw)
             return
         sent = request.headers.get("Authorization", "")
-        if sent.removeprefix("Bearer ") in self.valid:
-            super().post(request)
+        token = sent.removeprefix("Bearer ")
+        raw = request.rfile.read(int(request.headers["Content-Length"]))
+        if token in self.valid:
+            wide = self.require is None or self.require in self.scopes.get(token, "tools").split()
+            if wide or json.loads(raw).get("method") != "tools/call":
+                request.rfile = io.BytesIO(raw)
+                super().post(request)
+                return
+            self.log.append({"insufficient": sent})
+            self._challenge(
+                request, 403, f'Bearer error="insufficient_scope", scope="tools {self.require}"'
+            )
             return
-        request.rfile.read(int(request.headers["Content-Length"]))
         self.log.append({"refused": sent})
         metadata = f"{self.origin}/.well-known/oauth-protected-resource/mcp"
-        request.send_response(401)
-        request.send_header(
-            "WWW-Authenticate", f'Bearer resource_metadata="{metadata}", scope="tools"'
-        )
+        named = f'resource_metadata="{metadata}", ' if self.names_metadata else ""
+        self._challenge(request, 401, f'Bearer {named}scope="tools"')
+
+    def _challenge(self, request: BaseHTTPRequestHandler, status: int, header: str) -> None:
+        request.send_response(status)
+        request.send_header("WWW-Authenticate", header)
         request.send_header("Content-Length", "0")
         request.end_headers()
 
@@ -129,7 +160,14 @@ class OAuthMcp(HttpMcp):
 
     def get(self, request: BaseHTTPRequestHandler) -> None:
         parts = urlsplit(request.path)
-        if parts.path == "/.well-known/oauth-protected-resource/mcp":
+        if parts.path in self.faults:
+            status, body = self.faults[parts.path]
+            raw = body.encode()
+            request.send_response(status)
+            request.send_header("Content-Length", str(len(raw)))
+            request.end_headers()
+            request.wfile.write(raw)
+        elif parts.path == "/.well-known/oauth-protected-resource/mcp":
             self._json(
                 request,
                 200,
@@ -147,7 +185,9 @@ class OAuthMcp(HttpMcp):
             "issuer": self.origin,
             "authorization_endpoint": f"{self.origin}/authorize",
             "token_endpoint": f"{self.origin}/token",
-            "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
+            "token_endpoint_auth_methods_supported": (
+                [self.enforce] if self.enforce else ["none", "client_secret_post"]
+            ),
         }
         if self.s256:
             meta["code_challenge_methods_supported"] = ["S256"]
@@ -175,11 +215,17 @@ class OAuthMcp(HttpMcp):
             body = json.loads(raw)
             self.requests.append(("register", body))
             self.clients.append(f"client-{next(self._ids)}")
-            self._json(request, 201, {**body, "client_id": self.clients[-1]})
+            made = {**body, "client_id": self.clients[-1]}
+            if self.registers_as:
+                made["token_endpoint_auth_method"] = self.registers_as
+            if self.enforce:
+                made["client_secret"] = self.secrets[self.clients[-1]] = f"secret-{next(self._ids)}"
+            self._json(request, 201, made)
             return
         form = {k: v[0] for k, v in parse_qs(raw).items()}
         self.requests.append((path.removeprefix("/"), form))
-        if form.get("client_id") in self.forgotten:
+        client = self._client(request, form)
+        if client in self.forgotten or not self._authenticated(request, form, client):
             self._json(request, 401, {"error": "invalid_client"})
             return
         if path == "/device" and self.device:
@@ -203,6 +249,26 @@ class OAuthMcp(HttpMcp):
         else:
             self._json(request, 404, {"error": "not_found"})
 
+    def _client(self, request: BaseHTTPRequestHandler, form: dict[str, str]) -> str | None:
+        """The client the request says it is: by `Authorization: Basic`, else its form."""
+        header = request.headers.get("Authorization", "")
+        if header.startswith("Basic "):
+            return base64.b64decode(header.removeprefix("Basic ")).decode().split(":", 1)[0]
+        return form.get("client_id")
+
+    def _authenticated(
+        self, request: BaseHTTPRequestHandler, form: dict[str, str], client: str | None
+    ) -> bool:
+        """Whether the client says who it is as `enforce` demands (a client with no secret here
+        is only named)."""
+        if self.enforce is None or client not in self.secrets:
+            return True
+        secret = self.secrets[client]
+        header = request.headers.get("Authorization", "")
+        if self.enforce == "client_secret_basic":
+            return header == "Basic " + base64.b64encode(f"{client}:{secret}".encode()).decode()
+        return not header and form.get("client_secret") == secret
+
     def _token(self, request: BaseHTTPRequestHandler, form: dict[str, str]) -> None:
         refreshing = form.get("grant_type") == "refresh_token"
         if refreshing and self.failing is not None:
@@ -212,17 +278,17 @@ class OAuthMcp(HttpMcp):
             self._hold = False
             self.holding.set()
             self._released.wait(10)
-        problem = self._grant(form)
+        problem, scope = self._grant(form, self._client(request, form))
         if problem is None:
-            self._json(request, 200, self._issue())
+            self._json(request, 200, self._issue(scope))
         else:
             self._json(request, 400, {"error": problem})
 
-    def _grant(self, form: dict[str, str]) -> str | None:
-        """Why the token request is refused (`None`: it is granted)."""
+    def _grant(self, form: dict[str, str], client: str | None) -> tuple[str | None, str]:
+        """Why the token request is refused (`None`: it is granted), and the scope it is for."""
         if form.get("resource") != self.resource:
-            return "invalid_target"
-        kind = form.get("grant_type")
+            return "invalid_target", ""
+        kind, scope = form.get("grant_type"), form.get("scope", "tools")
         if kind == "authorization_code":
             asked = self.codes.pop(form.get("code", ""), None)
             digest = hashlib.sha256(form.get("code_verifier", "").encode()).digest()
@@ -230,29 +296,30 @@ class OAuthMcp(HttpMcp):
             fits = asked is not None and (
                 asked["code_challenge"] == proof
                 and asked["redirect_uri"] == form.get("redirect_uri")
-                and asked["client_id"] == form.get("client_id")
+                and asked["client_id"] == client
             )
-            return None if fits else "invalid_grant"
+            return (None if fits else "invalid_grant"), asked.get("scope", "tools") if asked else ""
         if kind == "refresh_token":
             token = form.get("refresh_token", "")
             known = token in self.refresh
             self.refresh.discard(token)
-            return None if known else "invalid_grant"
+            return (None if known else "invalid_grant"), scope
         if kind == "urn:ietf:params:oauth:grant-type:device_code":
             approved = self.devices.get(form.get("device_code", ""))
             pending = "invalid_grant" if approved is None else "authorization_pending"
-            return None if approved else pending
-        return "unsupported_grant_type"
+            return (None if approved else pending), scope
+        return "unsupported_grant_type", ""
 
-    def _issue(self) -> dict[str, object]:
+    def _issue(self, scope: str) -> dict[str, object]:
         number = next(self._ids)
         access, refresh = f"access-{number}", f"refresh-{number}"
         self.valid.add(access)
+        self.scopes[access] = scope
         self.refresh.add(refresh)
         return {
             "access_token": access,
             "refresh_token": refresh,
             "token_type": "Bearer",
             "expires_in": 3600,
-            "scope": "tools",
+            "scope": scope,
         }
