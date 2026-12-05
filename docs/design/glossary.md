@@ -1592,7 +1592,10 @@ knows no branch's model, counts by the estimate.
 batch's node for a tool hook; a plain tree handle must say). The **meter** is what core answers
 with no counter: it reads the reports in the walk and nothing else. A span it can prove (see
 *Span*) is a lump; a copy that holds a whole lump takes its original's
-count from the original's walk. Counts are kept by node, since nodes never change.
+count from the original's walk. Counts are kept by node, since nodes never change: what a
+report settles (the nodes before the first report, or from the report before it) is kept by that
+report, so the meter keeps as much as the tree has reports, and one measure reads each walk it
+needs once.
 
 ### counter, Counter, CountJob, CounterAnswer, TreeHandle.counter
 `tau.Counter`, `tau.CountJob`, `tau.CounterAnswer` (`_counts.py`); an extension's `counter`
