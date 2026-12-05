@@ -150,11 +150,13 @@ def test_ctrl_o_on_the_current_unused_session_changes_nothing(served: World) -> 
     screen.wait_for("current")
     screen.wait_for("1 session; ", on_screen=True)  # the table has its cursor: keys take effect
     screen.type("\r")  # the only row: this session
-    time.sleep(1)
-    assert ids(served) == [first], "the session was not closed, and so not removed"
-    assert lock_holder(served.tau / "sessions" / first / "log") == screen.pid
+    screen.wait_for("idle", on_screen=True)  # the chat screen again
     screen.type("still here\r")
     screen.wait_for("mock: still here")
+    # Had Enter closed the session (an unused one is removed) to replace the process, it would
+    # have done so before the message typed after it was answered.
+    assert ids(served) == [first], "the session was not closed, and so not removed"
+    assert lock_holder(served.tau / "sessions" / first / "log") == screen.pid
     assert screen.quit() == 0
 
 
@@ -175,7 +177,8 @@ def test_ctrl_o_marks_a_session_another_tau_holds_and_does_not_leave_for_it(
     screen.type(DOWN + "\r")  # the row of the session the other tau holds
     screen.wait_for("cannot be opened")
     screen.type("\x1b")
-    time.sleep(0.5)  # Esc alone, not the start of a key sequence
+    # The picker is gone: the Esc was read alone, not as the start of a key sequence.
+    screen.wait_for("idle", on_screen=True)
     screen.type("more\r")
     screen.wait_for("mock: more")
     assert screen.quit() == 0

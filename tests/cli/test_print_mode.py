@@ -856,6 +856,12 @@ def test_a_notice_is_a_line_on_stderr(configured: World) -> None:
 # -- the second SIGINT leaves at once
 
 
+STILL_STOPPING = (
+    b"tau: still stopping (a hook is running); Ctrl+C again leaves at once, "
+    b"and then the message stays in the session\n"
+)
+
+
 def wait_for(path: Path) -> None:
     deadline = time.monotonic() + 30
     while not path.exists():
@@ -894,7 +900,8 @@ def test_a_second_interrupt_leaves_at_once_though_a_hook_never_returns(
     try:
         wait_for(marks / "started")
         process.send_signal(signal.SIGINT)
-        time.sleep(1)  # the first is heard, and the abort is waiting for the hook
+        assert process.stderr is not None
+        heard = process.stderr.readline()  # the first is heard, and the abort waits for the hook
         process.send_signal(signal.SIGINT)
         out, err = process.communicate(timeout=10)
     finally:
@@ -902,6 +909,7 @@ def test_a_second_interrupt_leaves_at_once_though_a_hook_never_returns(
         process.wait()
     assert process.returncode == 130
     assert out == b""
+    assert heard == STILL_STOPPING
     assert err == b"tau: interrupted\n"
 
 

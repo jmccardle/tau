@@ -6,8 +6,9 @@ from pathlib import Path
 from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from textual.app import App
+from textual.pilot import Pilot
 from textual.widgets import Tree
-from tuikit import Gatekeeper, answer, press, running, say, shows, type_line, until
+from tuikit import Gatekeeper, answer, click, press, rest, running, say, shows, type_line, until
 
 from tau import Attachments, Author, Body, ItemData, Part, Stop, TextDelta
 
@@ -16,6 +17,12 @@ SYS = 1  # the system node: a new session is Config 0, System 1
 
 def users(h: Harness) -> list[tuple[int | None, str, Author]]:
     return [(n.parent, n.body.text, n.by) for n in h.nodes() if isinstance(n.body, Body.User)]
+
+
+async def tree_up(pilot: Pilot[None], app: App[None]) -> None:
+    """Wait for the tree screen with its rows built: the highlight is on one."""
+    await until(pilot, lambda: bool(app.screen.query(Tree)))
+    await until(pilot, lambda: app.screen.query_one(Tree).cursor_node is not None)
 
 
 @scenario
@@ -121,7 +128,8 @@ async def test_a_question_on_another_cursor_shows_when_that_cursor_is_viewed(
         await shows(pilot, app, "done")
         assert gate.verdicts == ["allow"]
         await press(pilot, "alt+left")
-        await until(pilot, lambda: "run ta?" not in app.screen_text())
+        await shows(pilot, app, "[0] 1")  # the switch back has drawn its cursor bar, its last step
+        assert "run ta?" not in app.screen_text()
     await h.close()
 
 
@@ -225,13 +233,13 @@ async def test_ctrl_z_on_a_busy_cursor_asks_before_aborting(tmp_path: Path) -> N
         await shows(pilot, app, "working…")
         await press(pilot, "ctrl+z")
         await until(pilot, lambda: bool(app.screen.query("#confirm-dialog")))
-        await pilot.click("#confirm-no")
+        await click(pilot, "#confirm-no")
         await until(pilot, lambda: not app.screen.query("#confirm-dialog"))
         assert (await h.view()).busy, "No leaves the step running"
         assert app.draft == ""
         await press(pilot, "ctrl+z")
         await until(pilot, lambda: bool(app.screen.query("#confirm-dialog")))
-        await pilot.click("#confirm-yes")
+        await click(pilot, "#confirm-yes")
         await until(pilot, lambda: app.draft == "go")
         # The abort cancels the sample as a task: the step has ended a pass of the loop later.
         await until(pilot, lambda: not h.session.cursor(h.cursor).busy)
@@ -331,7 +339,7 @@ async def test_ctrl_g_shows_the_nodes_with_the_cursor_marked(tmp_path: Path) -> 
         await h.client.set_label(h.cursor, "main")
         await shows(pilot, app, "[0 main]")
         await press(pilot, "ctrl+g")
-        await until(pilot, lambda: bool(app.screen.query(Tree)))
+        await tree_up(pilot, app)
         rows = tree_rows(app)
         assert rows[0].startswith("config:")
         assert any(r.startswith("system:") for r in rows)
@@ -351,11 +359,11 @@ async def test_enter_in_the_tree_goes_to_the_highlighted_node(tmp_path: Path) ->
         await press(pilot, "enter")
         await shows(pilot, app, "first")
         await press(pilot, "ctrl+g")
-        await until(pilot, lambda: bool(app.screen.query(Tree)))
+        await tree_up(pilot, app)
         rows = tree_rows(app)
         for _ in range(len(rows) - 1 - rows.index(next(r for r in rows if r.startswith("system")))):
             await press(pilot, "up")
-        await pilot.pause()
+        await rest(pilot)
         await press(pilot, "enter")
         await until(pilot, lambda: not app.screen.query(Tree))
         await until(pilot, lambda: "[User] one" not in app.screen_text())
@@ -375,7 +383,7 @@ async def test_o_in_the_tree_opens_a_cursor_at_the_node(tmp_path: Path) -> None:
         await press(pilot, "enter")
         await shows(pilot, app, "first")
         await press(pilot, "ctrl+g")
-        await until(pilot, lambda: bool(app.screen.query(Tree)))
+        await tree_up(pilot, app)
         await press(pilot, "up")  # the node before the cursor's: the user message
         await pilot.pause()
         await press(pilot, "o")
@@ -392,7 +400,7 @@ async def test_l_in_the_tree_labels_the_viewed_cursor(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     async with running(h, tmp_path) as (app, pilot):
         await press(pilot, "ctrl+g")
-        await until(pilot, lambda: bool(app.screen.query(Tree)))
+        await tree_up(pilot, app)
         await press(pilot, "l")
         await until(pilot, lambda: bool(app.screen.query("#text-dialog")))
         await type_line(pilot, "mine")
@@ -414,7 +422,7 @@ async def test_ctrl_z_types_as_undo_and_edits_only_on_an_empty_editor(tmp_path: 
         await shows(pilot, app, "first")
         at = (await h.view()).at
         await type_line(pilot, "half typed")
-        await pilot.pause()
+        await rest(pilot)
         await press(pilot, "ctrl+z")
         await until(pilot, lambda: app.draft != "half typed")
         assert (await h.view()).at == at, "undo is the editor's: the cursor stayed"
@@ -434,10 +442,9 @@ async def test_ctrl_z_does_nothing_behind_the_tree(tmp_path: Path) -> None:
         await shows(pilot, app, "first")
         at = (await h.view()).at
         await press(pilot, "ctrl+g")
-        await until(pilot, lambda: bool(app.screen.query(Tree)))
+        await tree_up(pilot, app)
         await press(pilot, "ctrl+z")
-        for _ in range(10):
-            await pilot.pause()
+        await rest(pilot)
         assert app.screen.query(Tree), "the tree is still up"
         assert (await h.view()).at == at
         assert app.draft == ""
@@ -456,13 +463,13 @@ async def test_ctrl_n_on_a_busy_cursor_asks_before_leaving(tmp_path: Path) -> No
         await shows(pilot, app, "working…")
         await press(pilot, "ctrl+n")
         await until(pilot, lambda: bool(app.screen.query("#confirm-dialog")))
-        await pilot.click("#confirm-no")
+        await click(pilot, "#confirm-no")
         await until(pilot, lambda: not app.screen.query("#confirm-dialog"))
         assert app.is_running
         assert app.switch is None
         await press(pilot, "ctrl+n")
         await until(pilot, lambda: bool(app.screen.query("#confirm-dialog")))
-        await pilot.click("#confirm-yes")
+        await click(pilot, "#confirm-yes")
         await until(pilot, lambda: not app.is_running)
         assert app.switch is not None
     await h.close()

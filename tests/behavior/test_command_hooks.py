@@ -9,12 +9,13 @@ import shlex
 import signal
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from fakes import FakeProvider, FakeTool, Reply
 from harness import Harness, say, scenario
-from proctable import alive, shown
+from proctable import alive, shown, with_argument
 from world import World, loaded
 
 from tau import Author, Body, CommandHooks, Outcome, Part, Stop
@@ -516,6 +517,33 @@ async def test_stopping_the_session_ends_a_running_command_and_what_it_started(
     h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
     child = int(await written(pid))
+    async with asyncio.timeout(5):
+        await h.driver.stop()
+    assert ended(child), f"what it started is still there: {shown(child)}"
+    assert tool.calls == []
+
+
+@scenario
+async def test_a_stop_while_the_command_is_being_started_ends_what_it_started(
+    tmp_path: Path, world: World
+) -> None:
+    """A command runs, and may start children, before asyncio has connected its pipes: a stop
+    then ends what it started too, not the command alone. The test holds the loop from when
+    the command is in the process table until its child's pid is written, so the stop comes
+    before the start is complete."""
+    pid = world.home / "child.pid"
+    slow = script(world, "starting.sh", f"sleep 30 &\necho $! > {shlex.quote(str(pid))}\nwait")
+    hooks_file(world, PreToolUse=[group(slow)])
+    h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
+    await h.send("go")
+    async with asyncio.timeout(5):
+        while not with_argument(str(world.home / "starting.sh")):
+            await asyncio.sleep(0)
+    deadline = time.monotonic() + 5
+    while not pid.exists() or not pid.read_text().strip():  # the loop is held: no await
+        assert time.monotonic() < deadline, "the command never wrote its child's pid"
+        time.sleep(0.001)
+    child = int(pid.read_text())
     async with asyncio.timeout(5):
         await h.driver.stop()
     assert ended(child), f"what it started is still there: {shown(child)}"

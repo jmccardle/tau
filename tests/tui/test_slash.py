@@ -7,7 +7,19 @@ from pathlib import Path
 import pytest
 from fakes import FakeProvider
 from harness import Harness, scenario
-from tuikit import Greeter, press, running, say, shows, type_line, until
+from textual.widgets import Input
+from tuikit import (
+    Greeter,
+    click,
+    key_event,
+    press,
+    rest,
+    running,
+    say,
+    shows,
+    type_line,
+    until,
+)
 from world import World, loaded
 
 from tau import Body, Skills
@@ -88,9 +100,40 @@ async def test_a_command_missing_an_argument_opens_the_form(tmp_path: Path) -> N
         await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
         await type_line(pilot, "ada")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: "/greet: hello ada" in app.toasts)
         assert not app.screen.query("#form-dialog")
+    await h.close()
+
+
+@scenario
+async def test_keys_typed_as_the_form_opens_are_its_fields(tmp_path: Path) -> None:
+    h = await harness(tmp_path)
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/greet")
+        for key in ("enter", "b", "o", "b"):  # one burst, as a terminal delivers keys typed ahead
+            app.post_message(key_event(key))
+        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await rest(pilot)
+        assert app.screen.query_one("#form-who Input", Input).value == "bob"
+        assert app.draft == "", "nothing went to the editor"
+        await click(pilot, "#form-run")
+        await until(pilot, lambda: "/greet: hello bob" in app.toasts)
+    await h.close()
+
+
+@scenario
+async def test_an_escape_typed_as_the_form_opens_cancels_it(tmp_path: Path) -> None:
+    h = await harness(tmp_path)
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/greet")
+        for key in ("enter", "b", "escape"):  # in one burst
+            app.post_message(key_event(key))
+        await until(pilot, lambda: bool(app.draft))  # the cancelled line is back in the editor
+        await rest(pilot)
+        assert app.draft == "/greet"
+        assert not app.screen.query("#form-dialog")
+        assert app.toasts == []
     await h.close()
 
 
@@ -103,7 +146,7 @@ async def test_the_form_refuses_an_empty_required_field_and_cancel_runs_nothing(
         await type_line(pilot, "/greet")
         await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
-        await pilot.click("#form-run")
+        await click(pilot, "#form-run")
         await until(
             pilot,
             lambda: any(
@@ -128,8 +171,8 @@ async def test_the_form_reads_a_switch(tmp_path: Path) -> None:
         await press(pilot, "enter")
         await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
         await type_line(pilot, "bob")
-        await pilot.click("#form-shout Switch")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-shout Switch")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: "/greet: HELLO BOB" in app.toasts)
     await h.close()
 
@@ -168,6 +211,23 @@ async def test_a_name_two_extensions_share_is_refused_and_nothing_is_sent(tmp_pa
         await until(pilot, lambda: any("is two commands" in t for t in app.toasts))
         assert app.draft == "/greet ada", "the refused line stays to be edited"
         assert not [n for n in h.nodes() if isinstance(n.body, Body.User)]
+    await h.close()
+
+
+@scenario
+async def test_keys_typed_after_a_line_that_is_refused_follow_it(tmp_path: Path) -> None:
+    class Twin:
+        name = "twin"
+        commands = (tuikit_greet,)
+
+    h = await Harness.create(tmp_path, provider=FakeProvider([]), extensions=[Greeter(), Twin()])
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/greet")
+        for key in ("enter", " ", "a", "d", "a"):  # in one burst, for the form that never opens
+            app.post_message(key_event(key))
+        await until(pilot, lambda: any("is two commands" in t for t in app.toasts))
+        await rest(pilot)
+        assert app.draft == "/greet ada", "the line back in the editor, then what was typed after"
     await h.close()
 
 
@@ -210,7 +270,7 @@ async def test_tab_on_an_at_word_does_not_offer_a_link_to_nothing_or_a_fifo(
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, f"@{where}/{name}")
         await press(pilot, "tab")
-        await pilot.pause(0.3)
+        await rest(pilot)
         assert app.draft == f"@{where}/{name}", f"{name} would not attach, so it is not offered"
     await h.close()
 

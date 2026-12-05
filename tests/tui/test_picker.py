@@ -14,7 +14,7 @@ from fakes import FakeProvider
 from harness import Harness, scenario
 from textual.app import App
 from textual.widgets import DataTable, Input
-from tuikit import press, running, until
+from tuikit import key_event, press, rest, running, until
 from world import World
 
 from tau import PROTOCOL, Session, Welcome
@@ -110,7 +110,9 @@ async def test_keys_typed_as_the_picker_opens_are_not_lost(tmp_path: Path, world
     sessions = catalog(world, tmp_path)
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     async with running(h, tmp_path, home=world.tau, sessions=sessions) as (app, pilot):
-        await press(pilot, "ctrl+o", "down")  # no wait for the screen or its rows
+        for key in ("ctrl+o", "down"):  # in one burst, as a terminal delivers keys typed ahead
+            app.post_message(key_event(key))
+        await rest(pilot)
         width, height = app.size
         await pilot.resize_terminal(width + 1, height)  # a terminal's first size can come late
         await press(pilot, "enter")

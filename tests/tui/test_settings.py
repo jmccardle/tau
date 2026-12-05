@@ -7,9 +7,10 @@ from pathlib import Path
 
 from fakes import FAKE_PROVIDER, FakeProvider
 from harness import Harness, scenario
-from textual.command import CommandPalette
+from textual.app import App
+from textual.command import CommandList, CommandPalette
 from textual.widgets import Input, OptionList
-from tuikit import Tuner, press, running, say, shows, type_line, until
+from tuikit import Tuner, click, press, running, say, shows, type_line, until
 
 from tau import Body, ModelCatalog, UserConfig, read_models
 
@@ -67,7 +68,7 @@ async def test_config_opens_the_options_with_their_values_and_applies_what_chang
         assert any(label.startswith("size") and "how big" in label for label in labels)
         assert [w.placeholder for w in app.screen.query(Input)] == ["10"]
         await type_line(pilot, "4")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: bool(configs(h)))
         assert json.loads(configs(h)[0]) == {"extensions": {"tuner": {"size": 4}}}
         await until(pilot, lambda: any("size=4 (on this branch)" in t for t in app.toasts))
@@ -83,8 +84,8 @@ async def test_config_with_save_writes_the_users_file_as_well(tmp_path: Path) ->
         await press(pilot, "enter")
         await dialog(pilot, app, "#options-dialog")
         await type_line(pilot, "7")
-        await pilot.click("#form-save")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-save")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: any("size=7 (for every session)" in t for t in app.toasts))
         assert saved(tmp_path) == {"extensions": {"tuner": {"size": 7}}}
         assert json.loads(configs(h)[0]) == {"extensions": {"tuner": {"size": 7}}}
@@ -99,8 +100,8 @@ async def test_a_value_the_option_refuses_writes_nothing_and_says_why(tmp_path: 
         await press(pilot, "enter")
         await dialog(pilot, app, "#options-dialog")
         await type_line(pilot, "0")
-        await pilot.click("#form-save")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-save")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: any("at least 1" in t for t in app.toasts))
         assert configs(h) == []
         assert not (tmp_path / "tau-home" / "config.json").exists()
@@ -132,7 +133,7 @@ async def test_an_unchanged_form_changes_nothing(tmp_path: Path) -> None:
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
         await dialog(pilot, app, "#options-dialog")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: any("nothing changed" in t for t in app.toasts))
         assert configs(h) == []
     await h.close()
@@ -176,11 +177,20 @@ async def test_the_model_picker_filters_and_escape_changes_nothing(tmp_path: Pat
     await h.close()
 
 
+def highlighted_command(app: App[None]) -> str:
+    """The prompt of the command palette's highlighted match, `""` while it has none."""
+    found = app.screen.query(CommandList)
+    if not found or found.first().highlighted is None:
+        return ""
+    results = found.first()
+    return str(results.get_option_at_index(results.highlighted or 0).prompt)
+
+
 async def pick_theme(pilot, app, name: str) -> None:
     await press(pilot, "ctrl+p")
     await until(pilot, lambda: isinstance(app.screen, CommandPalette))
     await type_line(pilot, "theme")
-    await pilot.pause()
+    await until(pilot, lambda: highlighted_command(app).startswith("Theme"))  # the search is a task
     await press(pilot, "enter")
     await dialog(pilot, app, "#pick-dialog")
     await type_line(pilot, name)
@@ -245,8 +255,8 @@ async def test_saving_the_value_the_branch_already_has_writes_it_to_the_file(
         await press(pilot, "enter")
         await dialog(pilot, app, "#options-dialog")
         await type_line(pilot, "4")
-        await pilot.click("#form-save")
-        await pilot.click("#form-run")
+        await click(pilot, "#form-save")
+        await click(pilot, "#form-run")
         await until(pilot, lambda: any("size=4 (for every session)" in t for t in app.toasts))
         assert saved(tmp_path) == {"extensions": {"tuner": {"size": 4}}}
     await h.close()
@@ -262,8 +272,8 @@ async def test_saving_with_nothing_marked_leaves_a_file_that_matches_the_branch(
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
         await dialog(pilot, app, "#options-dialog")
-        await pilot.click("#form-save")
-        await pilot.click("#form-run")  # nothing marked: the server compares branch and file
+        await click(pilot, "#form-save")
+        await click(pilot, "#form-run")  # nothing marked: the server compares branch and file
         await until(
             pilot, lambda: any("the branch's options (for every session)" in t for t in app.toasts)
         )

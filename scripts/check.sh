@@ -44,12 +44,14 @@ elif [ "${TAU_TOKENS_FILES:-}" = require ]; then
 else
     echo "NOT RUN: the tests against real tokenizer files (Rust here, tests/tokens/test_artifacts.py in pytest)"
 fi
-# examples/ratatui is its own package (own lockfile, outside the workspace); pytest builds and
-# drives the binary (tests/serve/test_ratatui.py).
+# examples/ratatui is its own package (own lockfile, outside the workspace); pytest drives the
+# binary (tests/serve/test_ratatui.py). It is built here, so pytest's fixture finds it fresh
+# rather than compiling it on every core while the tests beside it run.
 step "ratatui example"
 cargo fmt --check --manifest-path examples/ratatui/Cargo.toml
 cargo clippy --manifest-path examples/ratatui/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --manifest-path examples/ratatui/Cargo.toml --locked
+cargo build --manifest-path examples/ratatui/Cargo.toml --locked
 step "build";        VIRTUAL_ENV="$(cd "$BIN/.." && pwd)" "$BIN/maturin" develop --release --locked
 # The second wheel, ffwf-tau-tokens (D26 §7.1): its own pyproject.toml, the same workspace and lockfile.
 ABS_BIN="$(cd "$BIN" && pwd)"

@@ -11,6 +11,7 @@ if sys.platform == "win32":
     )
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -125,29 +126,38 @@ def test_cancelling_the_call_kills_the_process_group(tmp_path: Path) -> None:
 
 
 def test_calls_run_in_parallel_and_do_not_block_the_event_loop(tmp_path: Path) -> None:
-    async def scenario() -> tuple[float, list[Outcome]]:
+    """A rendezvous, not a stopwatch: each command marks that it started, then waits for `go`,
+    which the test makes, from the event loop, only once all eight have started. Calls run one
+    after another never get there (the first waits for a `go` that needs the eighth), and neither
+    does a call that blocks the loop (the test's own task never runs to make `go`)."""
+    calls = 8
+
+    async def scenario() -> list[Outcome]:
         tool = BashTool(tmp_path)
-        ticks = 0
-
-        async def ticker() -> None:
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.01)
-                ticks += 1
-
-        watcher = asyncio.create_task(ticker())
-        started = time.monotonic()
-        outcomes = await asyncio.gather(
-            *(tool.call(json.dumps({"command": "sleep 0.5; echo done"})) for _ in range(8))
+        command = 'touch "started.$1"; until [ -e go ]; do sleep 0.01; done; echo done'
+        running = asyncio.gather(
+            *(tool.call(json.dumps({"command": f"set -- {i}; {command}"})) for i in range(calls))
         )
-        elapsed = time.monotonic() - started
-        watcher.cancel()
-        assert ticks > 10, "the event loop was blocked"
-        return elapsed, list(outcomes)
 
-    elapsed, outcomes = asyncio.run(scenario())
-    assert outcomes == [Outcome.Ok("done\n")] * 8
-    assert elapsed < 2.5, "eight half-second commands ran one after another"
+        async def all_started() -> None:
+            while len(list(tmp_path.glob("started.*"))) < calls:
+                assert not running.done(), "a call ended before the others started"
+                await asyncio.sleep(0.01)
+
+        # A bound on a hang, not a measure: the rendezvous takes milliseconds.
+        try:
+            await asyncio.wait_for(all_started(), timeout=60)
+        except TimeoutError:
+            started = sorted(p.name for p in tmp_path.glob("started.*"))
+            running.cancel()  # each call aborted ends its process group
+            with contextlib.suppress(asyncio.CancelledError):
+                await running
+            raise AssertionError(f"the calls did not all run at once; started: {started}") from None
+        (tmp_path / "go").touch()
+        return list(await running)
+
+    outcomes = asyncio.run(scenario())
+    assert outcomes == [Outcome.Ok("done\n")] * calls
 
 
 def gone(pid: int, within: float = 3.0) -> bool:

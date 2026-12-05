@@ -5,7 +5,8 @@ from typing import Any, Literal
 
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
-from tuikit import SIZE, Greeter, answer, press, running, say, shows, type_line, until
+from textual.widgets import Button
+from tuikit import SIZE, Greeter, answer, click, press, rest, running, say, shows, type_line, until
 
 from tau import Body, Cursor, Part, Progress, Subject, TextDelta
 from tau.tui import TauApp
@@ -31,6 +32,7 @@ async def test_a_line_sent_while_a_command_waits_does_not_lose_the_commands_resu
         await type_line(pilot, "/ask_cmd")
         await press(pilot, "enter")
         await shows(pilot, app, "go on?")
+        await until(pilot, lambda: isinstance(app.focused, Button))  # the question took the keys
         app.focus_editor()
         await type_line(pilot, "meanwhile")
         await press(pilot, "enter")
@@ -116,7 +118,7 @@ async def test_an_empty_answer_to_a_text_question_is_refused(tmp_path: Path) -> 
     await h.send("go")
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "name?")
-        await pilot.click(".question-box Input")
+        await click(pilot, ".question-box Input")
         await press(pilot, "enter")
         await until(
             pilot,
@@ -137,7 +139,7 @@ async def test_an_empty_answer_is_none_when_the_question_allows_none(tmp_path: P
     await h.send("go")
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "name?")
-        await pilot.click(".question-box Input")
+        await click(pilot, ".question-box Input")
         await press(pilot, "enter")
         await shows(pilot, app, "ok")
         assert asks.answers == [None]
@@ -178,7 +180,7 @@ async def test_a_reconnect_mid_reply_does_not_draw_the_live_text_twice(tmp_path:
         await type_line(pilot, "/flood")
         await press(pilot, "enter")
         await until(pilot, lambda: app.client is not slow)
-        await pilot.pause(0.3)
+        await rest(pilot)  # what the flood led to, drawn
         assert "partpart" not in app.screen_text()
         assert app.screen_text().count("[Assistant, live]") == 1
         gate.release()

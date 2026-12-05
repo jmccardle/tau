@@ -212,6 +212,16 @@ jobs:
           set -euo pipefail
           python scripts/tokens_goldens.py present || python scripts/tokens_goldens.py fetch
           python scripts/tokens_goldens.py present
+      # tests/serve/test_ratatui.py drives trusty's debug build. Built here, before pytest:
+      # built by the test's fixture, a cold build took every core of a macOS x86_64 runner
+      # for four minutes, and the tests beside it failed for want of CPU. The fixture's own
+      # `cargo build` then finds it fresh. No Windows: those tests are skipped there.
+      - name: build trusty for the tests
+        if: matrix.package.dist == 'ffwf-tau' && runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo build --locked --manifest-path examples/ratatui/Cargo.toml
       # A fresh runner, a fresh venv: the wheel and the dev group (pytest and the
       # test-only pins), nothing from the checkout's python/ tree. The tests run
       # from outside the checkout so the installed wheel is what gets imported.

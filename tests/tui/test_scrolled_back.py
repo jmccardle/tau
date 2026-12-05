@@ -66,8 +66,7 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
         before = later(app.screen_text())
         assert tool.progress is not None
         tool.progress("half way")
-        for _ in range(10):
-            await pilot.pause()
+        await rest(pilot)
         assert app.is_running
         gate.release()
         await h.settle()
@@ -75,7 +74,6 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
         assert app.is_running
         while "later nodes" in app.screen_text():  # slid forward, it is all there, caught up
             await press(pilot, "ctrl+down")
-            await pilot.pause(0.1)
         assert "[Assistant] found" in app.screen_text()
     await h.close()
 
@@ -130,15 +128,13 @@ async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path:
         other = await h.connect("you:cli")
         await other.send(h.cursor, "from elsewhere")
         await until(pilot, lambda: gate.held == 1)
-        for _ in range(10):
-            await pilot.pause()
+        await rest(pilot)
         text = app.screen_text()
         assert "streaming words" not in text, "not drawn while the window is back"
         assert later(text) > before, "counted"
         # Ctrl+Down still brings the window forward, and the reply in flight is there, whole
         while "later nodes" in app.screen_text():
             await press(pilot, "ctrl+down")
-            await pilot.pause(0.1)
         await shows(pilot, app, "[Assistant, live] streaming words")
         gate.release()
         await h.settle()

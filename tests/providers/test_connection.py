@@ -56,14 +56,21 @@ async def sample_all(
     return await collect_all(provider, hello_walk(), config)
 
 
-async def collect_rest(stream: AsyncIterator[object]) -> tuple[list[object], SampleError | None]:
+async def collect_rest(
+    stream: AsyncIterator[object], reading: asyncio.Event
+) -> tuple[list[object], SampleError | None]:
+    """The rest of `stream`, and the error that ended it; `reading` is set as each read starts."""
     parts: list[object] = []
     try:
-        async for item in stream:
+        while True:
+            reading.set()
+            try:
+                item = await anext(stream)
+            except StopAsyncIteration:
+                return parts, None
             parts.append(item)
     except SampleError as e:
         return parts, e
-    return parts, None
 
 
 # The one client
@@ -128,8 +135,11 @@ async def test_aclose_cuts_a_sample_in_flight_as_closed(dialect: Dialect) -> Non
         provider = dialect.make(None, ENVIRON)
         stream = provider.sample(hello_walk(), dialect.model(root), [])
         assert await anext(stream) == TextDelta("hi")
-        rest = asyncio.ensure_future(collect_rest(stream))
-        await asyncio.sleep(0.05)
+        reading = asyncio.Event()
+        rest = asyncio.ensure_future(collect_rest(stream, reading))
+        # Woken after the reader's step, which went on into the stream: the sample is in flight,
+        # its reader waiting for what the server holds back.
+        await reading.wait()
         await provider.aclose()
         parts, error = await asyncio.wait_for(rest, 5)
     assert parts == [Part.Text("hi")], "the text that arrived is still yielded"

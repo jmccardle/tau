@@ -12,7 +12,7 @@ from rich.text import Text
 from textual.app import App
 from textual.pilot import Pilot
 from textual.widgets import Static, Tree
-from tuikit import SIZE, press, running, say, shows, type_line, until
+from tuikit import SIZE, press, rest, running, say, shows, type_line, until
 
 from tau import Part, Progress
 from tau.tui import TauApp
@@ -44,9 +44,19 @@ def title(app: App[None]) -> str:
 
 
 async def send(pilot: Pilot[None], app: TauApp, text: str, shown: str) -> None:
+    """Send `text` on the viewed cursor and wait for its step to end with `shown` on the screen:
+    a reply of a letter is on the screen before it is sent."""
+    before = app.session.views[app.cursor].at
     await type_line(pilot, text)
     await press(pilot, "enter")
+    await until(pilot, lambda: at_rest_past(app, before))
     await shows(pilot, app, shown)
+
+
+def at_rest_past(app: TauApp, before: int) -> bool:
+    """Whether the viewed cursor has moved on from `before` and its step has ended."""
+    view = app.session.views[app.cursor]
+    return view.at != before and not view.busy
 
 
 async def open_tree(pilot: Pilot[None], app: TauApp) -> None:
@@ -125,7 +135,7 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await open_tree(pilot, app)
         await until(pilot, lambda: any(r.startswith("├┄") for r in rows(app)))
         await press(pilot, "v")
-        await pilot.pause(0.2)
+        await rest(pilot)
         assert app.cursor == h.cursor, "a folded branch with no highlight on it: nothing happens"
         await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
@@ -139,7 +149,7 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         before = (await h.view()).at
         await press(pilot, "up", "enter")  # the choice is made on the cursor now viewed
         await until(pilot, lambda: not app.screen.query(Tree))
-        assert (await h.view(scout)).at == 4
+        await until(pilot, lambda: app.session.views[scout].at == 4)  # the go, after the dismiss
         assert (await h.view()).at == before
     await h.close()
 
@@ -323,7 +333,7 @@ async def test_the_highlight_stays_on_an_unfolded_stub_and_a_jump_survives_a_red
         await press(pilot, "right_square_bracket")
         await h.client.set_label(h.cursor, "main")  # a redraw straight after the jump
         await until(pilot, lambda: any("main" in r for r in rows(app)))
-        await pilot.pause(0.3)
+        await rest(pilot)
         assert highlighted(app).node.id == (await h.view(scout)).at, "the jump was not undone"
     await h.close()
 
@@ -346,6 +356,7 @@ async def test_when_the_viewed_cursor_closes_the_tree_follows_the_apps(tmp_path:
         assert title(app).endswith("following")
         await press(pilot, "up", "enter")  # goes to the user message, on cursor 0
         await until(pilot, lambda: not app.screen.query(Tree))
+        await until(pilot, lambda: app.session.views[h.cursor].at == 2)  # the go, after the dismiss
         assert (await h.view()).at == 2
     await h.close()
 
@@ -400,7 +411,7 @@ async def test_an_only_child_below_the_viewed_node_is_a_stub(tmp_path: Path) -> 
         await send(pilot, app, "one", "a")
         await send(pilot, app, "two", "b")
         await h.client.go_to(h.cursor, 3)
-        await pilot.pause(0.3)
+        await until(pilot, lambda: app.session.views[h.cursor].at == 3)
         await open_tree(pilot, app)
         assert any(row.startswith("├┄") for row in rows(app)), rows(app)
     await h.close()

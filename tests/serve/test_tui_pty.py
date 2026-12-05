@@ -13,7 +13,6 @@ if sys.platform == "win32":
     )
 
 import json
-import time
 
 from ptykit import Screen
 from world import World, tau
@@ -65,9 +64,10 @@ def test_the_cursor_keys_reach_the_app_in_a_terminal(served: World) -> None:
     screen.wait_for("o open here")
     screen.wait_for("user: edit me")
     screen.type("\x1b")  # Esc leaves it
-    time.sleep(0.3)
+    # The chat screen is back: the Esc was read alone, not as the start of a key sequence.
+    screen.wait_for("idle", on_screen=True)
     screen.type("\x1a")  # Ctrl+Z, which a terminal would take to stop the process
-    time.sleep(0.5)
+    # The toast after it says the process was not stopped by it, and read on.
     screen.type("\x1b[1;3C")  # Alt+Right: one cursor, a toast
     screen.wait_for("there is only one cursor")
     screen.type("!\r")  # the edited message goes out as a new branch
@@ -96,7 +96,7 @@ def test_a_theme_picked_in_the_palette_is_kept_for_the_next_tau(served: World) -
     screen.type("\x10")  # Ctrl+P: the command palette
     screen.wait_for("Theme")
     screen.type("theme")
-    time.sleep(0.5)
+    screen.wait_until_gone("Browse the session's tree")  # filtered: Theme is the only row
     screen.type("\r")
     screen.wait_for("type to filter")
     screen.type("latte\r")

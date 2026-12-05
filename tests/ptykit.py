@@ -102,6 +102,17 @@ class Screen:
             if not self._drain():
                 break
 
+    def wait_until_gone(self, text: str, seconds: float = 20) -> None:
+        """Wait until `text` is no longer on the screen."""
+        deadline = time.monotonic() + seconds
+        while text in self.display():
+            if time.monotonic() >= deadline:
+                shown = self.display()
+                self.close()
+                raise AssertionError(f"{text!r} still on the screen:\n{shown}")
+            if not self._drain():
+                break
+
     def _drain(self, seconds: float = 0.1) -> bool:
         """Take what the terminal has to say, waiting up to `seconds`; False once it is closed."""
         if select.select([self.fd], [], [], seconds)[0]:

@@ -12,7 +12,7 @@ from harness import Harness, scenario
 from textual.app import App
 from textual.pilot import Pilot
 from textual.widgets import Static, Tree
-from tuikit import press, running, say, shows, type_line, until
+from tuikit import press, rest, running, say, shows, type_line, until
 
 from tau import Compaction, Part, Prune, Stop, model_config, read_models
 from tau.tui import TauApp
@@ -115,7 +115,7 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         for _ in range(20):
             if await up_from_marker():
                 break
-            await pilot.pause(0.2)
+            await rest(pilot)
         await until(pilot, lambda: highlighted(app).node.id == tip)
         source = h.session.tree.node(tip or 0).derived_from
         assert source is not None
@@ -126,7 +126,7 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         await until(pilot, lambda: highlighted(app).node.id == source)
         assert f"node {source}  ·  by" in detail(app)
         await press(pilot, "p")  # the original has no source
-        await pilot.pause(0.1)
+        await rest(pilot)
         assert highlighted(app).node.id == source
     await h.close()
 

@@ -321,8 +321,10 @@ class Harness:
         return item
 
     async def dies(self) -> Exception:
-        """Wait until the driver fails (the client's stream ends with the failure); returns it."""
-        await asyncio.wait_for(asyncio.shield(self._listener), 1)
+        """Wait until the driver fails (the client's stream ends with the failure); returns it.
+        No bound of its own: a driver that never fails is a scenario that hangs, which
+        `SCENARIO_SECONDS` ends with its stack."""
+        await asyncio.shield(self._listener)
         if self.failure is None:
             raise AssertionError("the client's stream ended without a failure")
         return self.failure
@@ -460,11 +462,12 @@ class Harness:
 
 async def snapshot(client: Client, cursors: int = 1) -> list[Event]:
     """What a client opens with, after its `Commands` (asserted first, and equal to `commands()`):
-    a state per cursor, then `Labels`."""
-    commands = await asyncio.wait_for(anext(client), 1)
+    a state per cursor, then `Labels`. No bound of its own: an event that never comes is a
+    scenario that hangs, which `SCENARIO_SECONDS` ends with its stack."""
+    commands = await anext(client)
     assert isinstance(commands, Commands), "the command forms come first"
     assert commands.forms == tuple(await client.commands())
-    return [await asyncio.wait_for(anext(client), 1) for _ in range(1 + cursors)]
+    return [await anext(client) for _ in range(1 + cursors)]
 
 
 def say(text: str) -> Reply:
@@ -512,9 +515,12 @@ async def called(tmp_path: Path, function: object, args_raw: str) -> Outcome:
     return results.outcomes[0][1]
 
 
-SCENARIO_SECONDS = 60
-"""How long a scenario may run. No scenario takes a second: one still running at this limit is
-waiting for something that will not come, and fails instead of hanging the suite."""
+SCENARIO_SECONDS = 240
+"""How long a scenario may run: a hang detector, not a guess at how long one takes. Most take a
+fraction of a second, but the tree of thirty thousand nodes took over 60 s on a loaded macOS x86_64
+runner and was cut off here mid-redraw. One still running at this limit is waiting for something
+that will not come, and fails (`TimeoutError`, with its stack) before pytest-timeout's 300 s
+(pyproject.toml) ends the test from outside."""
 
 CLEANUP_SECONDS = 5
 """How long the loop gets to cancel what a scenario left running, and to stop its worker threads.

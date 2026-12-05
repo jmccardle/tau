@@ -571,6 +571,21 @@ async def test_what_a_remote_client_hears_equals_what_a_local_one_does(tmp_path:
 # The server rests (D21 Open 3)
 
 
+async def rested_out(h: Harness, idle: float) -> Server:
+    """A server started now on `h`'s driver, which no client uses, once it has rested `idle`
+    seconds and returned: the clock for a check that another server did not return. Each server
+    looks at the driver every quarter of its limit or more often, on the same loop, so one that
+    would return after a shorter rest that began earlier has done so by then. Closing it stops
+    the driver: the test closes it last."""
+    assert h.socket is not None
+    rested = await Server.start(
+        h.driver, h.socket.with_name("rested"), session="s", cwd=h.directory, idle=idle
+    )
+    # A task of its own: this one resumes after whatever ran beside it, as one of the others.
+    assert await asyncio.wait_for(asyncio.ensure_future(rested.wait()), 5) is None
+    return rested
+
+
 @scenario
 async def test_a_server_with_an_idle_limit_returns_when_unused_that_long(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
@@ -580,12 +595,13 @@ async def test_a_server_with_an_idle_limit_returns_when_unused_that_long(tmp_pat
     )
     client = await RemoteClient.connect(h.socket.with_name("idle"), "visitor")
     waiting = asyncio.ensure_future(quiet.wait())
-    await asyncio.sleep(0.5)
+    rested = await rested_out(h, idle=0.4)  # twice the limit, counted from later
     assert not waiting.done(), "a connected client keeps it up"
     await client.close()
     assert await asyncio.wait_for(waiting, 5) is None, "and when it leaves, the limit runs"
     await h.driver.stop()
     await quiet.close()
+    await rested.close()
     await h.close()
 
 
@@ -601,7 +617,7 @@ async def test_a_server_without_an_idle_limit_returns_only_for_a_failed_driver(
     assert h.socket is not None
     watched = await Server.start(h.driver, h.socket.with_name("w"), session="s", cwd=h.directory)
     waiting = asyncio.ensure_future(watched.wait())
-    await asyncio.sleep(0.5)
+    rested = await rested_out(h, idle=0.5)
     assert not waiting.done(), "never rests"
     await h.send("hi")
     await h.settle()
@@ -612,6 +628,7 @@ async def test_a_server_without_an_idle_limit_returns_only_for_a_failed_driver(
     assert str(failure) == "the session is closed"
     await h.driver.stop()
     await watched.close()
+    await rested.close()
 
 
 # What a client does when things go wrong

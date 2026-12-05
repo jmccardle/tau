@@ -3,13 +3,13 @@
 import io
 import json
 import os
-import select
 import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePath
+from typing import TextIO
 
 import pytest
 
@@ -153,6 +153,10 @@ def project_root(world: World, cwd: Path) -> Path | None:
     return None if project is None else project.root
 
 
+MARK = "\x1e(end of what was shown)\x1e"
+"""Written to the terminal after everything else, to know that all before it has been read."""
+
+
 @dataclass(frozen=True)
 class Terminal:
     """What a person at a pseudo-terminal can be asked, and what they have been shown."""
@@ -160,13 +164,17 @@ class Terminal:
     ask: Ask | None
     pick: Pick | None
     master: int
+    out: TextIO  # the program's side, which the prompts write to
 
     def screen(self) -> str:
-        """Everything written to the terminal so far (a typed line echoes too)."""
+        """Everything written to the terminal so far (a typed line echoes too): read up to a mark
+        written after it, since a terminal passes on what it is given in order."""
+        self.out.write(MARK)
+        self.out.flush()
         seen = b""
-        while select.select([self.master], [], [], 0.2)[0]:
+        while MARK.encode() not in seen:
             seen += os.read(self.master, 4096)
-        return seen.decode("utf-8", "replace")
+        return seen[: seen.index(MARK.encode())].decode("utf-8", "replace")
 
 
 @contextmanager
@@ -183,7 +191,7 @@ def terminal(typed: str) -> Iterator[Terminal]:
         live = prompts(tty_in, tty_out)
         keys.write(typed)
         keys.flush()
-        yield Terminal(live.ask, live.pick, master)
+        yield Terminal(live.ask, live.pick, master, tty_out)
 
 
 def loaded(world: World, cwd: Path | None = None) -> LoadedConfig:

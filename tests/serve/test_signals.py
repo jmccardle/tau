@@ -24,7 +24,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from proctable import group_of, members
+from proctable import commands, group_of, members
 from ptykit import Screen
 from world import World
 
@@ -34,6 +34,10 @@ CONFIG = {
     "models": {"m": {"model": "m", "provider": "mock", "options": {"delay_ms": 0}}},
     "load": {"mcp": True, "hooks": True},
 }
+STILL_STOPPING = (
+    b"tau: still stopping (a hook is running); Ctrl+C again leaves at once, "
+    b"and then the message stays in the session\n"
+)
 
 
 class Rig:
@@ -62,26 +66,36 @@ class Rig:
         return {"HOME": str(self.world.home), "PATH": os.environ["PATH"]}
 
     def wait(self, *, hook: bool) -> None:
-        """Until the MCP server's child runs (and with `hook`, the hook command): their groups."""
+        """Until the MCP server's child runs (and with `hook`, both of the hook command's
+        `sleep`s): their groups."""
         deadline = time.monotonic() + 30
-        while True:
-            lines = (
-                [json.loads(line) for line in self.log.read_text().splitlines()]
-                if self.log.exists()
-                else []
-            )
-            child = next((int(e["child"]) for e in lines if "child" in e), None)
-            started = not hook or (self.hook_pid.exists() and self.hook_pid.read_text().strip())
-            if child is not None and started:
-                break
+        while (groups := self.running(hook=hook)) is None:
             assert time.monotonic() < deadline, "the MCP server's child or the hook never ran"
             time.sleep(0.05)
+        self.groups = groups
+
+    def running(self, *, hook: bool) -> list[int] | None:
+        """The groups, once the MCP server's child runs and, with `hook`, both `sleep`s of the
+        hook command (which leads a session, and so a group, of its own); else `None`."""
+        lines = (
+            [json.loads(line) for line in self.log.read_text().splitlines()]
+            if self.log.exists()
+            else []
+        )
+        child = next((int(e["child"]) for e in lines if "child" in e), None)
+        if child is None:
+            return None
         group = group_of(child)
-        assert group is not None
-        self.groups = [group]
-        if hook:
-            self.groups.append(int(self.hook_pid.read_text()))  # it leads a session of its own
-        time.sleep(0.3)  # the hook's `sleep`s are started
+        assert group is not None, "the MCP server's child ended"
+        if not hook:
+            return [group]
+        written = self.hook_pid.read_text() if self.hook_pid.exists() else ""
+        if not written.endswith("\n"):  # not yet, or not all of it
+            return None
+        leader = int(written)
+        argv = commands()
+        sleeping = [p for p in members(leader) if argv.get(p) == ["sleep", "7772"]]
+        return [group, leader] if len(sleeping) == 2 else None
 
     def survivors(self, seconds: float = 10) -> list[int]:
         """What is left in the groups after `seconds` at most (an orphan is reaped by init)."""
@@ -149,12 +163,14 @@ def test_p_ends_its_extensions_processes_on_a_signal(
 
 
 def test_p_ends_its_extensions_processes_on_a_second_interrupt(rig: Rig) -> None:
-    """The first Ctrl+C waits for the hook (an abort never cancels one); the second closes the
-    session, which ends the hook's command and the MCP server, within `LEAVE_SECONDS`."""
+    """The first Ctrl+C waits for the hook (an abort never cancels one), and says so; the second
+    closes the session, which ends the hook's command and the MCP server, within
+    `LEAVE_SECONDS`."""
     process = _print(rig)
     rig.wait(hook=True)
     process.send_signal(signal.SIGINT)
-    time.sleep(1)  # the first is heard, and the abort is waiting for the hook
+    assert process.stderr is not None
+    assert process.stderr.readline() == STILL_STOPPING  # the first is heard, the abort waits
     began = time.monotonic()
     process.send_signal(signal.SIGINT)
     code, err = _ended(process)

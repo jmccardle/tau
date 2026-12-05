@@ -8,7 +8,7 @@
 # only the dev group installed: the test suite must pass without τ 0.15. It
 # includes the wire steps: `scripts/schema.py --check` fails when
 # docs/protocol.schema.json is not what the code generates (D21 §8), and the Rust example
-# examples/ratatui (fmt, clippy -D warnings, cargo test; pytest builds and drives its binary).
+# examples/ratatui (fmt, clippy -D warnings, cargo test, cargo build; pytest drives its binary).
 # `wheels` builds portable manylinux2014 wheels (zig as the linker; no
 # docker) and tests each installed in a clean venv. There are two wheels
 # (D26 §7.1): ffwf-tau, and ffwf-tau-tokens from tokens/. `gate` builds both
@@ -95,6 +95,10 @@ jobs:
           PATH="$PWD/../.venv/bin:$PATH" ../.venv/bin/maturin build --release --locked \
             --zig --compatibility manylinux2014 --out ../dist --interpreter ../.venv/bin/python
           ls -l ../dist
+      # tests/serve/test_ratatui.py drives trusty's debug build: built before pytest, so the
+      # fixture finds it fresh instead of compiling on every core beside the running tests.
+      - name: build trusty for the tests
+        run: cargo build --locked --manifest-path examples/ratatui/Cargo.toml
       # Both test steps run from /tmp so the installed wheels, not the
       # checkout's python/ trees, are what gets imported.
       - name: tests/ against ffwf-tau alone, no τ 0.15, no tokenizers

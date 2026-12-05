@@ -173,15 +173,13 @@ def test_a_record_whose_socket_does_not_answer_is_stale_and_replaced(home: World
     assert fresh["pid"] != pid
 
 
-def test_a_session_held_by_a_process_that_is_no_server_fails_leased_after_the_bound(
-    home: World,
-) -> None:
+def test_a_session_held_by_a_process_that_is_no_server_fails_leased(home: World) -> None:
+    """No other `-d` waits for a server of it, so no record will come: the child's `Leased` is
+    the answer, without waiting for one."""
     path = existing(home)
     held = Session.load(path)  # a lease, and no socket
     try:
-        began = time.monotonic()
         result = serve(home, "-d", "--json", "--session", OLD)
-        waited = time.monotonic() - began
     finally:
         held.close()
     assert result.code == 1
@@ -190,7 +188,6 @@ def test_a_session_held_by_a_process_that_is_no_server_fails_leased_after_the_bo
     assert error["type"] == "Leased"
     assert OLD in error["message"]
     assert f"tau --fork {OLD}" in error["message"]
-    assert 4.5 < waited < 10, "bounded, not infinite and not instant"
     assert not (home.tau / "serve" / f"{OLD}.json").exists()
 
 

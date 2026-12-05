@@ -18,7 +18,18 @@ from fakes import FAKE_PROVIDER, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 from textual.pilot import Pilot
 from textual.widgets import DataTable, OptionList, Tree
-from tuikit import Gatekeeper, Tuner, check_screen, press, running, say, shows, type_line, until
+from tuikit import (
+    Gatekeeper,
+    Tuner,
+    check_screen,
+    press,
+    rest,
+    running,
+    say,
+    shows,
+    type_line,
+    until,
+)
 from world import World
 
 from tau import PROTOCOL, Compaction, Part, Stop, UserConfig, Welcome, model_config, read_models
@@ -38,14 +49,16 @@ async def picture(pilot: Pilot[None], app: TauApp, name: str) -> None:
     app.animation_level = "none"
     for editor in app.screen.query("TextArea, Input"):
         editor.cursor_blink = False  # pyright: ignore[reportAttributeAccessIssue]
+        # Its rows drawn again: a row drawn in the dark half of a blink is cached without the
+        # cursor, and a cursor that no longer blinks does not change the cache's key.
+        editor.notify_style_update()
+        editor.refresh()
     shot = app.export_screenshot(title="tau")
-    for _ in range(40):  # layout and the tail-following scroll settle over a few ticks
-        await pilot.pause(0.05)
+    while True:  # layout and the tail-following scroll settle over a few rounds of messages
+        await rest(pilot)
         if (again := app.export_screenshot(title="tau")) == shot:
             break
         shot = again
-    else:
-        raise AssertionError("the screen never settled")
     check_screen(app, name)
 
 

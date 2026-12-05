@@ -2,7 +2,6 @@
 again whenever they change, a state event a slow client holds once and never counts against
 it."""
 
-import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -145,12 +144,8 @@ async def test_a_slow_client_holds_one_commands_however_many_changes_and_is_neve
         grows.commands = commands
         tree.reassemble()
     await h.settle()
-    heard: list[Event] = []
-    while True:
-        try:
-            heard.append(await asyncio.wait_for(anext(slow), 0.2))
-        except TimeoutError:
-            break
+    await h.driver.stop()  # the stream ends after all it holds: everything it was sent is read
+    heard: list[Event] = [e async for e in slow]
     (sent,) = commands_heard(heard)  # the snapshot's, replaced in its slot by the latest
     assert {f.name for f in sent.forms} == {"model", "bye"}
     assert heard.index(sent) == 0, "first, where the snapshot put it"

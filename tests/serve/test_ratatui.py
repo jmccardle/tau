@@ -137,7 +137,10 @@ extensions = [Flood()]
 def binary() -> Path:
     """The example, built once, in the target directory cargo reports. Without cargo the test is
     skipped locally and fails in CI, where a skipped test would hide that the example does not
-    build."""
+    build. CI builds it before pytest starts (a cold build takes every core for minutes, and the
+    tests running beside it would pay for that), so here cargo finds it fresh. Cargo runs in the
+    example's directory, where rustup finds rust-toolchain.toml: the toolchain CI built with, from
+    wherever pytest runs."""
     cargo = shutil.which("cargo", path=f"{os.path.expanduser('~/.cargo/bin')}:{os.environ['PATH']}")
     if cargo is None:
         if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
@@ -145,6 +148,7 @@ def binary() -> Path:
         pytest.skip("cargo is not installed, so examples/ratatui cannot be built")
     built = subprocess.run(
         [cargo, "build", "--locked", "--manifest-path", str(MANIFEST)],
+        cwd=MANIFEST.parent,
         capture_output=True,
         text=True,
         check=False,
@@ -154,6 +158,7 @@ def binary() -> Path:
     # cargo says where it builds (`CARGO_TARGET_DIR`, `build.target-dir`, or the package's own)
     meta = subprocess.run(
         [cargo, "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(MANIFEST)],
+        cwd=MANIFEST.parent,
         capture_output=True,
         text=True,
         check=True,

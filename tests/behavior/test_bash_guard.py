@@ -97,6 +97,16 @@ def results(h: Harness) -> list[tuple[str, Outcome]]:
     return [(call, outcome) for call, outcome, _ in body.outcomes]
 
 
+async def given_up(h: Harness) -> None:
+    """Until nobody's answer has timed out and the call has its result, then settled. The
+    extension's `wait` runs on the loop's clock, which `settle` never advances: real time has to
+    pass, so this polls (`SCENARIO_SECONDS` bounds it)."""
+    while not any(isinstance(b, Body.Results) for b in h.bodies()):
+        h.check()
+        await asyncio.sleep(0.01)
+    await h.settle()
+
+
 @scenario
 async def test_a_command_that_prints_little_is_not_asked_about(tmp_path: Path) -> None:
     h, tool = await start(tmp_path, [run("ls", "git log -n 5", "cat x | head"), say("ok")])
@@ -320,8 +330,7 @@ async def test_with_no_client_connected_the_question_waits_then_unattended_decid
     await h.send_unattended("go")  # overnight: auto-step, nobody attached
     await h.settle()
     assert h.session.cursor(h.cursor).busy, "asked, with no one to answer: it waits"
-    await asyncio.sleep(0.3)  # real time: the extension's timeout is the loop's, not the clock's
-    await h.settle()
+    await given_up(h)
     assert fake.calls == []
     ((_, outcome),) = results(h)
     assert isinstance(outcome, Outcome.Err)
@@ -341,8 +350,7 @@ async def test_unattended_truncate_runs_the_tail_when_nobody_answers(tmp_path: P
     )
     await h.send_unattended("go")
     await h.settle()
-    await asyncio.sleep(0.3)
-    await h.settle()
+    await given_up(h)
     assert fake.calls == [{"command": "{ find /\n} 2>&1 | tail -n 200"}]
     await h.close()
 
@@ -351,8 +359,7 @@ async def test_unattended_truncate_runs_the_tail_when_nobody_answers(tmp_path: P
 async def test_a_client_that_never_answers_is_given_up_on(tmp_path: Path) -> None:
     h, tool = await start(tmp_path, [run("find /"), say("ok")], wait=0.05)
     assert h.session.cursor(h.cursor).busy
-    await asyncio.sleep(0.2)  # real time: the extension's timeout is the loop's, not the clock's
-    await h.settle()
+    await given_up(h)
     assert tool.calls == []
     ((_, outcome),) = results(h)
     assert isinstance(outcome, Outcome.Err)

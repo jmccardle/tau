@@ -302,7 +302,11 @@ async def test_a_probe_that_gets_no_answer_is_aborted_after_its_timeout(tmp_path
     await h.configure("harness_sense", {"probe_timeout": 0.05})
     await h.send("go")
     await h.settle()
-    await asyncio.sleep(0.15)  # real time: the tool's timeout is the loop's, not the clock's
+    # The tool's timeout runs on the loop's clock, which `settle` never advances: real time has to
+    # pass until the call has its result (`SCENARIO_SECONDS` bounds it).
+    while not any(isinstance(b, Body.Results) for b in h.bodies()):
+        h.check()
+        await asyncio.sleep(0.01)
     await h.settle()
     assert failed(h) == "probe 1: no reply in time; aborted"
     assert not (await h.view(1)).busy

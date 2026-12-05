@@ -26,15 +26,18 @@ NO_BASH = pytest.mark.skipif(
 )
 
 
+HELD = "30.25"  # the command's own `sleep`, a length no other test's has
+
+
 @NO_BASH
 def test_cancelling_while_a_process_outside_the_group_holds_the_pipe(tmp_path: Path) -> None:
     async def scenario() -> float:
         tool = BashTool(tmp_path)
-        command = f"{LEAVE} sleep 30"
+        command = f"{LEAVE} sleep {HELD}"
         running = asyncio.create_task(tool.call(json.dumps({"command": command})))
-        while not (tmp_path / "pid").exists():
+        # The process that left holds the pipe, and the command has gone on to its own `sleep`.
+        while not (tmp_path / "pid").exists() or ["sleep", HELD] not in commands().values():
             await asyncio.sleep(0.01)
-        await asyncio.sleep(0.1)
         started = time.monotonic()
         running.cancel()
         with pytest.raises(asyncio.CancelledError):

@@ -83,6 +83,7 @@ markers = [
     "tokenizers: needs the tokenizer wheel (ffwf-tau-tokens); every test under tests/tokens has it, and without the wheel it is an error unless the run says -m 'not tokenizers'",
 ]
 faulthandler_timeout = 120  # a hung test dumps every thread's stack instead of hanging silently
+timeout = 300  # pytest-timeout: a test still running ends, failed, with its stack (a hang detector)
 
 [tool.ruff]
 line-length = 100

@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 from textual.widgets import Button
-from tuikit import Gatekeeper, answer, press, running, say, shows, type_line, until
+from tuikit import Gatekeeper, answer, click, press, running, say, shows, type_line, until
 
 from tau import Author, Body, Cursor, Outcome, Part, Permissions, Stop, Subject, model_config
 
@@ -108,7 +108,7 @@ async def test_a_text_question_is_answered_in_its_field(tmp_path: Path) -> None:
     await h.send("go")
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "how many?")
-        await pilot.click(".question-box Input")
+        await click(pilot, ".question-box Input")
         await press(pilot, "x")
         await press(pilot, "enter")
         await until(

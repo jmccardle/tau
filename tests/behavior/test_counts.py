@@ -5,6 +5,7 @@ test-only counter an extension may offer. Compaction's use of them is `test_comp
 import asyncio
 import json
 import random
+import time
 from pathlib import Path
 
 import pytest
@@ -414,6 +415,7 @@ class Rewrites:
 
     def __init__(self) -> None:
         self.counted: list[RequestCount] = []
+        self.cpu: list[float] = []  # the process's CPU seconds each count took, as `counted`
         self.tip = 0
         self.grown: list[Node] = []
         self.commands = (self.grow, self.rewrite, self.recount)
@@ -432,8 +434,14 @@ class Rewrites:
 
     async def recount(self, cursor: Cursor, times: int) -> str:
         """Count the newest line's walk again, `times` over."""
-        self.counted += [await cursor.count(self.tip) for _ in range(times)]
+        for _ in range(times):
+            await self.count(cursor, self.tip)
         return "counted"
+
+    async def count(self, cursor: Cursor, at: int) -> None:
+        began = time.process_time()
+        self.counted.append(await cursor.count(at))
+        self.cpu.append(time.process_time() - began)
 
     async def rewrite(self, cursor: Cursor, lines: int) -> str:
         """Write the lines and count the newest."""
@@ -451,7 +459,7 @@ class Rewrites:
                 await asyncio.sleep(0)  # the client is told of each node: let it keep up
             kept = line
         self.tip = at
-        self.counted.append(await cursor.count(at))
+        await self.count(cursor, at)
         return "rewritten"
 
 
@@ -486,9 +494,6 @@ async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_pa
     await h.close()
 
 
-@pytest.mark.timeout(10)  # the meter holds the loop, so asyncio's bound cannot fire; time is the
-# only signal, since what the meter reads is private. Measured whole on every call, the 40 counts
-# take about 30 s; kept, they take what the line's first count takes (under 1 s).
 @scenario
 async def test_the_same_walk_asked_again_is_not_measured_again(tmp_path: Path) -> None:
     """A line pruned into many runs of copies, with no report since, was measured whole on every
@@ -512,6 +517,11 @@ async def test_the_same_walk_asked_again_is_not_measured_again(tmp_path: Path) -
     await h.settle()
     again = rewrites.counted[1:]
     assert len(again) == 40
+    # What the meter reads is private, so its CPU time is the signal: this process's, which other
+    # processes' load does not inflate. The first count measures the walk whole; measured whole
+    # again, the 40 would cost about 40 of it, and kept they cost about a tenth of one (measured:
+    # 0.1 s against 1.5 s). One first count is the line: a wide margin either way.
+    assert sum(rewrites.cpu[1:]) < rewrites.cpu[0], "the 40 counts were measured again"
     assert all(c == first for c in again), "the same walk, the same count"
     assert len(first.nodes) > 800
     first.nodes.pop(next(iter(first.nodes)))  # type: ignore[attr-defined]

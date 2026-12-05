@@ -14,7 +14,7 @@ import pytest
 from fakes import FakeProvider, Reply, fake_catalog
 from harness import Harness, scenario
 from mcp_http import HttpMcp
-from proctable import alive
+from proctable import alive, kill, with_argument
 
 from tau import (
     Body,
@@ -350,6 +350,58 @@ async def test_stop_ends_each_server_and_what_it_started(tmp_path: Path) -> None
             break
         await asyncio.sleep(0.02)
     assert not running(child)
+
+
+@scenario
+async def test_a_start_cancelled_while_the_server_is_being_started_ends_what_it_started(
+    tmp_path: Path,
+) -> None:
+    """A server runs, and may start children, before asyncio has connected its pipes: a start
+    cancelled then ends what the server started too, not the server alone. The test holds the
+    loop from when the server is in the process table until it has logged its child, so the
+    cancellation comes before the start is complete."""
+    log = tmp_path / "log"
+    marker = str(tmp_path / "being-started")  # an argument only this test's server has
+    server = McpServer(
+        "test",
+        "test",
+        "stdio",
+        command=sys.executable,
+        args=(SERVER, marker),
+        env={"MCP_LOG": str(log), "SPAWN_CHILD": "1", "HANG_START": "1"},
+    )
+    creating = asyncio.ensure_future(
+        Harness.create(tmp_path, provider=FakeProvider([]), extensions=[Mcp([server], tmp_path)])
+    )
+    async with asyncio.timeout(5):
+        while not with_argument(marker):
+            await asyncio.sleep(0)
+    deadline = time.monotonic() + 5
+    while not (child := _child_logged(log)):  # the loop is held: no await
+        assert time.monotonic() < deadline, "the server never logged its child"
+        time.sleep(0.001)
+    try:
+        creating.cancel()
+        async with asyncio.timeout(5):
+            await asyncio.gather(creating, return_exceptions=True)
+        for _ in range(100):  # what it started was signalled; its new parent reaps it
+            if not running(child):
+                break
+            await asyncio.sleep(0.02)
+        assert not running(child), "what the server started is still running"
+    finally:
+        if running(child):
+            kill(child)
+
+
+def _child_logged(log: Path) -> int | None:
+    """The pid of the child the test server logged, once a whole line names it."""
+    if not log.exists():
+        return None
+    for line in log.read_text().splitlines(keepends=True):
+        if line.endswith("\n") and "child" in (logged_line := json.loads(line)):
+            return int(logged_line["child"])
+    return None
 
 
 @scenario

@@ -375,6 +375,15 @@ def test_the_banner_names_every_endpoint_on_one_line_and_no_token_off_a_terminal
     assert record["token"] not in rest
 
 
+def _read_or_hung_up(leader: int) -> bytes:
+    """What is left to read on a pseudo-terminal: empty once every program on it has ended
+    (Linux says so with EIO, macOS with an empty read)."""
+    try:
+        return os.read(leader, 4096)
+    except OSError:
+        return b""
+
+
 def on_a_terminal(
     world: World, *argv: str, env: dict[str, str] | None = None
 ) -> tuple[list[str], dict[str, object]]:
@@ -387,22 +396,22 @@ def on_a_terminal(
     server = foreground(world, *argv, stdout=follower, env=env)
     os.close(follower)
     try:
-        text = b""
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and not record_file(world).exists():
             time.sleep(0.02)
-        time.sleep(0.2)  # the banner is written after the record
-        while True:
-            import select  # noqa: PLC0415 - only this helper waits on a descriptor
-
-            ready, _, _ = select.select([leader], [], [], 0.5)
-            if not ready:
-                break
-            text += os.read(leader, 4096)
         record = json.loads(record_file(world).read_text(encoding="utf-8"))
-    finally:
+        # The record is written once the handlers are in place, and the banner follows it with no
+        # wait between, so a SIGTERM from here on stops the server after the banner: all it wrote
+        # is read once it has ended.
         server.terminate()
         server.communicate(timeout=10)
+        text = b""
+        while chunk := _read_or_hung_up(leader):
+            text += chunk
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.communicate()
         os.close(leader)
     return text.decode().replace("\r\n", "\n").splitlines(), record
 
