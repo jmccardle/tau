@@ -1,6 +1,7 @@
 """`/config` forms with "save for every session", the `/model` picker and the theme the person
 picks (D23 sections 3, 10; ruling 3): what is written, and to which layer."""
 
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,19 @@ from textual.app import App
 from textual.command import CommandList, CommandPalette
 from textual.screen import Screen
 from textual.widgets import Input, OptionList
-from tuikit import Tuner, click, key_event, press, rest, running, say, shows, type_line, until
+from tuikit import (
+    Tuner,
+    click,
+    key_event,
+    opened,
+    press,
+    rest,
+    running,
+    say,
+    shows,
+    type_line,
+    until,
+)
 
 from tau import Body, ModelCatalog, UserConfig, read_models
 
@@ -52,10 +65,6 @@ def configs(h: Harness) -> list[str]:
     return [n.body.config.data for n in h.nodes() if isinstance(n.body, Body.Config)][1:]
 
 
-async def dialog(pilot, app, selector: str) -> None:
-    await until(pilot, lambda: bool(app.screen.query(selector)))
-
-
 @scenario
 async def test_config_opens_the_options_with_their_values_and_applies_what_changed(
     tmp_path: Path,
@@ -64,7 +73,7 @@ async def test_config_opens_the_options_with_their_values_and_applies_what_chang
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         labels = [str(w.render()) for w in app.screen.query(".form-label")]
         assert any(label.startswith("size") and "how big" in label for label in labels)
         assert [w.placeholder for w in app.screen.query(Input)] == ["10"]
@@ -78,12 +87,29 @@ async def test_config_opens_the_options_with_their_values_and_applies_what_chang
 
 
 @scenario
+async def test_an_app_that_ends_as_the_options_form_opens_ends_without_an_error(
+    tmp_path: Path,
+) -> None:
+    """The app shuts down (leaving `running` shuts it down) the moment the form's shell is on the
+    screen, before its fields are mounted. Textual still mounts the dialog, but not the fields the
+    shutdown kept from starting; the dialog's `on_mount` focuses its first field all the same, and
+    that field has had its widget since it was made."""
+    h = await harness(tmp_path)
+    async with running(h, tmp_path) as (app, pilot):
+        await type_line(pilot, "/config tuner")
+        app.post_message(key_event("enter"))
+        while not app.screen.query("#options-dialog"):  # each turn of the loop: no step missed
+            await asyncio.sleep(0)
+    await h.close()
+
+
+@scenario
 async def test_config_with_save_writes_the_users_file_as_well(tmp_path: Path) -> None:
     h = await harness(tmp_path)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await type_line(pilot, "7")
         await click(pilot, "#form-save")
         await click(pilot, "#form-run")
@@ -99,7 +125,7 @@ async def test_a_value_the_option_refuses_writes_nothing_and_says_why(tmp_path: 
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await type_line(pilot, "0")
         await click(pilot, "#form-save")
         await click(pilot, "#form-run")
@@ -116,10 +142,10 @@ async def test_config_alone_asks_which_extension_then_shows_its_options(tmp_path
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#pick-dialog")
+        await opened(pilot, "#pick-dialog")
         await type_line(pilot, "oth")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         assert [w.placeholder for w in app.screen.query(Input)] == ["2"]
         await press(pilot, "escape")
         await until(pilot, lambda: not app.screen.query("#options-dialog"))
@@ -135,7 +161,7 @@ async def test_keys_typed_between_the_picker_and_the_options_go_to_the_options(
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#pick-dialog")
+        await opened(pilot, "#pick-dialog")
         await type_line(pilot, "oth")
 
         def typed(screen: Screen[object]) -> None:  # the picker is gone; the options are asked
@@ -145,7 +171,7 @@ async def test_keys_typed_between_the_picker_and_the_options_go_to_the_options(
 
         app.screen_change_signal.subscribe(app, typed, immediate=True)
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await rest(pilot)
         assert app.screen.query_one(Input).value == "35"
         assert app.draft == "", "nothing went to the editor"
@@ -158,7 +184,7 @@ async def test_an_unchanged_form_changes_nothing(tmp_path: Path) -> None:
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await click(pilot, "#form-run")
         await until(pilot, lambda: any("nothing changed" in t for t in app.toasts))
         assert configs(h) == []
@@ -198,7 +224,7 @@ async def test_the_model_picker_filters_and_escape_changes_nothing(tmp_path: Pat
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/model")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#pick-dialog")
+        await opened(pilot, "#pick-dialog")
         await type_line(pilot, "spa")
         await until(pilot, lambda: app.screen.query_one("#pick-list", OptionList).option_count == 1)
         await press(pilot, "escape")
@@ -223,7 +249,7 @@ async def pick_theme(pilot, app, name: str) -> None:
     await type_line(pilot, "theme")
     await until(pilot, lambda: highlighted_command(app).startswith("Theme"))  # the search is a task
     await press(pilot, "enter")
-    await dialog(pilot, app, "#pick-dialog")
+    await opened(pilot, "#pick-dialog")
     await type_line(pilot, name)
     await press(pilot, "enter")
 
@@ -269,7 +295,7 @@ async def test_the_options_form_shows_the_values_now_not_those_from_when_the_app
         await until(pilot, lambda: any('"size": 5' in c for c in configs(h)) or bool(configs(h)))
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         assert [w.placeholder for w in app.screen.query(Input)] == ["5"]
         await other.close()
     await h.close()
@@ -284,7 +310,7 @@ async def test_saving_the_value_the_branch_already_has_writes_it_to_the_file(
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await type_line(pilot, "4")
         await click(pilot, "#form-save")
         await click(pilot, "#form-run")
@@ -302,7 +328,7 @@ async def test_saving_with_nothing_marked_leaves_a_file_that_matches_the_branch(
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await dialog(pilot, app, "#options-dialog")
+        await opened(pilot, "#options-dialog")
         await click(pilot, "#form-save")
         await click(pilot, "#form-run")  # nothing marked: the server compares branch and file
         await until(

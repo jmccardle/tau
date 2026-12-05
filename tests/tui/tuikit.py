@@ -23,7 +23,7 @@ from textual.message_pump import MessagePump
 from textual.pilot import Pilot
 
 from tau import CallDraft, Cursor, NodeHandle, Part, Progress, Subject, Welcome
-from tau.tui import TauApp
+from tau.tui import TauApp, TauDialog
 
 SIZE = (120, 40)
 
@@ -75,6 +75,19 @@ async def until(pilot: Pilot[None], ready: Callable[[], bool]) -> None:
             return
         await idle(pilot.app)
     raise AssertionError("the screen never got there")
+
+
+async def opened(pilot: Pilot[None], selector: str) -> None:
+    """Wait until the dialog on top is the one `selector` names and is mounted: it is `ready`, so
+    every widget it composes is there and it has asked for the keyboard. `selector` alone shows
+    as soon as the dialog's shell does, before what is in it."""
+    app = pilot.app
+
+    def ready() -> bool:
+        screen = app.screen
+        return isinstance(screen, TauDialog) and screen.ready and bool(screen.query(selector))
+
+    await until(pilot, ready)
 
 
 async def shows(pilot: Pilot[None], app: TauApp, text: str) -> None:

@@ -308,6 +308,83 @@ def test_d_racing_a_server_that_is_starting_prints_that_server(home: World) -> N
         server.communicate(timeout=SETTLES)
 
 
+# -d and a server slow to answer: no bound of time but the server's life (D21 section 9)
+
+
+def stalled_at_hello(world: World, *argv: str) -> tuple[subprocess.Popen[str], int]:
+    """A `-d` whose server has written its record and does not answer `hello`, and that
+    server's pid: the `-d` is stopped while its server starts (held by `slow_start`), the server
+    is let go, and stopped once its record is written; then the `-d` goes on. As a loaded machine
+    makes a server slower to answer than any guess, without a guess."""
+    gate, begun = world.home / "gate", world.home / "begun"
+    slow_start(world, gate, begun)
+    existing(world)
+    racer = start_foreground(world, "-d", "--json", "--session", OLD, *argv)
+    wait_until(begun.exists, "the server's start")
+    racer.send_signal(signal.SIGSTOP)  # before the record: it cannot have asked yet
+    gate.touch()
+    record = world.tau / "serve" / f"{OLD}.json"
+    wait_until(record.exists, "the server's record")
+    server = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+    os.kill(server, signal.SIGSTOP)
+    racer.send_signal(signal.SIGCONT)
+    return racer, server
+
+
+def notice_of(racer: subprocess.Popen[str]) -> str:
+    """The `-d`'s notice that its server has not answered, or what it said before it ended
+    without one. Its other lines on stderr (a missing web client) are passed over."""
+    assert racer.stderr is not None
+    bound = threading.Timer(SETTLES, racer.kill)  # a failure bound: the notice never came
+    bound.start()
+    try:
+        said = ""
+        while line := racer.stderr.readline():
+            if "waiting for the server" in line:
+                return line
+            said += line
+    finally:
+        bound.cancel()
+    out, _ = racer.communicate()
+    pytest.fail(f"the -d ended ({racer.returncode}) without a notice: {out}{said}")
+
+
+@posix_only
+@pytest.mark.parametrize("argv", [[], ["--no-unix"]], ids=["socket", "http"])
+def test_d_waits_for_its_server_to_answer_however_slow_it_is(home: World, argv: list[str]) -> None:
+    """A server that wrote its record and is slow to answer `hello` (a loaded machine) is waited
+    for, not failed after a guessed time: the `-d` says once what it waits for, and prints the
+    record when the server answers."""
+    racer, server = stalled_at_hello(home, *argv)
+    try:
+        notice = notice_of(racer)
+        assert f"waiting for the server of {OLD} (pid {server}) to answer" in notice, notice
+        assert f"kill -9 {server}" in notice
+        os.kill(server, signal.SIGCONT)
+        code, record = settled(racer)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(server, signal.SIGCONT)
+    assert code == 0, record
+    assert record["started"] is True
+    assert record["pid"] == server
+    assert serve(home, "--stop", "--session", OLD).code == 0
+
+
+@posix_only
+def test_d_waiting_for_its_server_to_answer_fails_when_that_server_dies(home: World) -> None:
+    """The wait for `hello` is bounded by the server's life: a server that dies before it
+    answers ends the `-d` with exit 1, naming how it exited."""
+    racer, server = stalled_at_hello(home)
+    notice_of(racer)
+    kill(server)
+    code, said = settled(racer)
+    assert code == 1, said
+    error = said["error"]
+    assert isinstance(error, dict)
+    assert "the server exited with status -9 before it answered" in error["message"]
+
+
 def test_a_starting_mark_whose_holder_is_gone_is_ignored_and_removed(home: World) -> None:
     """A mark names a live pid that holds nothing (a server died, its pid was reused): while the
     lease is held the `-d` cannot tell, and once the lease is free it fails `Leased` at once and

@@ -132,17 +132,83 @@ class _Ended:
         self.gone = True
 
 
-def _gone(terminal: TextIO) -> bool:
-    """Whether `terminal` has hung up. On Linux a terminal's descriptor answers EIO to every
-    request once the kernel has hung it up (`hung_up_tty_ioctl`); asking for its foreground
-    process group is the least of them, and answers ENOTTY, not EIO, for what was never a
-    terminal. Where a hung-up terminal answers otherwise, it is not taken as gone, and the
-    error stands."""
-    try:
-        os.tcgetpgrp(terminal.fileno())
-    except OSError as e:
-        return e.errno == errno.EIO
-    return False
+if sys.platform == "darwin":
+
+    def _queue(fd: int, flags: int = 0) -> select.kqueue:
+        """A kqueue with EVFILT_READ on `fd` (plus `flags`); `OSError`, naming kqueue, for a
+        descriptor it refuses (XNU attaches a knote only to a driver built on `struct tty`)."""
+        queue = select.kqueue()
+        try:
+            change = select.kevent(fd, select.KQ_FILTER_READ, select.KQ_EV_ADD | flags)
+            queue.control([change], 0)  # no room for events: an error raises
+        except OSError as e:
+            queue.close()
+            raise OSError(e.errno, f"kqueue refuses the terminal: {e.strerror}") from None
+        return queue
+
+    def _gone(terminal: TextIO) -> bool:
+        """Whether `terminal` has hung up. XNU does not revoke a terminal whose other end
+        closed: it marks it a zombie (`ptcclose`, `ttymodem`), reads give end of file, writes
+        EIO, and `ioctl`s still answer (`tcgetpgrp` succeeds). Its read filter reports EV_EOF
+        for a zombie (`filt_tty_common`) and for a revoked one (`NOTE_REVOKE`), at once when
+        it is asked."""
+        queue = _queue(terminal.fileno())
+        try:
+            return any(e.flags & select.KQ_EV_EOF for e in queue.control(None, 1, 0))
+        finally:
+            queue.close()
+
+    def _hangup_wait(terminal: TextIO, fd: int, wake: int) -> Callable[[], bool]:
+        """Wait in kqueue: macOS's `poll` asks a descriptor nothing for no event (so no
+        POLLHUP), and input would wake one that asks for reading. EV_CLEAR makes input wake it
+        once per arrival, not as long as it is unread; EV_EOF is the hangup."""
+        queue = _queue(fd, select.KQ_EV_CLEAR)
+        try:
+            queue.control([select.kevent(wake, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0)
+        except OSError:
+            queue.close()
+            raise
+
+        def wait() -> bool:
+            try:
+                while True:
+                    for event in queue.control(None, 2):
+                        if event.ident == wake:
+                            return False
+                        if event.flags & select.KQ_EV_EOF:
+                            return True
+            finally:
+                queue.close()
+
+        return wait
+
+else:
+
+    def _gone(terminal: TextIO) -> bool:
+        """Whether `terminal` has hung up. On Linux a terminal's descriptor answers EIO to every
+        request once the kernel has hung it up (`hung_up_tty_ioctl`); asking for its foreground
+        process group is the least of them, and answers ENOTTY, not EIO, for what was never a
+        terminal. Where a hung-up terminal answers otherwise, it is not taken as gone, and the
+        error stands."""
+        try:
+            os.tcgetpgrp(terminal.fileno())
+        except OSError as e:
+            return e.errno == errno.EIO
+        return False
+
+    def _hangup_wait(terminal: TextIO, fd: int, wake: int) -> Callable[[], bool]:
+        """Wait in `poll` for the terminal's POLLHUP, asked for by no event at all, so input
+        does not wake it. Woken by the terminal and not gone (POLLNVAL: a system that cannot
+        poll a terminal), the watch ends rather than spin; the error the app ends with is still
+        looked at."""
+        waiting = select.poll()
+        waiting.register(fd, 0)
+        waiting.register(wake, select.POLLIN)
+
+        def wait() -> bool:
+            return wake not in dict(waiting.poll()) and _gone(terminal)
+
+        return wait
 
 
 def _watch_hangup(
@@ -152,24 +218,24 @@ def _watch_hangup(
     watch. Only the session's leader hears of a hangup by signal, and under a shell that is the
     shell, which may pass SIGHUP on late or never. Meanwhile Textual reads end of file again and
     again in its input thread, and its output thread dies of EIO at its next write, after which
-    the app blocks once its output queue is full: nothing in the app ends it. A thread waits in
-    `poll` for the terminal's POLLHUP (asked for by no event at all, so input does not wake it),
-    or for the stop. None, and no watch, when `terminal` has no descriptor (a program that
-    embeds τ and gives it a stream of its own): no kernel can hang that up."""
+    the app blocks once its output queue is full: nothing in the app ends it. A thread waits
+    for the hangup (`_hangup_wait`, per system) or for the stop. None, and no watch, when
+    `terminal` has no descriptor (a program that embeds τ and gives it a stream of its own): no
+    kernel can hang that up. `OSError` when the system will not watch the terminal."""
     try:
         fd = terminal.fileno()
     except io.UnsupportedOperation:
         return None
     wake, woken = os.pipe()
+    try:
+        wait = _hangup_wait(terminal, fd, wake)
+    except OSError:
+        os.close(wake)
+        os.close(woken)
+        raise
 
     def watch() -> None:
-        waiting = select.poll()
-        waiting.register(fd, 0)
-        waiting.register(wake, select.POLLIN)
-        ready = dict(waiting.poll())
-        # Woken by the terminal and not gone (POLLNVAL: a system that cannot poll a terminal),
-        # the watch ends rather than spin; the error the app ends with is still looked at.
-        if wake not in ready and _gone(terminal):
+        if wait():
             loop.call_soon_threadsafe(then)
 
     thread = threading.Thread(target=watch, name="tau-hangup", daemon=True)
@@ -194,8 +260,10 @@ async def launch(
     loop = asyncio.get_running_loop()
     ended.task = asyncio.current_task()
     on_ending(loop, ended)
-    unwatch = None if HANGUP is None else _watch_hangup(process.stdin, loop, ended.lost)
+    unwatch = None
     try:
+        if HANGUP is not None:
+            unwatch = _watch_hangup(process.stdin, loop, ended.lost)
         return await _launch(process, args, theme, home, ended)
     finally:
         if unwatch is not None:

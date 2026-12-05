@@ -94,10 +94,11 @@ Its tests used a real `TauBackend` with `session._run_one_turn` replaced, `monke
   ends the processes it started. The status is 128 + the signal. A signal before the app runs,
   or a second one, cancels the launch, which closes the session the same way. The kernel sends
   SIGHUP to the session's leader, a shell when τ was started from one, which passes it on later;
-  meanwhile the app would spin on the dead terminal. A terminal that is gone (POLLHUP, and EIO
-  to a request for its foreground group), seen by a watching thread or in the error the app ends
-  with, is the hangup too (129), and the SIGHUP when it comes is not a second signal (amended
-  2026-12-05). Ctrl+C is a key, not a
+  meanwhile the app would spin on the dead terminal. A terminal that is gone (on Linux POLLHUP,
+  and EIO to a request for its foreground group; on macOS kqueue's EV_EOF, since its `poll`
+  reports no hangup for a descriptor asked for no event and its hung-up terminal still answers
+  that request), seen by a watching thread or in the error the app ends with, is the hangup too
+  (129), and the SIGHUP when it comes is not a second signal (amended 2026-12-05). Ctrl+C is a key, not a
   signal, on the app's raw terminal.
 - **Keys**, kept from 0.15 where the meaning carries: Esc aborts the viewed cursor; Ctrl+C
   aborts if busy, else clears the draft, else quits on a second press; Ctrl+R folds thinking,

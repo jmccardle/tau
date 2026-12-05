@@ -44,7 +44,12 @@ SOCKET_LIMIT: Final = 107 if sys.platform == "linux" else 103
 """The longest Unix socket path, in bytes (`sun_path` is 108 with its terminator on Linux, 104 on
 macOS)."""
 PROBE_SECONDS: Final = 2.0
-"""How long a probe waits for a `hello` to be answered."""
+"""How long a probe of a server found running waits for its `hello` to be answered (an attach, the
+session picker, `-d`'s check for a server already serving, `--stop`). Such a server is not one
+the prober waits on: it may be stopped (job control), wedged, or not τ at all behind a port the
+record names, and the picker probes a list of them. A server that does not answer in time is an
+error that keeps its record, never stale. `-d`'s wait for the server it started (or the holder it
+waits on) has no bound of time (`probe_record`'s `bound=None`)."""
 _PRIVATE: Final = 0o700
 
 
@@ -250,24 +255,25 @@ async def dial(record: ServeRecord, client: str) -> RemoteClient:
     return await RemoteClient.connect_http(record.url, record.token, client)
 
 
-async def probe_record(record: ServeRecord) -> Welcome | None:
-    """`probe` for the server `record` names, by the way `dial` reaches it. A record whose pid is
-    gone is stale without asking (its port may be another server's now), and so is one whose
-    endpoint is answered by another session or process."""
+async def probe_record(record: ServeRecord, bound: float | None = PROBE_SECONDS) -> Welcome | None:
+    """`probe` for the server `record` names, by the way `dial` reaches it, waiting `bound`
+    seconds for `hello` (`None`: as long as the connection lasts, which is at most the server's
+    life). A record whose pid is gone is stale without asking (its port may be another server's
+    now), and so is one whose endpoint is answered by another session or process."""
     if not alive(record.pid):
         return None
     if record.socket is not None:
-        welcome = await probe(record.socket)
+        welcome = await probe(record.socket, bound)
     else:
-        welcome = await _probe_http(record)
+        welcome = await _probe_http(record, bound)
     if welcome is None or (welcome.session, welcome.pid) != (record.session, record.pid):
         return None
     return welcome
 
 
-async def _probe_http(record: ServeRecord) -> Welcome | None:
+async def _probe_http(record: ServeRecord, bound: float | None) -> Welcome | None:
     try:
-        async with asyncio.timeout(PROBE_SECONDS):
+        async with asyncio.timeout(bound):
             async with await dial(record, "tau:probe") as client:
                 return client.welcome
     except ConnectionRefusedError:
@@ -279,14 +285,14 @@ async def _probe_http(record: ServeRecord) -> Welcome | None:
         ) from e
 
 
-async def probe(socket: str) -> Welcome | None:
+async def probe(socket: str, bound: float | None = PROBE_SECONDS) -> Welcome | None:
     """What a server at `socket` answers `hello` with, or `None` if there is none: the socket
     file is missing or nobody is listening on it (a crash left it). Anything else is not proof of
-    death and is a `ServeFailed`: a server that does not answer in `PROBE_SECONDS` (it may be
-    busy), a peer that is no server. `ProtocolMismatch` if a server answers that speaks another
-    protocol."""
+    death and is a `ServeFailed`: a server that does not answer in `bound` seconds (it may be
+    busy; `None` waits as long as the connection lasts), a peer that is no server.
+    `ProtocolMismatch` if a server answers that speaks another protocol."""
     try:
-        async with asyncio.timeout(PROBE_SECONDS):
+        async with asyncio.timeout(bound):
             async with await RemoteClient.connect(socket, "tau:probe") as client:
                 return client.welcome
     except (FileNotFoundError, ConnectionRefusedError):

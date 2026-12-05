@@ -2454,12 +2454,16 @@ the dialog once it is up. Ctrl+C and Ctrl+Q are never held.
 The kernel sends SIGHUP to the leader of the terminal's session: τ only when nothing started it.
 Under a shell the shell has it and passes it on later, while τ's terminal already answers EIO.
 An `OSError` that ends the app is the hangup when τ has had SIGHUP, or when the terminal is
-**gone**: `os.tcgetpgrp` on it fails with EIO, which Linux answers on a hung-up terminal (and
-ENOTTY on what was never one). Nothing in Textual ends the app on a terminal that is gone (its
+**gone**. On Linux, `os.tcgetpgrp` on it fails with EIO, which Linux answers on a hung-up
+terminal (and ENOTTY on what was never one). macOS does not revoke a terminal whose other end
+closed but marks it a zombie, which still answers `tcgetpgrp`; there kqueue's read filter
+reports EV_EOF for it. Nothing in Textual ends the app on a terminal that is gone (its
 input thread reads end of file over and over, its output thread dies of EIO, and the app then
-blocks on its full output queue), so `_watch_hangup` keeps a thread in `poll` on the terminal
-for POLLHUP while the launch runs, and on a hangup it proves with `os.tcgetpgrp` it ends the
-launch as SIGHUP would (`lost`). Either way the launch ends as on SIGHUP (129), and the shell's
+blocks on its full output queue), so `_watch_hangup` keeps a thread waiting on the terminal
+while the launch runs (Linux: `poll` for POLLHUP, proved with `os.tcgetpgrp`; macOS, whose
+`poll` asks a descriptor nothing when given no event: kqueue, edge-triggered so input wakes it
+once, for EV_EOF), and on a hangup it ends the launch as SIGHUP would (`lost`). A system that
+will not watch the terminal fails the launch with the reason. Either way the launch ends as on SIGHUP (129), and the shell's
 SIGHUP, when it comes, is that same hangup (`gone`), not a second signal that would cancel the
 close.
 

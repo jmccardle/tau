@@ -22,6 +22,7 @@ from tuikit import (
     Gatekeeper,
     Tuner,
     check_screen,
+    opened,
     press,
     rest,
     running,
@@ -279,6 +280,6 @@ async def test_an_options_form(tmp_path: Path) -> None:
     async with running(h, tmp_path, welcome=WELCOME, size=SMALL) as (app, pilot):
         await type_line(pilot, "/config tuner")
         await press(pilot, "enter")
-        await until(pilot, lambda: bool(app.screen.query("#options-dialog")))
+        await opened(pilot, "#options-dialog")
         await picture(pilot, app, "an_options_form")
     await h.close()

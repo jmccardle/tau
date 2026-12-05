@@ -14,7 +14,9 @@
   whose socket does not answer is stale and replaced); a failure before the record appears, with
   its message intact, exit 1. The parent asks what needs a person (trust) first; the child has no
   terminal. The parent waits for what settles it, not for a length of time: the record answering,
-  or the child exiting. A child that lost the session to another process fails `Leased`; the
+  or the child exiting. The `hello` to the server it started is waited for as long as the
+  connection lasts, which is the server's life; after `NOTICE_SECONDS` it says once, on stderr,
+  what it waits for. A child that lost the session to another process fails `Leased`; the
   parent then waits on for the record only while the holder is a server starting (its starting
   mark, `tau._serve_record.starting`), and otherwise fails with the `Leased` error at once (the
   holder is no server, and will never write a record). A server, in the foreground or the child
@@ -442,7 +444,7 @@ async def _detach(run: Process, args: argparse.Namespace) -> int:
     pending = Path(name)
     child, broke_away = _spawn(run, pending)
     lease = choice.source.path if existing is not None and choice.source else None
-    found = await _record_of(directory, existing, lease, child, pending)
+    found = await _record_of(directory, existing, lease, child, pending, stderr=run.stderr)
     if found is not None:
         pending.unlink(missing_ok=True)
         started = found.pid == child.pid
@@ -509,12 +511,14 @@ def interpreter_flags() -> list[str]:
     return chosen
 
 
-async def _record_of(
+async def _record_of(  # noqa: PLR0913 - the session, the child and its log, and who is told
     directory: Path,
     session: str | None,
     lease: Path | None,
     child: subprocess.Popen[bytes],
     pending: Path,
+    *,
+    stderr: TextIO,
 ) -> ServeRecord | None:
     """The record of a server that answers: the session's (its own, or the holder's if `child`
     lost the session), else the one `child` writes. `None` once `child` has failed for a reason
@@ -522,10 +526,18 @@ async def _record_of(
     (`lease`, its directory) is no server starting. No bound of time: each step of a server's
     start is bounded by its own (an extension's `start_timeout`), so `child` writes its record or
     exits, and a holder that is starting writes its record, exits or dies (and lets go of the
-    lease)."""
+    lease); its `hello` is answered or its connection breaks (`_answers`)."""
+    told: list[ServeRecord] = []
+
+    def notice(record: ServeRecord) -> None:
+        if not told:  # once: a probe over HTTP gives up with its line's bound and is asked again
+            told.append(record)
+            stderr.write(_not_answering(record) + "\n")
+            stderr.flush()
+
     while True:
         record = await _candidate(directory, session, child.pid)
-        if record is not None and await probe_record(record) is not None:
+        if record is not None and await _answers(record, notice):
             return record
         if child.poll() is not None:
             if not _leased(child, pending):
@@ -533,9 +545,36 @@ async def _record_of(
             if session is None or lease is None or not starting(directory, session, lease):
                 # The holder wrote its record before it removed its mark: a last look.
                 record = await _candidate(directory, session, child.pid)
-                live = record is not None and await probe_record(record) is not None
+                live = record is not None and await _answers(record, notice)
                 return record if live else None
         await asyncio.sleep(_POLL)
+
+
+async def _answers(record: ServeRecord, notice: Callable[[ServeRecord], None]) -> bool:
+    """Whether the server `record` names answers `hello`, waited for with no bound of time: the
+    connection is to the server's own socket or port (it bound them before it wrote the record),
+    so it is answered, or it breaks when the server dies. A server slower than `NOTICE_SECONDS`
+    (a loaded machine; a stopped or wedged process) is given to `notice`. A probe that fails (the
+    server died, or is exiting, mid-`hello`; the HTTP line's own `CONNECT_SECONDS`) is no answer:
+    `_record_of` looks again, and sees the server gone, its endpoint refusing, or it answering."""
+    asking = asyncio.ensure_future(probe_record(record, bound=None))
+    try:
+        done, _ = await asyncio.wait({asking}, timeout=NOTICE_SECONDS)
+        if not done:
+            notice(record)
+        return await asking is not None
+    except ServeFailed:
+        return False
+    finally:
+        asking.cancel()
+
+
+def _not_answering(record: ServeRecord) -> str:
+    return safe_text(
+        f"tau: waiting for the server of {record.session} (pid {record.pid}) to answer at "
+        f"{record.endpoints()}; it is running and has not answered yet. To stop it: "
+        f"{_force(record.pid)}"
+    )
 
 
 def _leased(child: subprocess.Popen[bytes], pending: Path) -> bool:
@@ -693,7 +732,8 @@ async def _ask_to_stop(record: ServeRecord) -> None:
 
 
 NOTICE_SECONDS: Final = 3.0
-"""How long `--stop` waits for a server to exit before it says, once, what it waits for."""
+"""How long `--stop` waits for a server to exit, and `-d` for the server it started to answer
+`hello`, before it says, once, what it waits for. A notice, never a bound: the wait goes on."""
 
 
 async def _gone(path: Path, record: ServeRecord, session: Path, stderr: TextIO) -> None:
@@ -724,8 +764,12 @@ async def _gone(path: Path, record: ServeRecord, session: Path, stderr: TextIO) 
 
 
 def _still_running(record: ServeRecord) -> str:
-    force = f"taskkill /F /PID {record.pid}" if sys.platform == "win32" else f"kill -9 {record.pid}"
     return safe_text(
         f"tau: waiting for the server of {record.session} (pid {record.pid}) to exit; "
-        f"it was asked to stop and is still running. To force it: {force}"
+        f"it was asked to stop and is still running. To force it: {_force(record.pid)}"
     )
+
+
+def _force(pid: int) -> str:
+    """The command that ends process `pid` whatever it is doing (a stopped one too)."""
+    return f"taskkill /F /PID {pid}" if sys.platform == "win32" else f"kill -9 {pid}"

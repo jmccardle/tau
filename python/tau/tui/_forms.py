@@ -62,6 +62,7 @@ class FormDialog(TauDialog[dict[str, object] | None]):
                 properties[name],
                 self._completer,
                 required=name in required,
+                given=self._given.get(name, UNSET),
                 id=f"form-{name}",
             )
             self._fields.append(field)
@@ -75,9 +76,6 @@ class FormDialog(TauDialog[dict[str, object] | None]):
         )
 
     def on_mount(self) -> None:
-        for field in self._fields:
-            if field.key in self._given:
-                field.set_value(self._given[field.key])
         if self._fields:
             self._fields[0].focus_field()
 

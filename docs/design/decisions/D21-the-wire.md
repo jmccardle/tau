@@ -247,7 +247,14 @@ Three new `Client` calls, so local and remote stay one contract (amends D16 §5)
   `Stopped`, cleans up the same way, and exits 1.
 - `tau serve -d [--json]` starts the server detached (output to `$TAU_HOME/serve/<session
   id>.log`) and prints the record once a `hello` probe answers. The parent asks what needs a
-  person (trust) first, then spawns a child with no terminal.
+  person (trust) first, then spawns a child with no terminal. The `hello` to the server it
+  started (or the holder it waited on) has no bound of time (amended 2026-12-05: a 2-second
+  bound, `PROBE_SECONDS`, failed a `-d` on a loaded machine while its server ran on): the
+  connection is to the server's own socket or port, so it is answered or it breaks when the
+  server dies, and after 3 seconds (`NOTICE_SECONDS`) the parent says once on stderr what it
+  waits for and how to force it, as `--stop` does. `PROBE_SECONDS` stays for a server found
+  running (an attach, the session picker, `-d`'s check for a server already serving, `--stop`),
+  which may be stopped, wedged, or not τ at all.
   - **Idempotent.** A record whose socket answers `hello` is printed with `"started": false`
     and nothing starts. A record whose socket does not answer is stale (a crash): removed, and
     the server started. Two `-d` at once race for the lease: the loser's child fails with

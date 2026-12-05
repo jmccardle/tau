@@ -13,6 +13,7 @@ from tuikit import (
     Greeter,
     click,
     key_event,
+    opened,
     press,
     rest,
     running,
@@ -99,7 +100,7 @@ async def test_a_command_missing_an_argument_opens_the_form(tmp_path: Path) -> N
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet")
         await press(pilot, "enter")
-        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await opened(pilot, "#form-dialog")
         await type_line(pilot, "ada")
         await click(pilot, "#form-run")
         await until(pilot, lambda: "/greet: hello ada" in app.toasts)
@@ -114,7 +115,7 @@ async def test_keys_typed_as_the_form_opens_are_its_fields(tmp_path: Path) -> No
         await type_line(pilot, "/greet")
         for key in ("enter", "b", "o", "b"):  # one burst, as a terminal delivers keys typed ahead
             app.post_message(key_event(key))
-        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await opened(pilot, "#form-dialog")
         await rest(pilot)
         assert app.screen.query_one("#form-who Input", Input).value == "bob"
         assert app.draft == "", "nothing went to the editor"
@@ -134,7 +135,7 @@ async def test_a_paste_among_the_keys_typed_as_the_form_opens_keeps_its_place(
         burst += [events.Paste("a lo"), key_event("v"), key_event("e")]
         for event in burst:  # one burst: keys, a bracketed paste, keys
             app.post_message(event)
-        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await opened(pilot, "#form-dialog")
         await rest(pilot)
         assert app.screen.query_one("#form-who Input", Input).value == "ada love"
         assert app.draft == "", "nothing went to the editor"
@@ -164,7 +165,7 @@ async def test_the_form_refuses_an_empty_required_field_and_cancel_runs_nothing(
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "/greet")
         await press(pilot, "enter")
-        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await opened(pilot, "#form-dialog")
         await click(pilot, "#form-run")
         await until(
             pilot,
@@ -188,7 +189,7 @@ async def test_the_form_reads_a_switch(tmp_path: Path) -> None:
         await until(pilot, lambda: "/greet: hello ada" in app.toasts)
         await type_line(pilot, "/greet")
         await press(pilot, "enter")
-        await until(pilot, lambda: bool(app.screen.query("#form-dialog")))
+        await opened(pilot, "#form-dialog")
         await type_line(pilot, "bob")
         await click(pilot, "#form-shout Switch")
         await click(pilot, "#form-run")

@@ -17,6 +17,7 @@ if sys.platform == "win32":
 import contextlib
 import json
 import os
+import pty
 import shlex
 import signal
 import subprocess
@@ -24,7 +25,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from proctable import commands, group_of, members
+from proctable import commands, group_of, members, shown
 from ptykit import Screen
 from world import World
 
@@ -225,6 +226,64 @@ def test_the_tui_ends_its_extensions_processes_when_its_terminal_closes(rig: Rig
     assert rig.survivors() == []
 
 
+_PROBE = """\
+import errno, fcntl, json, os, select, signal, sys, termios
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+report, seen = int(sys.argv[1]), {}
+def asked(what, call):
+    try:
+        seen[what] = repr(call())
+    except OSError as e:
+        seen[what] = errno.errorcode.get(e.errno, str(e.errno))
+try:
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    if sys.platform == "darwin":
+        queue = select.kqueue()
+        flags = select.KQ_EV_ADD | select.KQ_EV_CLEAR
+        queue.control([select.kevent(0, select.KQ_FILTER_READ, flags)], 0)
+        os.write(report, b"ready\\n")
+        seen["kevent"] = [
+            {"flags": hex(e.flags), "EV_EOF": bool(e.flags & select.KQ_EV_EOF), "data": e.data}
+            for e in queue.control(None, 1, 30)
+        ]
+    else:
+        waiting = select.poll()
+        waiting.register(0, 0)
+        os.write(report, b"ready\\n")
+        seen["poll"] = [hex(revents) for _, revents in waiting.poll(30000)]
+    asked("tcgetpgrp", lambda: os.tcgetpgrp(0))
+    os.set_blocking(0, False)
+    asked("read", lambda: os.read(0, 1))
+except Exception as e:
+    seen["error"] = repr(e)
+os.write(report, (json.dumps(seen) + "\\n").encode())
+"""
+
+
+def _what_a_closed_terminal_says() -> str:
+    """What this system tells the session leader of a terminal whose other end closed: kqueue's
+    read filter on macOS, `poll` with no event elsewhere (each waits 30 s at most), then
+    `tcgetpgrp` and a read. For a failure to say which sign of the hangup τ's watch missed."""
+    master, slave = pty.openpty()
+    told, tell = os.pipe()
+    probe = subprocess.Popen(
+        [sys.executable, "-c", _PROBE, str(tell)],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        start_new_session=True,
+        pass_fds=(tell,),
+    )
+    os.close(slave)
+    os.close(tell)
+    with os.fdopen(told) as lines:
+        first = lines.readline()
+        os.close(master)
+        said = lines.readline() if first == "ready\n" else first
+    probe.wait(timeout=60)
+    return f"a closed terminal, as its session leader sees it here: {said.strip()}"
+
+
 def test_the_tui_under_a_shell_ends_as_on_sighup_when_its_terminal_closes(rig: Rig) -> None:
     """Under a shell, the shell leads the terminal's session, not τ: the kernel sends SIGHUP to
     the shell, which passes it on when it will, while τ's terminal already fails. This shell
@@ -244,8 +303,22 @@ def test_the_tui_under_a_shell_ends_as_on_sighup_when_its_terminal_closes(rig: R
     screen = _screen(rig, shell)
     try:
         os.close(screen.fd)
-        screen.process.wait()  # pytest-timeout is the bound
-        assert code.read_text() == f"{128 + signal.SIGHUP}\n"
+        try:
+            screen.process.wait(timeout=30)  # a bound for the failure; the pass is at once
+        except subprocess.TimeoutExpired:
+            argv = commands()
+            left = [f"{shown(p)} {' '.join(argv.get(p, []))}" for p in members(screen.pid)]
+            raise AssertionError(
+                "the shell is still waiting: τ never ended on its closed terminal\n"
+                + "\n".join(left)
+                + f"\n{_what_a_closed_terminal_says()}\nthe last τ drew:\n{screen.text()[-1500:]}"
+            ) from None
+        status = code.read_text() if code.exists() else "(none: the shell did not get to write it)"
+        # τ's standard error is the terminal that is gone: what it drew before is the clue left.
+        assert status == f"{128 + signal.SIGHUP}\n", (
+            f"τ's exit status {status.strip()}, not {128 + signal.SIGHUP}\n"
+            f"{_what_a_closed_terminal_says()}\nthe last τ drew:\n{screen.text()[-1500:]}"
+        )
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(screen.pid, signal.SIGKILL)
