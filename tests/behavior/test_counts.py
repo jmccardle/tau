@@ -460,8 +460,8 @@ class Rewrites:
 async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_path: Path) -> None:
     """Each copy is counted from its original's walk, and that walk's copies from theirs: one
     measure reads every line back to the one that reported. Each walk is measured once in it,
-    so twenty lines of eight runs each cost twenty times eight walks, not eight to the twentieth.
-    A session with a dozen prunes and compactions had stalled every step for minutes."""
+    so twenty lines of sixteen runs each cost twenty times sixteen walks, not sixteen to the
+    twentieth. A session with a dozen prunes and compactions had stalled every step for minutes."""
     rewrites = Rewrites()
     replies = [bill(1000 + 2000 * i, 100 + i) for i in range(16)]
     h = await Harness.create(
