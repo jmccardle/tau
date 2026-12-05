@@ -55,7 +55,10 @@ def test_resume_shows_the_picker_first_and_opens_the_session_picked(served: Worl
     screen.wait_for("the old question")
     screen.wait_for("2 sessions; ", on_screen=True)  # the table has its cursor: keys take effect
     screen.type(DOWN + "\r")  # the second row, the older session
-    screen.wait_for(OLD)  # the header of the screen that opened
+    # The picker drew OLD in its rows, and `wait_for` alone matches anything drawn so far: wait for
+    # the chat screen of the session that opened, or "hi" goes to the picker as it leaves.
+    screen.wait_for("idle", on_screen=True)
+    screen.wait_for(OLD, on_screen=True)
     screen.type("hi\r")
     screen.wait_for("mock: hi")
     assert screen.quit() == 0
