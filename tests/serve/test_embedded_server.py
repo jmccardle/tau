@@ -47,6 +47,7 @@ from tau.cli import extension_flags, session_flags
 
 
 def listener(path: Path) -> int:  # this process's descriptor that listens on `path`
+    found = {}
     for name in os.listdir("/dev/fd"):
         try:
             if not stat.S_ISSOCK(os.fstat(int(name)).st_mode):
@@ -54,13 +55,16 @@ def listener(path: Path) -> int:  # this process's descriptor that listens on `p
         except OSError:  # the descriptor that listed /dev/fd, closed since
             continue
         with socket.socket(fileno=os.dup(int(name))) as peek:
-            if (
-                peek.family == socket.AF_UNIX
-                and peek.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
-                and os.path.samefile(peek.getsockname(), path)  # macOS: /tmp is /private/tmp
+            if peek.family == socket.AF_UNIX and peek.getsockopt(
+                socket.SOL_SOCKET, socket.SO_ACCEPTCONN
             ):
-                return int(name)
-    raise LookupError(f"nothing of mine listens on {path}")
+                found[int(name)] = peek.getsockname()
+    if len(found) == 1:  # the server's: the host listens on nothing else
+        return next(iter(found))
+    named = [fd for fd, at in found.items() if at and os.path.samefile(at, path)]
+    if len(named) == 1:
+        return named[0]
+    raise LookupError(f"not one listener on {path} among {found}")
 
 
 async def main() -> None:
@@ -89,7 +93,11 @@ async def main() -> None:
             break
         elif command.strip() == "close when a client connects":
             # The loop is held here, so the connection waits unaccepted until close drops it.
-            fd = listener(server.path)
+            try:
+                fd = listener(server.path)
+            except Exception as e:  # said where the test reads it, so its failure names this
+                print(f"no listener: {e!r}", flush=True)
+                raise
             print("waiting", flush=True)
             select.select([fd], [], [])
             break  # to the await below, which closes the listener before the loop runs again
