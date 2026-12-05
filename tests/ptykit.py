@@ -133,6 +133,20 @@ class Screen:
                 self._feed()
         return True
 
+    def _rest(self) -> None:
+        """Read what a program that has exited left in the terminal, all of it: a single read
+        could leave its last words (an error printed just before it exited) unread. With the
+        program gone nothing more is coming, so what is left is readable at once, and the end is
+        an empty read, an error (Linux: EIO), or nothing readable."""
+        while select.select([self.fd], [], [], 0.05)[0]:
+            try:
+                chunk = os.read(self.fd, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.seen += chunk
+
     def pump(self, seconds: float = 0.1) -> None:
         """Read what the program draws for up to `seconds`."""
         self._drain(seconds)
@@ -165,7 +179,7 @@ class Screen:
         while time.monotonic() < deadline:
             code = self.process.poll()
             if code is not None:
-                self._drain(0.05)  # what it wrote last
+                self._rest()
                 self.close()
                 return code
             self._drain(0.05)  # a terminal nobody reads fills up, and the program blocks writing
