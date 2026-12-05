@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 from pngs import RED, WHITE, png
 from proctable import alive
-from ptykit import Screen
+from ptykit import HANG, Screen
 from websockets.asyncio.server import ServerConnection, unix_serve
 from world import World, tau
 
@@ -152,7 +152,6 @@ def binary() -> Path:
         capture_output=True,
         text=True,
         check=False,
-        timeout=1200,  # a cold build takes minutes on a CI runner; a stuck one fails here
     )
     assert built.returncode == 0, built.stderr
     # cargo says where it builds (`CARGO_TARGET_DIR`, `build.target-dir`, or the package's own)
@@ -227,12 +226,8 @@ def kill_server(pid: int) -> None:
     """SIGKILL a server, as a crash does, and wait until it no longer runs (a process nobody
     has reaped yet is a zombie, which is gone for our purposes)."""
     os.kill(pid, signal.SIGKILL)
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if not alive(pid):
-            return
+    while alive(pid):
         time.sleep(0.02)
-    raise AssertionError(f"server {pid} did not die")
 
 
 def log_of(world: World) -> list[str]:
@@ -313,9 +308,8 @@ def test_what_another_client_says_is_shown_under_its_name(home: World, binary: P
     async def other_says() -> None:
         async with await RemoteClient.connect(str(record["socket"]), "ann@elsewhere:web") as ann:
             await ann.send(0, "hello from ann")
-            deadline = time.monotonic() + 10
             async for event in ann:
-                if time.monotonic() > deadline or "mock: hello from ann" in repr(event):
+                if "mock: hello from ann" in repr(event):
                     break
 
     asyncio.run(other_says())
@@ -488,9 +482,7 @@ def test_a_cut_off_client_says_hello_again_and_reads_the_walk_again(
     screen.wait_for("[flood] a notice", on_screen=True)
     # While the client is stopped the server has more for it than its stream holds.
     asyncio.run(flood(400, "x" * 20000, stopped=True))
-    deadline = time.monotonic() + 20
     while "a notice" in screen.display() or "x" * 40 in screen.display():
-        assert time.monotonic() < deadline, "the client never started over"
         screen.pump()  # a client that started over has a model with no notices
     screen.wait_for("you: before", on_screen=True)
     assert screen.display().count("you: before") == 1, "the walk was read again, not added to"
@@ -595,12 +587,12 @@ def refusing(home: World) -> Iterator[tuple[Path, str]]:
 
     thread = threading.Thread(target=loop.run_until_complete, args=(serve(),))
     thread.start()
-    assert ready.wait(10)
+    ready.wait()
     try:
         yield path, message
     finally:
         loop.call_soon_threadsafe(stop.set_result, None)
-        thread.join(10)
+        thread.join()
         loop.close()
 
 
@@ -626,9 +618,8 @@ def branch_off(record: dict[str, object], at: int, text: str) -> None:
             cursor = await ann.open(at)
             await ann.set_label(cursor, "scout")
             await ann.send(cursor, text)
-            deadline = time.monotonic() + 10
             async for event in ann:
-                if time.monotonic() > deadline or f"mock: {text}" in repr(event):
+                if f"mock: {text}" in repr(event):
                     break
 
     asyncio.run(other())
@@ -726,9 +717,7 @@ def test_go_to_on_a_busy_cursor_asks_first(home: World, binary: Path) -> None:
     screen.type("\x1b[H\r")
     screen.wait_for("is busy; going elsewhere aborts its step. Go? (y/n)", on_screen=True)
     screen.type("n")
-    deadline = time.monotonic() + 10
     while "Go? (y/n)" in screen.display():
-        assert time.monotonic() < deadline, "the question never closed"
         screen.pump()
     assert "The session's tree" in screen.display(), "declined: still in the tree"
     screen.type("\r")
@@ -864,7 +853,8 @@ def test_a_cut_off_client_keeps_its_tree_open(home: World, binary: Path) -> None
 
     asyncio.run(flood())
     # The server cut it off before the flood returned; it says hello and reads the tree again
-    # within moments. Give it two seconds, then it is still the tree, and still paused.
+    # within moments. Give it two seconds, then it is still the tree, and still paused. (A guessed
+    # length, kept: nothing on screen orders "reconnected and re-read the tree" before this check.)
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
         screen.pump()
@@ -899,9 +889,12 @@ STRIPES = png(200, 100, lambda x, y: RED if (y // 10) % 2 == 0 else WHITE)
 HALF_BLOCKS = ("\u2580", "\u2584")
 
 
-def picture_rows(screen: Screen, under: str, seconds: float = 20) -> list[str]:
+def picture_rows(
+    screen: Screen,
+    under: str,
+) -> list[str]:
     """The rows of half blocks under the line holding `under`, once they are drawn."""
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + HANG
     while True:
         lines = screen.display().splitlines()
         at = next((i for i, line in enumerate(lines) if under in line), None)

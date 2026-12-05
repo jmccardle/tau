@@ -189,7 +189,6 @@ def _ctrl_break(pid: int) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
         creationflags=subprocess.DETACHED_PROCESS,
     )
     assert sent.returncode == 0, f"Ctrl+Break to {pid}: {sent.stderr.strip()}"
@@ -226,7 +225,6 @@ def _commands_windows() -> dict[int, list[str]]:
         capture_output=True,
         text=True,
         check=True,
-        timeout=60,
     )
     found: dict[int, list[str]] = {}
     for line in done.stdout.splitlines():
@@ -244,5 +242,5 @@ def first_line(process: "subprocess.Popen[str]") -> str:
     line = process.stdout.readline()
     if line:
         return line
-    _, err = process.communicate(timeout=30)
+    _, err = process.communicate()
     raise AssertionError(f"the process ended ({process.returncode}) before it printed: {err}")

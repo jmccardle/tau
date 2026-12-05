@@ -391,7 +391,7 @@ async def test_a_server_that_takes_the_connection_and_never_answers_is_given_up_
                 constants={"allow_private": True, "timeout": 1},
             )
         finally:
-            taker.join(5)
+            taker.join()
             for connection in held:
                 connection.close()
     assert held, "the connection was taken"

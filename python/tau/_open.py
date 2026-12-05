@@ -186,8 +186,17 @@ async def open_client(  # noqa: PLR0913 - the start's inputs and the client's id
     home = tau_home(environ)
     choice = choose_session(flags, home=home, cwd=cwd, pick=pick_session)
     found = await _server_of(choice, home)
+    remote: RemoteClient | None = None
     if found is not None:
-        remote = await _attach(args, flags, choice, found[0], client, model, own)
+        try:
+            remote = await _attach(args, flags, choice, found[0], client, model, own)
+        except (FileNotFoundError, ConnectionError):
+            # It answered the probe and is gone now: it is closing, or it died. A second look
+            # says which: "is stopping", or a stale record, removed, and the session opened here.
+            found = await _server_of(choice, home)
+    if found is not None:
+        if remote is None:
+            remote = await _attach(args, flags, choice, found[0], client, model, own)
         return await _opened(remote, found[1], None, found[0], client)
     chosen = pick_session if not flags.resume else _chosen(choice)
     started = await start_session(

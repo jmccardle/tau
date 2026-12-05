@@ -511,7 +511,7 @@ async def test_a_sync_wrapper_around_an_async_function_is_awaited(tmp_path: Path
 
 
 async def wait_for(event: threading.Event) -> None:
-    assert await asyncio.to_thread(event.wait, 5), "the tool never started"
+    await asyncio.to_thread(event.wait)
 
 
 @scenario
@@ -521,7 +521,8 @@ async def test_a_sync_tool_leaves_the_event_loop_free(tmp_path: Path) -> None:
     def block() -> str:
         """Block until the test lets go."""
         started.set()
-        return "released" if release.wait(5) else "the loop was blocked"
+        release.wait()  # a blocked loop never sets it: pytest-timeout ends the test
+        return "released"
 
     provider = FakeProvider([Reply([Part.Call("a", "block", "{}")], Stop.Tools), Reply([])])
     h = await Harness.create(tmp_path, provider=provider, tools=[block])
@@ -540,7 +541,7 @@ async def test_aborting_a_running_sync_tool_is_interrupted(tmp_path: Path) -> No
     def block() -> str:
         """Block until the test lets go."""
         started.set()
-        release.wait(5)
+        release.wait()
         return "late"
 
     provider = FakeProvider([Reply([Part.Call("a", "block", "{}")], Stop.Tools)])

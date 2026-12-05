@@ -262,7 +262,7 @@ async def test_a_client_that_connects_later_hears_what_did_not_start(tmp_path: P
     later = await h.connect("later")
     heard: list[object] = []
     while not any(isinstance(e, Notice) for e in heard):  # after its snapshot
-        heard.append(await asyncio.wait_for(anext(later), 5))
+        heard.append(await anext(later))
     (notice,) = [e for e in heard if isinstance(e, Notice)]
     assert (notice.extension, notice.level, notice.cursor) == ("mcp", "error", None)
     assert notice.text == "MCP server broken exited (status 2): no db; τ starts without it"
@@ -311,19 +311,14 @@ async def test_an_abort_cancels_the_call_at_the_server(tmp_path: Path) -> None:
     log = tmp_path / "log"
     h = await run(tmp_path, [stdio(log)], calling("mcp__test__slow", {"seconds": 30}))
     await h.send("go")
-    for _ in range(200):
-        if any(e.get("method") == "tools/call" for e in logged(log)):
-            break
+    while not any(e.get("method") == "tools/call" for e in logged(log)):
         await asyncio.sleep(0.02)
     await h.abort()
     await h.settle()
-    cancelled: list[dict[str, Any]] = []
-    for _ in range(200):  # the server writes its log in its own time
-        cancelled = [e for e in logged(log) if e.get("method") == "notifications/cancelled"]
-        if cancelled:
-            break
+    while not (  # the server writes its log in its own time
+        cancelled := [e for e in logged(log) if e.get("method") == "notifications/cancelled"]
+    ):
         await asyncio.sleep(0.02)
-    assert cancelled
     assert cancelled[0]["params"]["reason"] == "cancelled by τ"
     await h.close()
 
@@ -346,11 +341,8 @@ async def test_stop_ends_each_server_and_what_it_started(tmp_path: Path) -> None
     server = next(int(e["started"]) for e in logged(log) if "started" in e)  # type: ignore[arg-type]
     await h.close()
     assert not running(server)  # it was waited for
-    for _ in range(100):  # what it started was signalled; its new parent reaps it
-        if not running(child):
-            break
+    while running(child):  # what it started was signalled; its new parent reaps it
         await asyncio.sleep(0.02)
-    assert not running(child)
 
 
 @scenario
@@ -507,9 +499,8 @@ async def test_a_slow_server_is_cut_before_the_start_timeout_and_named(
     err = capfd.readouterr().err
     assert f"MCP server hung did not start within 1.5 s ({sys.executable} {SERVER}; a first" in err
     assert "raise extensions.mcp.start_timeout" in err
-    for _ in range(100):  # it was stopped; its log is written in its own time
-        if {"stdin": "closed"} in logged(tmp_path / "log"):
-            break
+    while {"stdin": "closed"} not in logged(
+        tmp_path / "log"
+    ):  # it was stopped; its log is written in its own time
         await asyncio.sleep(0.02)
-    assert {"stdin": "closed"} in logged(tmp_path / "log")
     await h.close()

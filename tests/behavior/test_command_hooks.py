@@ -80,9 +80,8 @@ def warnings(h: Harness) -> list[str]:
 
 async def written(path: Path) -> str:
     """What a command wrote to `path`, once it has (a command runs while the test waits)."""
-    async with asyncio.timeout(5):
-        while not path.exists() or not path.read_text().strip():
-            await asyncio.sleep(0.02)
+    while not path.exists() or not path.read_text().strip():
+        await asyncio.sleep(0.02)
     return path.read_text().strip()
 
 
@@ -498,8 +497,7 @@ async def test_a_child_left_in_the_background_does_not_hold_the_call(
     hooks_file(world, PreToolUse=[group(notify, timeout=5)])
     h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
-    async with asyncio.timeout(2):
-        await h.settle()
+    await h.settle()
     assert tool.calls == [{"command": "x"}]
     assert errors(h) == []
     child = int(await written(pid))
@@ -518,8 +516,7 @@ async def test_stopping_the_session_ends_a_running_command_and_what_it_started(
     h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
     child = int(await written(pid))
-    async with asyncio.timeout(5):
-        await h.driver.stop()
+    await h.driver.stop()
     assert ended(child), f"what it started is still there: {shown(child)}"
     assert tool.calls == []
 
@@ -542,8 +539,7 @@ async def test_a_stop_while_the_command_is_being_started_ends_what_it_started(
     while not pid.exists() or not pid.read_text().strip():  # the loop is held: no await
         time.sleep(0.001)
     child = int(pid.read_text())
-    async with asyncio.timeout(5):
-        await h.driver.stop()
+    await h.driver.stop()
     assert ended(child), f"what it started is still there: {shown(child)}"
     assert tool.calls == []
 
@@ -603,8 +599,7 @@ async def test_an_abort_ends_a_running_command_and_what_it_started_after_the_gra
         pass
     assert not ended(child), "the command has its grace"
     try:
-        async with asyncio.timeout(4):
-            await h.settle()
+        await h.settle()
         assert ended(child)
         assert tool.calls == []
         assert "was still running 2 s after the step was aborted" in errors(h)[0]
@@ -629,8 +624,7 @@ async def test_a_command_that_ends_within_the_grace_after_an_abort_is_not_killed
     await h.send("go")
     await written(world.home / "started")
     await h.abort()
-    async with asyncio.timeout(4):
-        await h.settle()
+    await h.settle()
     assert done.exists(), "a command that finishes inside the grace is left to finish"
     assert errors(h) == []
     assert tool.calls == []

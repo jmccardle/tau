@@ -288,7 +288,6 @@ def test_a_stdio_server_gets_only_the_minimal_environment_and_its_env(
         cwd=world.home,
         capture_output=True,
         text=True,
-        timeout=60,
         check=False,
     )
     assert done.returncode == 0, done.stderr

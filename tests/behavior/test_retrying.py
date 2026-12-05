@@ -1,7 +1,6 @@
 """`RetryProvider` (D24 section 4): a failed sample tried again inside the sample, while nothing
 has been shown, with a `Retrying` delta before each wait that an abort cuts short."""
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -57,7 +56,7 @@ async def failed_after(tmp_path: Path, script: list[Reply | Fail], waits: Waits)
 
 
 async def first(client: Client, count: int) -> list[Event]:
-    return [await asyncio.wait_for(anext(client), 1) for _ in range(count)]
+    return [await anext(client) for _ in range(count)]
 
 
 def said(h: Harness) -> list[Retrying]:

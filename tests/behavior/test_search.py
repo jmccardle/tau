@@ -5,7 +5,6 @@ the test's own: nothing here reaches the network.
 
 See the guide: built-ins, "Reading the web"."""
 
-import asyncio
 import json
 import re
 from pathlib import Path
@@ -365,7 +364,7 @@ async def test_a_client_that_connects_later_hears_the_key_is_not_set(tmp_path: P
     later = await h.connect("later")
     heard: list[object] = []
     while not any(isinstance(e, Notice) for e in heard):  # after its snapshot
-        heard.append(await asyncio.wait_for(anext(later), 5))
+        heard.append(await anext(later))
     (notice,) = [e for e in heard if isinstance(e, Notice)]
     assert (notice.extension, notice.level, notice.cursor) == ("search", "warning", None)
     assert "needs an API key in BRAVE_API_KEY, which is not set" in notice.text

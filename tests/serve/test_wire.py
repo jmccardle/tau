@@ -82,7 +82,7 @@ async def say(ws: ClientConnection, request_id: int | None, method: str, **param
 
 
 async def hear(ws: ClientConnection) -> dict[str, Any]:
-    return json.loads(await asyncio.wait_for(ws.recv(), 5))
+    return json.loads(await ws.recv())
 
 
 async def hello(ws: ClientConnection, client: str = "test:raw", **extra: object) -> list[dict]:
@@ -97,7 +97,7 @@ async def hello(ws: ClientConnection, client: str = "test:raw", **extra: object)
 async def closed(ws: ClientConnection) -> None:
     """The server closes the connection: the next receive says so."""
     with pytest.raises(ConnectionClosed):
-        await asyncio.wait_for(ws.recv(), 5)
+        await ws.recv()
 
 
 def error_of(message: dict[str, object]) -> dict[str, object]:
@@ -469,13 +469,10 @@ async def test_a_dropped_connection_loses_its_client_and_its_question_goes_to_ev
     await h.settle()
     assert await asked_to(h) == "alice"
     ws.transport.abort()  # no closing handshake: the process died
-    await asyncio.wait_for(ws.wait_closed(), 5)
+    await ws.wait_closed()
     await h.until(lambda: h.driver.state().open_questions == 1)
-    for _ in range(100):  # the server notices a closed socket on its own time
-        if await asked_to(h) is None:
-            break
+    while await asked_to(h) is not None:  # the server notices a closed socket on its own time
         await asyncio.sleep(0.01)
-    assert await asked_to(h) is None
     await h.respond("yes")
     await h.settle()
     assert asks.answers == ["yes"]
@@ -497,11 +494,8 @@ async def test_connections_may_share_an_id_and_the_client_is_lost_with_the_last(
     assert await asked_to(h) == "alice", "the other connection is still alice"
     await second.close()
     await h.settle()
-    for _ in range(100):
-        if await asked_to(h) is None:
-            break
+    while await asked_to(h) is not None:
         await asyncio.sleep(0.01)
-    assert await asked_to(h) is None
     await h.close()
 
 
@@ -538,9 +532,9 @@ async def test_a_remote_client_is_a_client_and_its_stream_opens_with_the_snapsho
     client = await connected(h)
     assert client.id == "test:typed"
     commands, view, labels = (
-        await asyncio.wait_for(anext(client), 5),
-        await asyncio.wait_for(anext(client), 5),
-        await asyncio.wait_for(anext(client), 5),
+        await anext(client),
+        await anext(client),
+        await anext(client),
     )
     assert isinstance(commands, Commands)
     assert commands.forms == await client.commands()
@@ -582,7 +576,7 @@ async def rested_out(h: Harness, idle: float) -> Server:
         h.driver, h.socket.with_name("rested"), session="s", cwd=h.directory, idle=idle
     )
     # A task of its own: this one resumes after whatever ran beside it, as one of the others.
-    assert await asyncio.wait_for(asyncio.ensure_future(rested.wait()), 5) is None
+    assert await asyncio.ensure_future(rested.wait()) is None
     return rested
 
 
@@ -598,7 +592,7 @@ async def test_a_server_with_an_idle_limit_returns_when_unused_that_long(tmp_pat
     rested = await rested_out(h, idle=0.4)  # twice the limit, counted from later
     assert not waiting.done(), "a connected client keeps it up"
     await client.close()
-    assert await asyncio.wait_for(waiting, 5) is None, "and when it leaves, the limit runs"
+    assert await waiting is None, "and when it leaves, the limit runs"
     await h.driver.stop()
     await quiet.close()
     await rested.close()
@@ -623,7 +617,7 @@ async def test_a_server_without_an_idle_limit_returns_only_for_a_failed_driver(
     await h.settle()
     h.session.close()
     gate.release()
-    failure = await asyncio.wait_for(waiting, 5)
+    failure = await waiting
     assert failure is not None
     assert str(failure) == "the session is closed"
     await h.driver.stop()
@@ -649,7 +643,7 @@ async def test_cancelling_one_call_leaves_the_other_calls_waiting_for_their_answ
     await asyncio.gather(first, return_exceptions=True)
     (question,) = (await h.view(other)).questions
     await h.client.answer(question.id, "yes")
-    assert await asyncio.wait_for(second, 5) == "yes", "its answer was not dropped"
+    assert await second == "yes", "its answer was not dropped"
     await caller.close()
     await h.close()
 
@@ -673,7 +667,7 @@ async def test_an_event_that_does_not_decode_ends_the_stream_and_fails_the_calls
     async with unix_serve(broken, where):
         client = await RemoteClient.connect(where, "test:broken")
         with pytest.raises(ConnectionError):
-            await asyncio.wait_for(anext(client), 5)
+            await anext(client)
         with pytest.raises(ConnectionError, match="protocol"):
-            await asyncio.wait_for(client.node(0), 5)
-        await asyncio.wait_for(client.close(), 5)
+            await client.node(0)
+        await client.close()

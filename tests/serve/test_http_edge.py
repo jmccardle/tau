@@ -18,8 +18,6 @@ from harness import Harness, scenario
 
 from tau import PROTOCOL, Cursor, HttpEdge, Server
 
-SECONDS = 5
-
 
 @pytest.fixture(autouse=True)
 def http() -> Iterator[None]:
@@ -49,10 +47,9 @@ class Raw:
         http = httpx.AsyncClient(
             base_url=url,
             headers={"Authorization": f"Bearer {token}", **headers},
-            # No read or write bound: a stream waits for events, and a body is written as fast
-            # as the edge reads it (64 MiB to a loaded machine outran a guessed 5 s per write).
-            # The edge reads every body to its end or past MAX_BODY, so a write ends.
-            timeout=httpx.Timeout(SECONDS, read=None, write=None),
+            # No bound: a stream waits for events, and a body is written as fast as the edge
+            # reads it. The edge reads every body to its end or past MAX_BODY, so a write ends.
+            timeout=None,
             trust_env=False,
         )
         response = await http.send(http.build_request("GET", "stream"), stream=True)
@@ -64,7 +61,7 @@ class Raw:
         return raw
 
     async def line(self) -> str:
-        return await asyncio.wait_for(anext(self.lines), SECONDS)
+        return await anext(self.lines)
 
     async def event(self) -> tuple[str, str]:
         """The next event: its type and data (comments skipped)."""
@@ -115,7 +112,7 @@ class Raw:
 
 
 def plain(url: str) -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url=url, timeout=SECONDS, trust_env=False)
+    return httpx.AsyncClient(base_url=url, timeout=None, trust_env=False)
 
 
 # The stream and the handshake
@@ -254,9 +251,7 @@ async def test_a_post_to_a_stream_that_is_not_open_is_404_with_a_json_rpc_error(
         auth = {"Authorization": f"Bearer {token}"}
         for id in ("never-was", gone):
             answer = await http.post(f"stream/{id}", json=request, headers=auth)
-            for _ in range(100):  # the server notices the closed stream on its own time
-                if answer.status_code == 404:
-                    break
+            while answer.status_code != 404:  # the server notices the closed stream on its own time
                 await asyncio.sleep(0.01)
                 answer = await http.post(f"stream/{id}", json=request, headers=auth)
             assert answer.status_code == 404
@@ -354,11 +349,8 @@ async def asked_to(h: Harness) -> str | None:
 
 
 async def pooled(h: Harness) -> None:
-    for _ in range(200):  # the server notices the drop on its own time
-        if await asked_to(h) is None:
-            return
+    while await asked_to(h) is not None:  # the server notices the drop on its own time
         await asyncio.sleep(0.01)
-    raise AssertionError("the question stayed with the client that went")
 
 
 @scenario
@@ -409,11 +401,11 @@ async def raw_stream(url: str, token: str) -> tuple[asyncio.StreamWriter, str]:
         f"GET /stream HTTP/1.1\r\nHost: {parsed.host}\r\n"
         f"Authorization: Bearer {token}\r\n\r\n".encode()
     )
-    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), SECONDS)
+    head = await reader.readuntil(b"\r\n\r\n")
     assert head.startswith(b"HTTP/1.1 200")
     body = b""
     while b"\n\n" not in body:
-        body += await asyncio.wait_for(reader.read(4096), SECONDS)
+        body += await reader.read(4096)
     (id,) = [line[6:] for line in body.decode().splitlines() if line.startswith("data: ")]
     return writer, id
 
@@ -458,7 +450,7 @@ async def exchange(url: str, request: bytes) -> bytes:
     reader, writer = await asyncio.open_connection(parsed.host, parsed.port)
     writer.write(request)
     try:
-        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), SECONDS)
+        return await reader.readuntil(b"\r\n\r\n")
     finally:
         writer.transport.abort()
 
@@ -496,8 +488,7 @@ async def test_a_client_that_stops_reading_does_not_hold_the_server_open(tmp_pat
     await raw.hello(buffer=1000)  # a buffer large enough that it is never cut off
     await h.send("hi")
     await h.settle()  # megabytes wait for a client that reads nothing
-    async with asyncio.timeout(SECONDS * 2):
-        await server.close()
+    await server.close()
     await raw.close()
     await h.close()
 

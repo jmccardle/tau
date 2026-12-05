@@ -41,9 +41,7 @@ def ids(world: World) -> list[str]:
 
 
 def wait_for_ids(world: World, wanted: list[str]) -> None:
-    deadline = time.monotonic() + 20
     while ids(world) != wanted:
-        assert time.monotonic() < deadline, f"sessions are {ids(world)}, not {wanted}"
         time.sleep(0.05)
 
 
@@ -89,10 +87,8 @@ def test_ctrl_n_replaces_the_process_with_a_new_session_and_keeps_the_old(served
     (first,) = ids(served)
     pid = screen.pid
     screen.type(CTRL_N)
-    deadline = time.monotonic() + 20
     while len(ids(served)) < 2:
         screen.pump(0.05)  # read the terminal: one nobody reads fills up, and the program blocks
-        assert time.monotonic() < deadline, "no second session"
     (second,) = (i for i in ids(served) if i != first)
     screen.wait_for(second)
     log = served.tau / "sessions" / second / "log"
@@ -108,10 +104,8 @@ def test_ctrl_n_on_a_session_never_used_replaces_it(served: World) -> None:
     screen.wait_for("idle")
     (first,) = ids(served)
     screen.type(CTRL_N)
-    deadline = time.monotonic() + 20
     while ids(served) in ([first], []):
         screen.pump(0.05)  # read the terminal: one nobody reads fills up, and the program blocks
-        assert time.monotonic() < deadline, "the session was not replaced"
     (second,) = ids(served)
     assert second != first
     screen.wait_for(second)

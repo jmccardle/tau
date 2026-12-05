@@ -11,10 +11,15 @@ import subprocess
 import sys
 import termios
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pyte
 from world import World
+
+HANG = 180.0
+"""Seconds after which a wait reports a hang, showing the screen; below pytest-timeout's 300, so
+the screen is seen. Not how long anything takes: a wait ends as soon as what it waits for comes."""
 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07")
 
@@ -91,27 +96,31 @@ class Screen:
         self._feed()
         return "\n".join(line.rstrip() for line in self._terminal.display)
 
-    def wait_for(self, text: str, seconds: float = 20, *, on_screen: bool = False) -> None:
-        """Wait until `text` has been drawn; with `on_screen`, until it is on the screen now."""
-        deadline = time.monotonic() + seconds
-        while text not in (self.display() if on_screen else self.text()):
-            if time.monotonic() >= deadline:
+    def wait_for(self, text: str, *, on_screen: bool = False) -> None:
+        """Wait until `text` has been drawn; with `on_screen`, until it is on the screen now. Fails,
+        showing the screen, once the terminal closes without it, or after `HANG`: a wait for what
+        will never come, not a guess at how long drawing takes."""
+        self._wait(
+            lambda: text in (self.display() if on_screen else self.text()),
+            f"{text!r} never drawn",
+            on_screen,
+        )
+
+    def wait_until_gone(self, text: str) -> None:
+        """Wait until `text` is no longer on the screen (failing as `wait_for` does)."""
+        self._wait(lambda: text not in self.display(), f"{text!r} still on the screen", True)
+
+    def _wait(self, done: Callable[[], bool], failure: str, on_screen: bool) -> None:
+        deadline = time.monotonic() + HANG
+        while not done():
+            closed = not self._drain()
+            if done():
+                return
+            if closed or time.monotonic() >= deadline:
                 shown = (self.display() if on_screen else self.text())[-600:]
                 self.close()
-                raise AssertionError(f"{text!r} never drawn:\n{shown}")
-            if not self._drain():
-                break
-
-    def wait_until_gone(self, text: str, seconds: float = 20) -> None:
-        """Wait until `text` is no longer on the screen."""
-        deadline = time.monotonic() + seconds
-        while text in self.display():
-            if time.monotonic() >= deadline:
-                shown = self.display()
-                self.close()
-                raise AssertionError(f"{text!r} still on the screen:\n{shown}")
-            if not self._drain():
-                break
+                why = "the terminal closed" if closed else f"no change in {HANG:.0f} s"
+                raise AssertionError(f"{failure} ({why}):\n{shown}")
 
     def _drain(self, seconds: float = 0.1) -> bool:
         """Take what the terminal has to say, waiting up to `seconds`; False once it is closed."""
@@ -137,7 +146,7 @@ class Screen:
             self.process.kill()
         with contextlib.suppress(OSError):
             os.close(self.fd)  # closed already, perhaps
-        self.process.wait(timeout=30)
+        self.process.wait(timeout=HANG)
 
     def type(self, keys: str) -> None:
         os.write(self.fd, keys.encode())
@@ -149,9 +158,10 @@ class Screen:
         except AssertionError:
             raise AssertionError(f"the program did not leave on {self.quit_key!r}") from None
 
-    def exit_code(self, seconds: float = 20) -> int:
-        """Wait for the program to exit, reading what it draws meanwhile; its exit code."""
-        deadline = time.monotonic() + seconds
+    def exit_code(self) -> int:
+        """Wait for the program to exit, reading what it draws meanwhile; its exit code. A
+        program still running after `HANG` fails the test."""
+        deadline = time.monotonic() + HANG
         while time.monotonic() < deadline:
             code = self.process.poll()
             if code is not None:

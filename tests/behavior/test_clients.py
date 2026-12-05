@@ -1,7 +1,6 @@
 """Clients (D16 sections 3 and 5): the snapshot on connect, the order of events, watching, bounds,
 questions between clients, notices, and a failed hook seen by a client that came late."""
 
-import asyncio
 import gc
 from pathlib import Path
 from typing import Literal
@@ -43,7 +42,7 @@ async def _read_all(client: Client) -> list[Event]:
 
 
 async def first(client: Client, count: int) -> list[Event]:
-    return [await asyncio.wait_for(anext(client), 1) for _ in range(count)]
+    return [await anext(client) for _ in range(count)]
 
 
 # The snapshot on connect
@@ -180,7 +179,7 @@ async def test_a_client_that_falls_behind_is_cut_off_and_reconnects_to_a_consist
         await h.send(f"m{i}")
         await h.settle()  # each is an Appended nobody reads
     with pytest.raises(ConnectionError) as cut:
-        await asyncio.wait_for(_read_all(slow), 1)
+        await _read_all(slow)
     assert isinstance(cut.value, CutOff)
     again = await h.connect("slow", buffer=2)
     view, _labels = await snapshot(again)
@@ -302,10 +301,9 @@ async def test_every_client_is_told_of_a_question_and_of_its_close(tmp_path: Pat
 
 
 async def _next_view(client: Client) -> CursorView:
-    async with asyncio.timeout(1):
-        async for event in client:
-            if isinstance(event, CursorView):
-                return event
+    async for event in client:
+        if isinstance(event, CursorView):
+            return event
     raise AssertionError("the stream ended")
 
 
@@ -561,8 +559,7 @@ async def test_a_hook_tells_one_client(tmp_path: Path) -> None:
     bob = await h.connect("bob")
     await h.step()
     await h.settle()
-    async with asyncio.timeout(1):
-        notice = await anext(e async for e in alice if isinstance(e, Notice))
+    notice = await anext(e async for e in alice if isinstance(e, Notice))
     assert notice == Notice("build done", cursor=h.cursor, extension="tells")
     (events,) = await _drain(h, bob)
     assert not [e for e in events if isinstance(e, Notice)]

@@ -141,7 +141,7 @@ async def test_aclose_cuts_a_sample_in_flight_as_closed(dialect: Dialect) -> Non
         # its reader waiting for what the server holds back.
         await reading.wait()
         await provider.aclose()
-        parts, error = await asyncio.wait_for(rest, 5)
+        parts, error = await rest
     assert parts == [Part.Text("hi")], "the text that arrived is still yielded"
     assert isinstance(error, ProviderClosed)
 

@@ -13,7 +13,6 @@ if sys.platform == "win32":
         allow_module_level=True,
     )
 
-import asyncio
 import base64
 import json
 from pathlib import Path
@@ -52,7 +51,7 @@ async def say(ws: ClientConnection, request_id: int, method: str, **params: obje
 async def answer(ws: ClientConnection, request_id: int) -> dict[str, Any]:
     """The response to `request_id`, past the events before it."""
     while True:
-        heard = json.loads(await asyncio.wait_for(ws.recv(), 5))
+        heard = json.loads(await ws.recv())
         if heard.get("id") == request_id:
             return heard
 

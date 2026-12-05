@@ -1,6 +1,5 @@
 """Plain functions as tools (D16 section 2): an extension lists them in `tools`."""
 
-import asyncio
 import json
 import threading
 from pathlib import Path
@@ -231,11 +230,10 @@ async def test_progress_is_injected_by_annotation(tmp_path: Path) -> None:
     stream = await h.connect("watcher", watching=[h.cursor])
     await h.send("go")
     await h.settle()  # the function shows its progress and waits at the gate
-    async with asyncio.timeout(5):
-        async for event in stream:
-            if isinstance(event, Live) and isinstance(event.delta, ToolProgress):
-                assert event.delta == ToolProgress(BATCH, "c1", "halfway")
-                break
+    async for event in stream:
+        if isinstance(event, Live) and isinstance(event.delta, ToolProgress):
+            assert event.delta == ToolProgress(BATCH, "c1", "halfway")
+            break
     assert offered_parameters(provider) == {}, "the callback is not an argument"
     STOP.release()
     await h.settle()
@@ -309,7 +307,8 @@ class Opener:
     def open_and_wait(self, tree: TreeHandle) -> str:
         """Open a cursor and wait for it to wake."""
         tree.open(2)
-        return "woken" if self.woke.wait(3) else "stuck"
+        self.woke.wait()
+        return "woken"
 
     async def pre_step(self, cursor: Cursor, subject: Subject) -> None:
         if cursor.id != 0:
@@ -323,7 +322,7 @@ async def test_a_sync_tools_writes_wake_the_driver_while_the_tool_still_runs(
     provider = FakeProvider([call("open_and_wait"), say("done")])
     h = await Harness.create(tmp_path, provider=provider, extensions=[Opener()])
     await h.send("go")
-    await asyncio.wait_for(h.driver.rest(h.cursor), 10)
+    await h.driver.rest(h.cursor)
     (outcome,) = cast("Body.Results", h.bodies()[-2]).outcomes
     assert outcome[1] == Outcome.Ok("woken"), "the other cursor ran before the tool returned"
     await h.close()

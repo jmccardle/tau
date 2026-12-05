@@ -2,7 +2,6 @@
 section 5): the snapshot ends at its `Labels` with every cursor in it, a state never points at
 nodes the client was not sent, and a `Live` delta follows the state of the step it belongs to."""
 
-import asyncio
 from pathlib import Path
 
 from fakes import FakeProvider, Gate, Reply
@@ -26,11 +25,10 @@ SYS = 1  # the system node's id: a new session is Config 0, System 1
 async def until_labels(client: Client) -> list[Event]:
     """The snapshot: the events up to the first `Labels`, which end it."""
     events: list[Event] = []
-    async with asyncio.timeout(2):
-        async for event in client:
-            events.append(event)
-            if isinstance(event, Labels):
-                return events
+    async for event in client:
+        events.append(event)
+        if isinstance(event, Labels):
+            return events
     raise AssertionError("the stream ended before its snapshot did")
 
 
@@ -87,9 +85,8 @@ async def test_a_live_delta_follows_the_state_that_says_its_step_is_running(
     await h.input("more")  # replaces the running state, after the delta was queued
     await h.settle()
     events: list[Event] = []
-    async with asyncio.timeout(2):
-        while not any(isinstance(e, CursorView) and e.items for e in events):
-            events.append(await anext(client))
+    while not any(isinstance(e, CursorView) and e.items for e in events):
+        events.append(await anext(client))
     gate.release()
     views = [i for i, e in enumerate(events) if isinstance(e, CursorView)]
     delta = next(i for i, e in enumerate(events) if isinstance(e, Live))

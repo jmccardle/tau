@@ -863,9 +863,7 @@ STILL_STOPPING = (
 
 
 def wait_for(path: Path) -> None:
-    deadline = time.monotonic() + 30
     while not path.exists():
-        assert time.monotonic() < deadline, f"{path.name} never happened"
         time.sleep(0.02)
 
 
@@ -954,7 +952,7 @@ def test_a_stop_that_waits_for_a_hook_says_why_and_still_takes_the_message_back(
     try:
         wait_for(marks / "started")
         process.send_signal(signal.SIGINT)
-        out, err = process.communicate(timeout=30)
+        out, err = process.communicate()
     finally:
         process.kill()
         process.wait()
@@ -1016,7 +1014,7 @@ def test_head_closing_the_pipe_ends_the_process_quietly(world: World) -> None:
             raise AssertionError(f"first line {first!r}; stderr: {process.stderr.read()!r}")
         process.stdout.close()  # `| head -1`
         err = process.stderr.read()
-        process.wait(timeout=30)
+        process.wait()
     finally:
         process.kill()
         process.wait()

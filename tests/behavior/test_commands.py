@@ -670,10 +670,9 @@ class Knows:
 
 
 async def _next_notice(client: Client) -> str:
-    async with asyncio.timeout(1):
-        async for event in client:
-            if isinstance(event, Notice):
-                return event.text
+    async for event in client:
+        if isinstance(event, Notice):
+            return event.text
     raise AssertionError("the stream ended")
 
 

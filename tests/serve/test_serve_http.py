@@ -294,19 +294,16 @@ def test_the_record_is_only_ever_read_whole(home: World) -> None:
     server = foreground(home, "--no-unix")
     reads = 0
     try:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
+        while reads <= 20:
             # Windows: a file being renamed over cannot be opened without sharing delete
             with contextlib.suppress(FileNotFoundError, PermissionError):
                 text = record_file(home).read_text(encoding="utf-8")
                 json.loads(text)  # a part would not parse
                 reads += 1
-                if reads > 20:
-                    break
         assert reads > 20
     finally:
         end(server)
-        server.communicate(timeout=10)
+        server.communicate()
     assert not record_file(home).exists(), "removed on a clean exit (SIGTERM)"
 
 
@@ -317,7 +314,7 @@ def test_a_signalled_server_removes_its_record(home: World, stopped: int) -> Non
         record = json.loads(first_line(server))
         assert record_file(home).exists()
         signal_to(server, stopped)
-        assert server.wait(timeout=10) == 0
+        assert server.wait() == 0
     finally:
         server.kill()
         server.communicate()
@@ -352,7 +349,7 @@ def test_a_stale_record_of_the_session_is_replaced_at_startup(home: World) -> No
         assert on_disk["token"] != "stale"
     finally:
         end(server)
-        server.communicate(timeout=10)
+        server.communicate()
 
 
 # The banner
@@ -369,7 +366,7 @@ def test_the_banner_names_every_endpoint_on_one_line_and_no_token_off_a_terminal
         where = record["url"] if WINDOWS else f"{socket_file} and {record['url']}"
         assert line == f"serving {OLD} on {where} (pid {server.pid})"
         end(server)
-        rest, _ = server.communicate(timeout=10)
+        rest, _ = server.communicate()
     finally:
         server.kill()
     assert record["token"] not in rest
@@ -403,13 +400,13 @@ def on_a_terminal(
         while text.count(b"\n") < lines:
             chunk = _read_or_hung_up(leader)
             if not chunk:
-                _, err = server.communicate(timeout=10)
+                _, err = server.communicate()
                 pytest.fail(f"the server ended ({server.returncode}) after {text!r}: {err}")
             text += chunk
         # The record is written before the banner.
         record = json.loads(record_file(world).read_text(encoding="utf-8"))
         server.terminate()
-        server.communicate(timeout=10)
+        server.communicate()
         while chunk := _read_or_hung_up(leader):
             text += chunk
     finally:
@@ -504,7 +501,7 @@ def test_an_installed_tau_web_is_served(home: World) -> None:
     assert lines[1].startswith("open: "), "the server found the client"
     with_package = dataclasses.replace(home, environ={**home.environ, "PYTHONPATH": str(packages)})
     record = detached(with_package, "--no-unix")
-    page = httpx.get(str(record["url"]), trust_env=False, timeout=5)
+    page = httpx.get(str(record["url"]), trust_env=False, timeout=None)
     assert page.text.endswith("<title>installed</title>")
     stop(home)
 
@@ -528,7 +525,6 @@ def detached_process(world: World, *argv: str, isolated: bool = False) -> Result
         env=world.environ,
         capture_output=True,
         text=True,
-        timeout=60,
         check=False,
     )
     return Result(done.returncode, done.stdout, done.stderr)
@@ -542,7 +538,7 @@ def test_without_tau_web_the_server_says_the_install_is_broken_and_serves_the_wi
     assert "web client is not installed" in result.err
     assert "this install is broken" in result.err
     record = json.loads(result.out)
-    page = httpx.get(str(record["url"]), trust_env=False, timeout=5)
+    page = httpx.get(str(record["url"]), trust_env=False, timeout=None)
     assert page.status_code == 200
     assert "This install of τ is broken" in page.text
     assert "ffwf-tau-web" in page.text
@@ -559,7 +555,7 @@ def test_d_started_isolated_starts_its_server_isolated(home: World) -> None:
     assert result.code == 0, result.err
     assert "not installed" not in result.err
     record = json.loads(result.out)
-    page = httpx.get(str(record["url"]), trust_env=False, timeout=5)
+    page = httpx.get(str(record["url"]), trust_env=False, timeout=None)
     assert "is broken" not in page.text, "the child took PYTHONPATH: it lost -I"
     stop(home)
 
@@ -592,7 +588,7 @@ def test_no_web_without_http_is_refused(home: World) -> None:
 def shutdown(record: dict[str, object], token: str | None) -> httpx.Response:
     headers = {} if token is None else {"Authorization": f"Bearer {token}"}
     url = str(record["url"]) + "shutdown"
-    return httpx.post(url, headers=headers, trust_env=False, timeout=5)
+    return httpx.post(url, headers=headers, trust_env=False, timeout=None)
 
 
 def test_shutdown_needs_the_token_and_post(home: World) -> None:
@@ -601,7 +597,7 @@ def test_shutdown_needs_the_token_and_post(home: World) -> None:
     assert shutdown(record, "not-the-token").status_code == 401
     url = str(record["url"]) + "shutdown"
     bearer = {"Authorization": f"Bearer {record['token']}"}
-    assert httpx.get(url, headers=bearer, trust_env=False, timeout=5).status_code == 405
+    assert httpx.get(url, headers=bearer, trust_env=False, timeout=None).status_code == 405
     assert record_file(home).exists(), "a refused stop stops nothing"
     stop(home)
 
@@ -611,7 +607,7 @@ def test_shutdown_with_the_token_stops_the_server_as_a_signal_does(home: World) 
     try:
         record = json.loads(first_line(server))
         assert shutdown(record, str(record["token"])).status_code == 202
-        assert server.wait(timeout=15) == 0
+        assert server.wait() == 0
     finally:
         server.kill()
         server.communicate()

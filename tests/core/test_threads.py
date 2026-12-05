@@ -88,7 +88,6 @@ def test_exiting_while_bash_streams_progress_ends_cleanly() -> None:
             [sys.executable, "-I", "-c", EXIT_WHILE_STREAMING],
             capture_output=True,
             text=True,
-            timeout=60,
             check=False,
         )
         assert (done.returncode, done.stderr) == (0, "")
@@ -161,7 +160,7 @@ def test_threads_drive_one_cursor_without_deadlock_or_corruption(
 
     with ThreadPoolExecutor(max_workers=THREADS) as pool:
         for done in [pool.submit(hammer, seed) for seed in range(THREADS)]:
-            done.result(timeout=120)
+            done.result()
     rest(session, cursor)
     assert not session.cursor(cursor).busy
     nodes = len(session.tree)
@@ -216,7 +215,6 @@ def test_stopping_traces_while_other_threads_span_does_not_freeze() -> None:
         [sys.executable, "-I", "-c", TRACE_WHILE_SPANNING],
         capture_output=True,
         text=True,
-        timeout=120,
         check=False,
     )
     assert (done.returncode, done.stderr) == (0, "")

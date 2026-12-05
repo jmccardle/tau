@@ -53,8 +53,9 @@ class HttpLine:
     @classmethod
     async def open(cls, url: str, token: str) -> Self:
         """Open a stream at `url` (the edge's root) with `token`. `ConnectionRefusedError` if
-        nothing listens there, `PermissionError` if the edge refuses the token, `TimeoutError` if
-        it does not answer in `CONNECT_SECONDS`, `OSError` for anything else."""
+        nothing listens there, `ConnectionResetError` if it closes the connection before it
+        answers (it is closing), `PermissionError` if the edge refuses the token, `TimeoutError`
+        if it does not answer in `CONNECT_SECONDS`, `OSError` for anything else."""
         http = httpx.AsyncClient(
             base_url=url,
             headers={"Authorization": f"Bearer {token}"},
@@ -77,8 +78,8 @@ class HttpLine:
         async for kind, data in self._events():
             if kind == "connection":
                 return data
-            break
-        raise OSError("the server's stream did not begin with its connection id")
+            raise OSError("the server's stream did not begin with its connection id")
+        raise ConnectionResetError("the server's stream ended before its connection id")
 
     async def _events(self) -> AsyncIterator[tuple[str, str]]:
         """Each event the stream carries, as (its type, its data); comments are skipped."""
@@ -147,6 +148,8 @@ async def _opened(http: httpx.AsyncClient, url: str) -> httpx.Response:
         response = await http.send(http.build_request("GET", "stream"), stream=True)
     except httpx.ConnectError as e:
         raise ConnectionRefusedError(f"nothing answers at {url}: {e}") from e
+    except httpx.NetworkError as e:  # it took the connection and dropped it: it is closing
+        raise ConnectionResetError(f"{url} closed the connection before it answered") from e
     except httpx.TimeoutException as e:
         raise TimeoutError(f"{url} did not answer in {CONNECT_SECONDS:g} s") from e
     except httpx.HTTPError as e:

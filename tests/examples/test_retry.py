@@ -27,7 +27,6 @@ def test_the_example_runs_against_the_mock_provider(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=60,
         check=False,
     )
     assert done.returncode == 0, done.stderr

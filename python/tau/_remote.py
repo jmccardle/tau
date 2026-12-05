@@ -23,7 +23,7 @@ from os import PathLike
 from typing import Final, Self, cast
 
 from websockets.asyncio.client import ClientConnection, unix_connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
 from tau._client import Client
 from tau._core import Node
@@ -44,6 +44,9 @@ from tau._protocol import (
 from tau._remote_http import HttpLine
 from tau._values import Form, Json
 from tau.commandline import Completion, Parsed
+
+_UNAVAILABLE: Final = 503
+"""What a WebSocket server answers a handshake it is closing during."""
 
 LOST_SECONDS: Final = 5.0
 """How long a call that found the connection closed waits for the stream to say why."""
@@ -93,16 +96,18 @@ class _Channel:
     async def connect(cls, socket: str | PathLike[str], client: str, *, buffer: int = 256) -> Self:
         """Dial the server at `socket` as `client` with an event stream of `buffer`, and say
         `hello`. The snapshot is queued before this returns. `ProtocolMismatch` if the server
-        speaks another protocol, `OSError` if nothing answers at `socket` (or, on Windows,
-        always: see `require_unix_sockets`)."""
+        speaks another protocol; `OSError` if nothing answers at `socket` (or, on Windows,
+        always: see `require_unix_sockets`): a `ConnectionError` if the server refused the
+        connection or closed it before it answered, as one that is closing does."""
         require_unix_sockets("connecting to `tau serve`")
-        return await cls._greet(await unix_connect(socket, max_size=None), client, buffer)
+        return await cls._greet(await _dialed(socket), client, buffer)
 
     @classmethod
     async def connect_http(cls, url: str, token: str, client: str, *, buffer: int = 256) -> Self:
         """`connect`, to the HTTP edge at `url` (`http://HOST:PORT/`) with its bearer `token`.
-        `ConnectionRefusedError` if nothing listens there, `PermissionError` if the edge refuses
-        the token or this client's origin."""
+        `ConnectionRefusedError` if nothing listens there, `ConnectionResetError` if the edge
+        closes the connection before it answers (it is closing), `PermissionError` if the edge
+        refuses the token or this client's origin."""
         return await cls._greet(await HttpLine.open(url, token), client, buffer)
 
     @classmethod
@@ -275,6 +280,25 @@ class _RemoteTreeReads(_Channel):
 
     async def image(self, sha256: str) -> str:
         return cast("str", await self.call("image", sha256=sha256))
+
+
+async def _dialed(socket: str | PathLike[str]) -> ClientConnection:
+    """The WebSocket connection to `socket`. A server that drops the connection before its
+    handshake's response (its listener closed with the connection queued) or answers it 503 (it
+    closed during the handshake) is going away: `ConnectionResetError` and `ConnectionRefusedError`,
+    not the handshake's own errors, which say the peer is no server."""
+    try:
+        return await unix_connect(socket, max_size=None)
+    except InvalidMessage as e:
+        if isinstance(e.__cause__, EOFError):
+            raise ConnectionResetError(
+                f"the server at {socket} closed the connection before it answered"
+            ) from e
+        raise
+    except InvalidStatus as e:
+        if e.response.status_code == _UNAVAILABLE:
+            raise ConnectionRefusedError(f"the server at {socket} is shutting down") from e
+        raise
 
 
 class RemoteClient(_RemoteTreeReads, Client):

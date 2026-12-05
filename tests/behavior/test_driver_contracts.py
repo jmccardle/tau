@@ -562,9 +562,9 @@ async def test_a_panic_in_the_pump_fails_the_driver_and_ends_the_streams(tmp_pat
     await h.send("go")
     clock.error = Panic("core panicked")  # the answer to the sample asks the clock
     with pytest.raises(ConnectionError, match="RuntimeError: Panic: core panicked"):
-        await asyncio.wait_for(h.driver.rest(h.cursor), 1)
+        await h.driver.rest(h.cursor)
     with pytest.raises(ConnectionError, match=r"^RuntimeError: Panic: core panicked$"):
-        await asyncio.wait_for(read_all(stream), 1)  # what was buffered, then the failure
+        await read_all(stream)  # what was buffered, then the failure
     with pytest.raises(ConnectionError, match="Panic"):
         await h.step()
     await h.driver.stop()
@@ -607,7 +607,7 @@ async def test_a_later_error_does_not_replace_the_one_that_killed_the_driver(
     await h.settle()
     gate.release()
     with pytest.raises(ConnectionError, match="the root cause"):
-        await asyncio.wait_for(h.driver.rest(h.cursor), 1)
+        await h.driver.rest(h.cursor)
     await h.driver.stop()
     h.session.close()
 

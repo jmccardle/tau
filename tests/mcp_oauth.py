@@ -280,7 +280,7 @@ class OAuthMcp(HttpMcp):
         if refreshing and self._hold:
             self._hold = False
             self.holding.set()
-            self._released.wait(10)
+            self._released.wait()
         problem, scope = self._grant(form, self._client(request, form))
         if problem is None:
             self._json(request, 200, self._issue(scope))

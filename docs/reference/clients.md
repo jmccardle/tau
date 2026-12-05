@@ -518,8 +518,9 @@ async def connect(cls, socket: str | PathLike[str], client: str, *, buffer: int 
 
 Dial the server at `socket` as `client` with an event stream of `buffer`, and say
 `hello`. The snapshot is queued before this returns. `ProtocolMismatch` if the server
-speaks another protocol, `OSError` if nothing answers at `socket` (or, on Windows,
-always: see `require_unix_sockets`).
+speaks another protocol; `OSError` if nothing answers at `socket` (or, on Windows,
+always: see `require_unix_sockets`): a `ConnectionError` if the server refused the
+connection or closed it before it answered, as one that is closing does.
 
 ### RemoteClient.connect_http
 
@@ -529,8 +530,9 @@ async def connect_http(cls, url: str, token: str, client: str, *, buffer: int = 
 ```
 
 `connect`, to the HTTP edge at `url` (`http://HOST:PORT/`) with its bearer `token`.
-`ConnectionRefusedError` if nothing listens there, `PermissionError` if the edge refuses
-the token or this client's origin.
+`ConnectionRefusedError` if nothing listens there, `ConnectionResetError` if the edge
+closes the connection before it answers (it is closing), `PermissionError` if the edge
+refuses the token or this client's origin.
 
 ### RemoteClient.__aiter__
 

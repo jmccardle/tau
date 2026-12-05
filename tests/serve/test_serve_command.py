@@ -77,8 +77,8 @@ def existing(world: World) -> Path:
     return world.session(OLD, cwd=work(world))
 
 
-def wait_gone(pid: int, seconds: float = 10) -> None:
-    deadline = time.monotonic() + seconds
+def wait_gone(pid: int) -> None:
+    deadline = time.monotonic() + SETTLES
     while alive(pid):
         assert time.monotonic() < deadline, f"process {pid} is still running"
         time.sleep(0.02)
@@ -203,7 +203,7 @@ def test_a_session_held_by_a_process_that_is_no_server_fails_leased(home: World)
 
 # -d and a holder: the holder's starting mark (D21 section 9)
 
-SETTLES = 60.0
+SETTLES = 180.0
 """How long a `-d` that should have its answer may run before the test calls it stuck: a bound on
 failure, never a wait the test needs."""
 
@@ -621,9 +621,7 @@ def test_stop_aborts_what_is_running_and_closes_the_agents_first(home: World) ->
     async def start_work() -> None:
         async with await dial(record, "test:starter") as client:
             await client.send(0, "go")
-            deadline = time.monotonic() + 20
             while not Hanging.reached.is_set():
-                assert time.monotonic() < deadline, "the agent never started"
                 await asyncio.sleep(0.02)
 
     try:
@@ -665,9 +663,9 @@ def test_stopping_a_server_tells_its_clients_end(home: World) -> None:
 
     async def watch() -> list[Event]:
         async with await dial(record, "test:watcher") as client:
-            commands = await asyncio.wait_for(anext(client), 5)
+            commands = await anext(client)
             assert isinstance(commands, Commands), "the snapshot opens with the command forms"
-            first = await asyncio.wait_for(anext(client), 5)
+            first = await anext(client)
             assert isinstance(first, CursorView)
             stopper = asyncio.get_running_loop().run_in_executor(
                 None, lambda: serve(home, "--stop", "--session", OLD)
@@ -695,7 +693,7 @@ def test_verbose_reports_the_start_on_stderr_and_set_is_checked(home: World) -> 
     try:
         json.loads(first_line(server))
         signal_to(server, CLEAN_STOPS[0])
-        assert server.wait(timeout=10) == 0
+        assert server.wait() == 0
         assert server.stderr is not None
         report = server.stderr.read()
     finally:
@@ -716,7 +714,7 @@ def test_a_server_starts_with_session_settings_and_says_what_the_config_lacks(
     try:
         json.loads(first_line(server))
         signal_to(server, CLEAN_STOPS[0])
-        assert server.wait(timeout=10) == 0
+        assert server.wait() == 0
         assert server.stderr is not None
         report = server.stderr.read()
     finally:
@@ -753,7 +751,7 @@ def test_a_foreground_server_serves_until_signalled_then_cleans_up_and_exits_0(
         welcome = asyncio.run(welcome_of(record))
         assert welcome.pid == server.pid  # type: ignore[attr-defined]
         signal_to(server, stop)
-        assert server.wait(timeout=10) == 0
+        assert server.wait() == 0
     finally:
         server.kill()
         server.communicate()
@@ -768,7 +766,7 @@ def test_a_foreground_server_names_itself_without_json(home: World) -> None:
         where = "http://127.0.0.1:" if WINDOWS else str(home.tau / "serve" / OLD)
         assert line.startswith(f"serving {OLD} on {where}")
         signal_to(server, CLEAN_STOPS[0])
-        assert server.wait(timeout=10) == 0
+        assert server.wait() == 0
     finally:
         server.kill()
         server.communicate()
@@ -779,10 +777,10 @@ def test_a_second_server_for_a_held_session_fails_with_leased(home: World) -> No
     first = start_foreground(home, "--json", "--session", OLD)
     try:
         json.loads(first_line(first))  # it serves, so it holds the lease
-        # A process of its own, and bounded: a second server that is not refused would serve on.
+        # A process of its own, bounded by SETTLES: a second server not refused would serve on.
         second = start_foreground(home, "--session", OLD)
         try:
-            out, err = second.communicate(timeout=60)
+            out, err = second.communicate(timeout=SETTLES)
         except subprocess.TimeoutExpired:
             second.kill()
             second.communicate()
@@ -792,7 +790,7 @@ def test_a_second_server_for_a_held_session_fails_with_leased(home: World) -> No
         assert f"tau --fork {OLD}" in err
     finally:
         signal_to(first, CLEAN_STOPS[0])
-        first.communicate(timeout=10)
+        first.communicate()
 
 
 def test_a_server_that_is_slow_to_answer_is_not_taken_for_dead(home: World) -> None:

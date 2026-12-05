@@ -159,7 +159,7 @@ def test_a_stdin_that_stays_open_and_silent_is_given_up_on_with_a_message(
     assert process.stdin is not None  # held open: never written to, never closed
     try:
         started = time.monotonic()
-        process.wait(timeout=60)
+        process.wait()
         waited = time.monotonic() - started
         assert process.stdout is not None
         assert process.stderr is not None

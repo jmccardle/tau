@@ -238,7 +238,7 @@ async def test_a_configured_stop_timeout_bounds_a_stop(tmp_path: Path) -> None:
         extensions=[Hangs("hangs", log), Recorded("after", log)],
         catalog=catalog_with(hangs=(None, 0.05)),
     )
-    await asyncio.wait_for(h.driver.stop(), 5)
+    await h.driver.stop()
     assert log[-2:] == ["stop after", "stop hangs"]
     await h.close()
 

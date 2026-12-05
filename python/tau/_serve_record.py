@@ -276,32 +276,38 @@ async def _probe_http(record: ServeRecord, bound: float | None) -> Welcome | Non
         async with asyncio.timeout(bound):
             async with await dial(record, "tau:probe") as client:
                 return client.welcome
-    except ConnectionRefusedError:
+    except ConnectionError:
         return None
     except (OSError, TimeoutError) as e:
-        raise ServeFailed(
-            f"the server at {record.url} did not answer hello ({type(e).__name__}: {e}); "
-            "it may be busy, so its record is kept"
-        ) from e
+        raise _unanswered(f"{record.url}", e) from e
 
 
 async def probe(socket: str, bound: float | None = PROBE_SECONDS) -> Welcome | None:
-    """What a server at `socket` answers `hello` with, or `None` if there is none: the socket
-    file is missing or nobody is listening on it (a crash left it). Anything else is not proof of
-    death and is a `ServeFailed`: a server that does not answer in `bound` seconds (it may be
-    busy; `None` waits as long as the connection lasts), a peer that is no server.
-    `ProtocolMismatch` if a server answers that speaks another protocol."""
+    """What a server at `socket` answers `hello` with, or `None` if none does: the socket file is
+    missing, nobody is listening on it (a crash left it), or the server refused or closed the
+    connection before it answered (it is closing: its listener closed with the connection
+    queued, or the connection was cut). Anything else is not proof that no server is there and
+    is a `ServeFailed`: a server that does not answer in `bound` seconds (it may be busy; `None`
+    waits as long as the connection lasts), a peer that is no server. `ProtocolMismatch` if a
+    server answers that speaks another protocol."""
     try:
         async with asyncio.timeout(bound):
             async with await RemoteClient.connect(socket, "tau:probe") as client:
                 return client.welcome
-    except (FileNotFoundError, ConnectionRefusedError):
+    except (FileNotFoundError, ConnectionError):
         return None
     except (OSError, TimeoutError, WebSocketException) as e:
-        raise ServeFailed(
-            f"the server at {socket} did not answer hello ({type(e).__name__}: {e}); "
-            "it may be busy, so its record is kept"
-        ) from e
+        raise _unanswered(socket, e) from e
+
+
+def _unanswered(where: str, error: BaseException) -> ServeFailed:
+    """The failure of a probe that neither got an answer nor found the server gone: only one
+    that ran out of time may be a busy server."""
+    said = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    busy = "it may be busy, so " if isinstance(error, TimeoutError) else ""
+    return ServeFailed(
+        f"the server at {where} did not answer hello ({said}); {busy}its record is kept"
+    )
 
 
 def alive(pid: int) -> bool:

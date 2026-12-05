@@ -103,7 +103,7 @@ async def test_n_cursors_sample_at_once_and_the_main_cursor_goes_to_the_best_lea
     assert gate.held == 3, "all three samples are in flight together"
     assert [h.session.cursor(c).busy for c in h.session.cursors()] == [True] * 4
     gate.release()
-    result = await asyncio.wait_for(running, 5)
+    result = await running
     await h.settle()
     assert texts(h) == {
         "ans A": 0.2,
@@ -187,7 +187,7 @@ async def test_a_frontend_sees_cursors_scores_and_progress(tmp_path: Path) -> No
         TextDelta("ans B"),
     ]
     gate.release()
-    await asyncio.wait_for(running, 5)
+    await running
     await h.settle()
     await tui.close()
     await listener
@@ -285,7 +285,7 @@ async def test_a_frontend_aborts_one_branch_and_the_search_goes_on_without_it(
     await until(lambda: gate.held == 3)
     await h.abort(2)  # the middle branch: "ans B" was its sample
     gate.release()
-    result = await asyncio.wait_for(running, 5)
+    result = await running
     assert result is not None
     assert texts(h) == {"ans A": 0.3, "ans C": 0.8}
     assert result.endswith("4 samples, 0 tokens")
@@ -353,7 +353,7 @@ async def test_the_person_steers_between_rounds_with_a_question(tmp_path: Path) 
     assert question.text.startswith("round 1: [0.2, 0.9, 0.5], 6/12 samples. Expand #")
     assert question.schema.get("enum") == ["yes", "no"]
     await h.respond("no")
-    result = await asyncio.wait_for(running, 5)
+    result = await running
     assert result is not None
     assert result.endswith("6 samples, 0 tokens")
     assert (

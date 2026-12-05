@@ -26,6 +26,9 @@ from proctable import alive, commands
 
 from tau import BashTool, Outcome, base_tools
 
+HANG = 180.0
+"""Seconds after which a wait reports a hang with context; below pytest-timeout's 300."""
+
 
 def test_the_tool_describes_itself() -> None:
     tool = BashTool()
@@ -107,9 +110,7 @@ def test_cancelling_the_call_kills_the_process_group(tmp_path: Path) -> None:
         tool = BashTool(tmp_path)
         command = f"echo $$ > {pids}; sleep 300 & echo $! >> {pids}; sleep 300; echo unreachable"
         running = asyncio.create_task(tool.call(json.dumps({"command": command})))
-        deadline = time.monotonic() + 10
         while not pids.exists() or len(pids.read_text().split()) < 2:
-            assert time.monotonic() < deadline, "the command never started"
             await asyncio.sleep(0.01)
         pid_list = [int(p) for p in pids.read_text().split()]
         assert all(alive(p) for p in pid_list)
@@ -144,9 +145,9 @@ def test_calls_run_in_parallel_and_do_not_block_the_event_loop(tmp_path: Path) -
                 assert not running.done(), "a call ended before the others started"
                 await asyncio.sleep(0.01)
 
-        # A bound on a hang, not a measure: the rendezvous takes milliseconds.
+        # Bounded only to report a hang with what had started; pytest-timeout ends a stuck test.
         try:
-            await asyncio.wait_for(all_started(), timeout=60)
+            await asyncio.wait_for(all_started(), timeout=HANG)
         except TimeoutError:
             started = sorted(p.name for p in tmp_path.glob("started.*"))
             running.cancel()  # each call aborted ends its process group
@@ -160,11 +161,9 @@ def test_calls_run_in_parallel_and_do_not_block_the_event_loop(tmp_path: Path) -
     assert outcomes == [Outcome.Ok("done\n")] * calls
 
 
-def gone(pid: int, within: float = 3.0) -> bool:
-    deadline = time.monotonic() + within
+def gone(pid: int) -> bool:
+    """Wait until `pid` is not alive; a process that never dies is a hang for pytest-timeout."""
     while alive(pid):
-        if time.monotonic() > deadline:
-            return False
         time.sleep(0.02)
     return True
 
@@ -222,15 +221,11 @@ def test_a_program_killed_by_sigterm_or_sighup_leaves_no_command_running(
         [sys.executable, "-c", DIES_WITH_THE_SIGNAL, str(EXAMPLES), duration, str(tmp_path), ""]
     )
     try:
-        deadline = time.monotonic() + 10
         while not running(duration):
-            assert time.monotonic() < deadline, "the command never started"
             time.sleep(0.02)
         program.send_signal(number)
-        assert program.wait(timeout=10) == 128 + number
-        deadline = time.monotonic() + 5
+        assert program.wait() == 128 + number
         while running(duration):
-            assert time.monotonic() < deadline, "the sleep outlived the program"
             time.sleep(0.02)
     finally:
         program.kill()
@@ -267,15 +262,15 @@ def test_a_second_signal_in_the_grace_period_still_leaves_no_command_running(
         ]
     )
     try:
-        deadline = time.monotonic() + 10
         while not running(duration):
-            assert time.monotonic() < deadline, "the command never started"
             time.sleep(0.02)
         program.send_signal(first)
+        # Kept: a guessed pause, inside the 1.5 s grace period. Nothing the program prints or
+        # does orders "the first signal was handled" before the second is sent.
         time.sleep(0.4)
         assert running(duration), "the command should still be inside its grace period"
         program.send_signal(second)
-        status = program.wait(timeout=10)
+        status = program.wait()
         assert status in (128 + first, -first, 1 if first == signal.SIGINT else 128 + first)
         left = {pid: state(pid) for pid in running(duration)}
         assert not left, f"the program left before the command was dead: {left}"

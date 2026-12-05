@@ -195,8 +195,7 @@ def test_a_record_whose_server_is_dead_is_stale_and_the_session_opens_here(home:
     pid = serving(home)["pid"]
     assert isinstance(pid, int)
     kill(pid)
-    deadline = time.monotonic() + 10
-    while alive(pid) and time.monotonic() < deadline:
+    while alive(pid):
         time.sleep(0.02)
     result = p(home, "--session", OLD, "hello")
     assert result.code == 0, result.err
@@ -243,7 +242,7 @@ def test_a_question_on_another_cursor_is_left_to_the_servers_other_clients(home:
             asking = asyncio.create_task(person.run(other, "ask", {}))
             question = None
             while question is None:
-                event = await asyncio.wait_for(anext(person), 5)
+                event = await anext(person)
                 if isinstance(event, CursorView) and event.cursor == other and event.questions:
                     question = event.questions[0]
             result = await asyncio.to_thread(
@@ -272,7 +271,7 @@ async def answering(person: RemoteClient, cursor: int) -> None:
     """Read `person`'s events until `cursor` is busy: -p has attached and sent, and the slow model
     is answering it. (However long -p took to start, which a fixed wait can only guess.)"""
     while True:
-        event = await asyncio.wait_for(anext(person), 60)
+        event = await anext(person)
         if isinstance(event, CursorView) and event.cursor == cursor and event.busy:
             return
 
@@ -294,7 +293,7 @@ def test_a_cursor_another_client_opens_after_p_attached_is_still_left_to_it(home
             asking = asyncio.create_task(person.run(other, "ask", {}))
             question = None
             while question is None:
-                event = await asyncio.wait_for(anext(person), 5)
+                event = await anext(person)
                 if isinstance(event, CursorView) and event.cursor == other and event.questions:
                     question = event.questions[0]
             result = await running
@@ -380,13 +379,13 @@ class Person:
         self.cursor = 0 if shared else await self.client.open(first[0].at)
         await self.client.send(self.cursor, "person says")
         while self.question < 0:
-            event = await asyncio.wait_for(anext(self.client), 10)
+            event = await anext(self.client)
             if isinstance(event, CursorView) and event.cursor == self.cursor and event.questions:
                 self.question = event.questions[0].id
 
     async def rested(self) -> CursorView:
         while True:
-            event = await asyncio.wait_for(anext(self.client), 10)
+            event = await anext(self.client)
             if isinstance(event, CursorView) and event.cursor == self.cursor and not event.busy:
                 return event
 

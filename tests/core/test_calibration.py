@@ -159,7 +159,7 @@ def test_two_processes_updating_one_record_lose_nothing(tmp_path: Path) -> None:
         for w in range(3)
     ]
     for worker in workers:
-        assert worker.wait(timeout=120) == 0
+        assert worker.wait() == 0
     record = CalibrationStore(tmp_path).read(NAME)
     assert record is not None
     assert (record.observations, record.spans) == (3 * each, 3 * each)

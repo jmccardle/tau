@@ -29,6 +29,8 @@ from proctable import commands, group_of, members, shown
 from ptykit import Screen
 from world import World
 
+# A wait that should report a hang with context gives up after this long.
+HANG = 180.0
 SERVER = Path(__file__).resolve().parents[1] / "mcp_server.py"
 CONFIG = {
     "default_model": "m",
@@ -69,9 +71,7 @@ class Rig:
     def wait(self, *, hook: bool) -> None:
         """Until the MCP server's child runs (and with `hook`, both of the hook command's
         `sleep`s): their groups."""
-        deadline = time.monotonic() + 30
         while (groups := self.running(hook=hook)) is None:
-            assert time.monotonic() < deadline, "the MCP server's child or the hook never ran"
             time.sleep(0.05)
         self.groups = groups
 
@@ -98,9 +98,10 @@ class Rig:
         sleeping = [p for p in members(leader) if argv.get(p) == ["sleep", "7772"]]
         return [group, leader] if len(sleeping) == 2 else None
 
-    def survivors(self, seconds: float = 10) -> list[int]:
-        """What is left in the groups after `seconds` at most (an orphan is reaped by init)."""
-        deadline = time.monotonic() + seconds
+    def survivors(self) -> list[int]:
+        """What is left in the groups once they empty (an orphan is reaped by init), or after
+        `HANG` seconds, so that a failure names what stayed."""
+        deadline = time.monotonic() + HANG
         while (left := [p for g in self.groups for p in members(g)]) and (
             time.monotonic() < deadline
         ):
@@ -136,7 +137,7 @@ def _print(rig: Rig) -> subprocess.Popen[bytes]:
 
 def _ended(process: subprocess.Popen[bytes]) -> tuple[int, str]:
     try:
-        _, err = process.communicate(timeout=30)
+        _, err = process.communicate()
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
@@ -212,7 +213,7 @@ def test_the_tui_ends_its_extensions_processes_when_its_terminal_closes(rig: Rig
     screen = _screen(rig)
     os.close(screen.fd)
     try:
-        code = screen.process.wait(timeout=30)
+        code = screen.process.wait()
         # The TUI draws on its standard error, which is this terminal: once it is closed there is
         # nowhere to read what the TUI said as it ended. What it drew before is the clue left.
         assert code == 128 + signal.SIGHUP, (
@@ -280,7 +281,7 @@ def _what_a_closed_terminal_says() -> str:
         first = lines.readline()
         os.close(master)
         said = lines.readline() if first == "ready\n" else first
-    probe.wait(timeout=60)
+    probe.wait()
     return f"a closed terminal, as its session leader sees it here: {said.strip()}"
 
 
@@ -304,7 +305,7 @@ def test_the_tui_under_a_shell_ends_as_on_sighup_when_its_terminal_closes(rig: R
     try:
         os.close(screen.fd)
         try:
-            screen.process.wait(timeout=30)  # a bound for the failure; the pass is at once
+            screen.process.wait(timeout=HANG)  # a bound that reports the failure with context
         except subprocess.TimeoutExpired:
             argv = commands()
             left = [f"{shown(p)} {' '.join(argv.get(p, []))}" for p in members(screen.pid)]

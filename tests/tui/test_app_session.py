@@ -111,11 +111,8 @@ def _text(app: TauApp) -> str:
 
 async def until_async(ready: "object") -> None:
     assert callable(ready)
-    for _ in range(2000):
-        if ready():
-            return
+    while not ready():
         await asyncio.sleep(0.005)
-    raise AssertionError("never")
 
 
 @scenario

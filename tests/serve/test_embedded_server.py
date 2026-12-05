@@ -36,6 +36,9 @@ import argparse
 import asyncio
 import json
 import os
+import select
+import socket
+import stat
 import sys
 from pathlib import Path
 
@@ -43,20 +46,36 @@ from tau import start_session
 from tau.cli import extension_flags, session_flags
 
 
+def listener(path: Path) -> int:  # this process's descriptor that listens on `path`
+    for name in os.listdir("/dev/fd"):
+        try:
+            if not stat.S_ISSOCK(os.fstat(int(name)).st_mode):
+                continue
+        except OSError:  # the descriptor that listed /dev/fd, closed since
+            continue
+        with socket.socket(fileno=os.dup(int(name))) as peek:
+            if (
+                peek.family == socket.AF_UNIX
+                and peek.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+                and peek.getsockname() == str(path)
+            ):
+                return int(name)
+    raise LookupError(f"nothing of mine listens on {path}")
+
+
 async def main() -> None:
     home, work = Path(sys.argv[1]), Path(sys.argv[2])
     args = argparse.ArgumentParser(parents=[extension_flags(), session_flags()]).parse_args([])
     os.chdir(work)
     started = await start_session(args, environ={"HOME": str(home)}, cwd=work)
-    slow = os.environ.get("SLOW_RELEASE")
-    if slow:  # a session that takes its time to let go, to hold the window open
+    if os.environ.get("HELD_RELEASE"):  # the session is let go when stdin says so, or ends
         stop = started.stop
 
-        async def slowly() -> None:
-            await asyncio.sleep(float(slow))
+        async def held() -> None:
+            await asyncio.to_thread(sys.stdin.readline)
             await stop()
 
-        started.stop = slowly
+        started.stop = held
     server = await started.serve()
     print(started.directory.name, flush=True)
     closing = None
@@ -68,6 +87,12 @@ async def main() -> None:
             closing = asyncio.ensure_future(server.close())
             print("closing", flush=True)
             break
+        elif command.strip() == "close when a client connects":
+            # The loop is held here, so the connection waits unaccepted until close drops it.
+            fd = listener(server.path)
+            print("waiting", flush=True)
+            select.select([fd], [], [])
+            break  # to the await below, which closes the listener before the loop runs again
     await (closing or server.close())
 
 
@@ -170,21 +195,38 @@ def test_closing_the_host_removes_the_record_and_frees_the_session(home: World, 
     assert (after.code, after.out, after.err) == (0, "mock: two\n", "")
 
 
-@pytest.mark.parametrize("host", [{"SLOW_RELEASE": "2"}], indirect=True)
+@pytest.mark.parametrize("host", [{"HELD_RELEASE": "1"}], indirect=True)
 def test_a_client_while_the_host_closes_is_told_it_is_stopping(home: World, host: Host) -> None:
     work = home.home / "work"
     assert tau(home, "-p", "-c", "kept", cwd=work).code == 0  # a session in use is kept
     assert host.say("close") == "closing"
-    deadline = time.monotonic() + 15
-    seen = []
-    while host.process.poll() is None and time.monotonic() < deadline:
+    deadline = time.monotonic() + 15  # a bound on a failure only: the session is held till told
+    seen = [tau(home, "-p", "-c", "hi", cwd=work)]
+    while "is stopping; try again" not in seen[-1].err and time.monotonic() < deadline:
         seen.append(tau(home, "-p", "-c", "hi", cwd=work))
-    host.finish()
-    assert seen, "the host outlived the close, which holds the session for two seconds"
-    assert any("is stopping; try again" in r.err for r in seen), [r.err for r in seen]
+    host.finish()  # its stdin ends: the session is let go
+    assert "is stopping; try again" in seen[-1].err, [r.err for r in seen]
+    assert seen[-1].code == 1
     for result in seen:
         assert "stream ended" not in result.err, result.err
         assert result.code == 0 or "stopping" in result.err, result.err
+    assert record_file(home, host).exists() is False
+
+
+@pytest.mark.parametrize("host", [{"HELD_RELEASE": "1"}], indirect=True)
+def test_a_client_the_closing_host_drops_unanswered_is_told_it_is_stopping(
+    home: World, host: Host
+) -> None:
+    """The client connects while the host's loop is held, and the host's close then closes the
+    listener with the connection queued, unanswered: it is dropped. That is the server going away,
+    not a busy one."""
+    work = home.home / "work"
+    assert tau(home, "-p", "-c", "kept", cwd=work).code == 0
+    assert host.say("close when a client connects") == "waiting"
+    result = tau(home, "-p", "-c", "hi", cwd=work)
+    host.finish()
+    assert (result.code, result.out) == (1, ""), result.err
+    assert "is stopping; try again" in result.err, result.err
     assert record_file(home, host).exists() is False
 
 

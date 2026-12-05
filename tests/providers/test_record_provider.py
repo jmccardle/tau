@@ -147,7 +147,6 @@ def script(*args: object, key: str | None = KEY) -> subprocess.CompletedProcess[
         env=env,
         capture_output=True,
         text=True,
-        timeout=120,
         check=False,
     )
 
@@ -439,7 +438,7 @@ def test_what_the_command_line_refuses(recorded: tuple[Path, Scripted], tmp_path
         env = {k: v for k, v in os.environ.items() if k != variable}
         unset = subprocess.run(
             [sys.executable, str(SCRIPT), family, "--model", MODEL, "--out", str(tmp_path)],
-            env=env, capture_output=True, text=True, timeout=120, check=False,
+            env=env, capture_output=True, text=True, check=False,
         )  # fmt: skip
         assert unset.returncode == 2
         assert variable in unset.stderr
@@ -525,7 +524,6 @@ def fit(fixtures: Path, out: Path) -> subprocess.CompletedProcess[str]:
         [sys.executable, str(FIT), "--fixtures", str(fixtures), "--out", str(out)],
         capture_output=True,
         text=True,
-        timeout=120,
         check=False,
     )
 

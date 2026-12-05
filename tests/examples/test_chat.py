@@ -260,7 +260,7 @@ def test_an_empty_answer_declines_whatever_the_question_asks_for(tmp_path: Path)
         await window.line("allow")
         await until(lambda: "? how many?" in screen.text)
         await window.line("")
-        await asyncio.wait_for(driver.rest(window.cursor), 5)
+        await driver.rest(window.cursor)
         results = [b for b in provider.walks[1] if isinstance(b, Body.Results)]
         assert "no number given" in str(results[0].outcomes)
         await driver.stop()
@@ -328,7 +328,7 @@ def test_an_answer_is_read_by_the_questions_schema_and_new_opens_a_cursor(
         await window.line("seven")
         assert "is not an integer" in screen.text, "a wrong answer is refused, the question stays"
         await window.line("new")
-        await asyncio.wait_for(driver.rest(window.cursor), 5)
+        await driver.rest(window.cursor)
         assert len(session.cursors()) == 2, "a new cursor was opened at the batch's node"
         await driver.stop()
         session.close()
@@ -385,7 +385,7 @@ def test_an_empty_line_with_no_question_does_nothing(tmp_path: Path) -> None:
         window, driver, session, screen = await start(tmp_path, provider, Typed())
         await window.line("")
         await window.line("   ")
-        await asyncio.wait_for(driver.rest(window.cursor), 5)  # a sent input would run a step
+        await driver.rest(window.cursor)  # a sent input would run a step
         assert provider.walks == []
         assert screen.text == ""
         await driver.stop()
@@ -433,7 +433,7 @@ def test_every_open_question_is_shown_and_a_line_answers_the_first(tmp_path: Pat
         assert "? second? [c/d]" in screen.text
         await window.line("a")
         await window.line("d")  # at once: the second line answers the second question
-        await asyncio.wait_for(window.finished(), 5)
+        await window.finished()
         assert "[ad]" in screen.text
         await driver.stop()
         session.close()

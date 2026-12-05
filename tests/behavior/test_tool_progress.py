@@ -41,22 +41,20 @@ def calling(*tool_calls: Part) -> FakeProvider:
 
 
 async def next_progress(stream: Client) -> ToolProgress:
-    """The next `ToolProgress` the stream delivers, within a few seconds."""
-    async with asyncio.timeout(5):
-        async for event in stream:
-            if isinstance(event, Live) and isinstance(event.delta, ToolProgress):
-                return event.delta
+    """The next `ToolProgress` the stream delivers."""
+    async for event in stream:
+        if isinstance(event, Live) and isinstance(event.delta, ToolProgress):
+            return event.delta
     raise AssertionError("the stream ended")
 
 
 async def next_results(stream: Client) -> Node:
-    """The next appended `Results` node the stream delivers, within a few seconds."""
-    async with asyncio.timeout(5):
-        async for event in stream:
-            if isinstance(event, Appended):
-                for node in event.nodes:
-                    if isinstance(node.body, Body.Results):
-                        return node
+    """The next appended `Results` node the stream delivers."""
+    async for event in stream:
+        if isinstance(event, Appended):
+            for node in event.nodes:
+                if isinstance(node.body, Body.Results):
+                    return node
     raise AssertionError("the stream ended")
 
 

@@ -100,7 +100,7 @@ async def test_live_deltas_are_heard_as_they_arrive_and_the_reply_is_appended_af
     await h.settle()  # parked at the gate with every delta streamed
     arrived: list[Event] = []
     while len(lives(arrived)) < len(DELTAS):
-        arrived.append(await asyncio.wait_for(anext(client), 1))
+        arrived.append(await anext(client))
     assert [e.delta for e in lives(arrived)] == DELTAS
     gate.release()
     await h.settle()
@@ -178,7 +178,7 @@ async def test_a_slow_client_hears_a_prefix_of_the_reply_and_all_of_the_next(
     await h.settle()  # parked at the gate: slow's buffer held 3 and lost the rest
     heard: list[Event] = []
     while len(lives(heard)) < 3:
-        heard.append(await asyncio.wait_for(anext(slow), 1))
+        heard.append(await anext(slow))
     gate.release()  # slow has room again: the reply's next deltas would fit
     await h.settle()
     (rest,) = await drain(h, slow)
@@ -204,7 +204,7 @@ async def test_watching_again_after_a_gap_starts_the_reply_over_from_its_catch_u
     await h.settle()  # slow held 3 of call 0's 4 deltas and lost the last
     heard: list[Event] = []
     while len(lives(heard)) < 3:
-        heard.append(await asyncio.wait_for(anext(slow), 1))
+        heard.append(await anext(slow))
     await slow.watch([])
     await slow.watch([h.cursor])  # watched afresh: the catch-up says the reply so far
     gate.release()
@@ -237,7 +237,7 @@ async def test_a_call_that_changes_a_cursor_is_heard_by_another_client(tmp_path:
     client = await h.connect("watcher")
     await snapshot(client)
     await h.input("hello")
-    view = await asyncio.wait_for(anext(client), 1)
+    view = await anext(client)
     assert isinstance(view, CursorView)
     assert [i.data for i in view.items] == [ItemData.Input(Author.Frontend("term"), "hello")]
     opened = await h.client.open(SYS)
@@ -312,7 +312,7 @@ async def test_a_driver_that_fails_ends_every_stream_with_the_failure(tmp_path: 
             heard.append(event)
 
     with pytest.raises(ConnectionError, match=r"^Closed: the session is closed$") as ended:
-        await asyncio.wait_for(read(), 1)  # buffered events are delivered first, then the failure
+        await read()  # buffered events are delivered first, then the failure
     if not h.remote:  # a wire carries "Type: msg", not the exception
         assert isinstance(ended.value.__cause__, Closed), "the failure, chained"
     assert heard, "what was buffered came first"
@@ -685,11 +685,11 @@ async def test_a_client_connected_after_the_driver_failed_ends_with_the_failure(
     await h.dies()
     late = h.driver.client("late")
     with pytest.raises(ConnectionError, match="Closed"):
-        await asyncio.wait_for(anext(late), 1)
+        await anext(late)
     await h.driver.stop()
     # stopping does not turn it into a clean end
     with pytest.raises(ConnectionError, match="Closed"):
-        await asyncio.wait_for(anext(h.driver.client("later")), 1)
+        await anext(h.driver.client("later"))
 
 
 @scenario
@@ -759,7 +759,7 @@ async def test_an_item_added_from_outside_wakes_the_cursor_and_is_announced(
     client = await h.connect("watcher")
     await snapshot(client)
     item = h.driver.add_item(h.cursor, ItemData.Extension("timer", "tick"))
-    view = await asyncio.wait_for(anext(client), 1)
+    view = await anext(client)
     assert isinstance(view, CursorView)
     assert [i.id for i in view.items] == [item]
     with pytest.raises(TypeError, match="input"):
@@ -776,8 +776,8 @@ async def test_labels_a_client_writes_are_sent_whole(tmp_path: Path) -> None:
     client = await h.connect("watcher")
     await snapshot(client, cursors=2)
     await h.client.set_label(other, "main")  # moves from h.cursor to other
-    assert await asyncio.wait_for(anext(client), 1) == Labels((("main", other),))
+    assert await anext(client) == Labels((("main", other),))
     await h.client.remove_label("main")
-    assert await asyncio.wait_for(anext(client), 1) == Labels(())
+    assert await anext(client) == Labels(())
     await client.close()
     await h.close()
