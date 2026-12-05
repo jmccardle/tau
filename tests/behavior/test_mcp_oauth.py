@@ -10,6 +10,7 @@ import stat
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -52,10 +53,10 @@ async def asked(
         stream = aiter(watcher)
         while True:
             heard = asyncio.ensure_future(anext(stream))
-            await asyncio.wait(
-                {heard, *([running] if running is not None else [])},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            waiting: set[asyncio.Future[Any]] = {heard}
+            if running is not None:
+                waiting.add(running)
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
             if not heard.done():
                 heard.cancel()
                 raise AssertionError(f"the sign-in ended without asking: {running!r}")
