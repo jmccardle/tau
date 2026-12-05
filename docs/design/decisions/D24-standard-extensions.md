@@ -766,9 +766,13 @@ by reference; a keyring is a later choice behind the same `TokenStore`.
   `insufficient_scope` is said (`/mcp_login NAME` asks for the old scope and the new together,
   and nothing starts it without the person).
 - *A lock held across a refresh.* The file's lock covers a change to it, not the request to the
-  authorization server: two τ can spend one refresh token at once. The one refused
-  (`invalid_grant`) reads the file again and takes the other's tokens, unless the other has not
-  written them yet, a window of one response; it then says to sign in again. Closing it means
+  authorization server, so two τ can spend one rotating refresh token at once, and **this is not
+  handled**. The renewal's write is a compare-and-swap (its tokens are kept only if the stored
+  grant is still the one the refresh began from, so it never overwrites another τ's sign-in,
+  sign-out or renewal), but the one refused (`invalid_grant`) reads the file again to take the
+  other's tokens, and the other may not have written them yet (a window of one response). It then
+  lapses, and the call says to sign in again, although fresh tokens are in the file a moment
+  later; it stays lapsed until `/mcp_login` or a restart. Closing the window means
   holding the lock across a network request, off the event loop.
 
 ## Alternatives

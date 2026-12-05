@@ -1595,7 +1595,9 @@ with no counter: it reads the reports in the walk and nothing else. A span it ca
 count from the original's walk. Counts are kept by node, since nodes never change: what a
 report settles (the nodes before the first report, or from the report before it) is kept by that
 report, so the meter keeps as much as the tree has reports, and one measure reads each walk it
-needs once.
+needs once. The last `KEPT_WALKS` (16) finished measures are kept too, by their last node, so a
+walk asked about again within a step costs nothing and memory stays bounded; `measure` hands out
+copies.
 
 ### counter, Counter, CountJob, CounterAnswer, TreeHandle.counter
 `tau.Counter`, `tau.CountJob`, `tau.CounterAnswer` (`_counts.py`); an extension's `counter`
@@ -1909,7 +1911,8 @@ one server address (endpoints, registration, tokens or `None` once signed out); 
 **`TokenStore`** is the **token file** `$TAU_HOME/mcp-auth.json` (mode 0600, keyed by address,
 changed under an advisory lock on `mcp-auth.json.lock` beside it), or memory when `Mcp` is given
 no `auth_file`; an **`Authorization`** is one HTTP
-server's standing: fixed (its `headers` set `Authorization`), unsigned, granted (the grant held in
+server's standing (`unreadable` is the `OAuthError` its start kept when the token file could not be
+used, said in the 401 refusal that follows, and cleared by a sign-in or sign-out): fixed (its `headers` set `Authorization`), unsigned, granted (the grant held in
 memory, its token sent with no file read) or needed (it refused: the `challenge` and any step-up
 `scope` wait for `/mcp_login`), and it renews the token on a 401 (the file is read then, never per
 request; its tokens are kept only if the grant stored is still the one the renewal began from,
