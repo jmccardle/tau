@@ -55,9 +55,13 @@ def listener(path: Path) -> int:  # this process's descriptor that listens on `p
         except OSError:  # the descriptor that listed /dev/fd, closed since
             continue
         with socket.socket(fileno=os.dup(int(name))) as peek:
-            if peek.family == socket.AF_UNIX and peek.getsockopt(
-                socket.SOL_SOCKET, socket.SO_ACCEPTCONN
-            ):
+            # A listener is bound to a name and has no peer. (Not SO_ACCEPTCONN: macOS refuses
+            # it on a Unix socket, ENOPROTOOPT.)
+            if peek.family != socket.AF_UNIX or not peek.getsockname():
+                continue
+            try:
+                peek.getpeername()
+            except OSError:
                 found[int(name)] = peek.getsockname()
     if len(found) == 1:  # the server's: the host listens on nothing else
         return next(iter(found))
