@@ -211,15 +211,17 @@ async def test_the_current_session_is_listed_as_current_and_picking_it_does_noth
 
 
 async def rude_server(world: World, session: str, cwd: Path) -> asyncio.Server:
-    """A serve record whose socket accepts a connection and hangs up, as a broken server."""
+    """A serve record whose socket accepts a connection and never answers, as a wedged server.
+    (One that hangs up is not serving at all: a server closing, or no τ, and its row is blank.)"""
     serve = world.tau / "serve"
     serve.mkdir(mode=0o700, parents=True, exist_ok=True)
     socket = Path(tempfile.mkdtemp(prefix="tau")) / "s"
 
-    async def hang_up(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def say_nothing(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()  # until the client gives up and hangs up itself
         writer.close()
 
-    server = await asyncio.start_unix_server(hang_up, path=str(socket))
+    server = await asyncio.start_unix_server(say_nothing, path=str(socket))
     record = {
         "socket": str(socket),
         "pid": 1,
