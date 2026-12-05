@@ -57,7 +57,7 @@ def listener(path: Path) -> int:  # this process's descriptor that listens on `p
             if (
                 peek.family == socket.AF_UNIX
                 and peek.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
-                and peek.getsockname() == str(path)
+                and os.path.samefile(peek.getsockname(), path)  # macOS: /tmp is /private/tmp
             ):
                 return int(name)
     raise LookupError(f"nothing of mine listens on {path}")
