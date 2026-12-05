@@ -2,6 +2,7 @@
 test-only counter an extension may offer. Compaction's use of them is `test_compaction_counts.py`.
 """
 
+import asyncio
 import json
 import random
 from pathlib import Path
@@ -22,6 +23,7 @@ from tau import (
     Cursor,
     DefinitionError,
     ModelCatalog,
+    Node,
     Observation,
     Part,
     RequestCount,
@@ -413,11 +415,31 @@ class Rewrites:
     def __init__(self) -> None:
         self.counted: list[RequestCount] = []
         self.tip = 0
-        self.commands = (self.rewrite,)
+        self.grown: list[Node] = []
+        self.commands = (self.grow, self.rewrite, self.recount)
+
+    async def grow(self, cursor: Cursor, turns: int) -> str:
+        """Append `turns` turns (a user node and a reply) to the line, no model asked."""
+        at = self.grown[-1].id if self.grown else 1
+        for _ in range(turns):
+            at = cursor.append(at, Body.User(text=f"question {len(self.grown)}"))
+            self.grown.append(cursor.node(at))
+            at = cursor.append(
+                at, Body.Assistant([Part.Text(f"answer {len(self.grown)}")], Stop.End)
+            )
+            self.grown.append(cursor.node(at))
+        return "grown"
+
+    async def recount(self, cursor: Cursor, times: int) -> str:
+        """Count the newest line's walk again, `times` over."""
+        self.counted += [await cursor.count(self.tip) for _ in range(times)]
+        return "counted"
 
     async def rewrite(self, cursor: Cursor, lines: int) -> str:
         """Write the lines and count the newest."""
-        kept = [n for n in cursor.walk() if isinstance(n.body, Body.User | Body.Assistant)]
+        kept = [
+            n for n in self.grown or cursor.walk() if isinstance(n.body, Body.User | Body.Assistant)
+        ]
         at = 1
         for _ in range(lines):
             at, line = 1, []
@@ -426,6 +448,7 @@ class Rewrites:
                 for node in kept[i : i + 2]:
                     at = cursor.append(at, node.body, copied_from=node.id)
                     line.append(cursor.node(at))
+                await asyncio.sleep(0)  # the client is told of each node: let it keep up
             kept = line
         self.tip = at
         self.counted.append(await cursor.count(at))
@@ -460,4 +483,38 @@ async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_pa
     assert [counted.nodes[n.id] for n in replies_copied] == [
         Count(100 + i, Basis.REPORTED) for i in range(16)
     ]
+    await h.close()
+
+
+@pytest.mark.timeout(10)  # the meter holds the loop, so asyncio's bound cannot fire; time is the
+# only signal, since what the meter reads is private. Measured whole on every call, the 40 counts
+# take about 30 s; kept, they take what the line's first count takes (under 1 s).
+@scenario
+async def test_the_same_walk_asked_again_is_not_measured_again(tmp_path: Path) -> None:
+    """A line pruned into many runs of copies, with no report since, was measured whole on every
+    count: compaction counts the line it wrote, and each hook counts the same tip. The walk to
+    a node never changes, so what it measured to is kept, and a caller cannot change it."""
+    rewrites = Rewrites()
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([]),
+        extensions=[rewrites],
+        catalog=catalog(),
+        config=model_config("a"),
+    )
+    for _ in range(8):  # a client is told of each node: a few at a time, so it keeps up
+        await h.run("grow", {"turns": 50})
+        await h.settle()
+    await h.run("rewrite", {"lines": 1})
+    await h.settle()
+    first, *_ = rewrites.counted
+    await h.run("recount", {"times": 40})
+    await h.settle()
+    again = rewrites.counted[1:]
+    assert len(again) == 40
+    assert all(c == first for c in again), "the same walk, the same count"
+    assert len(first.nodes) > 800
+    first.nodes.pop(next(iter(first.nodes)))  # type: ignore[attr-defined]
+    await h.run("recount", {"times": 1})
+    assert rewrites.counted[-1] == again[0], "a caller's change reached nothing the meter kept"
     await h.close()
