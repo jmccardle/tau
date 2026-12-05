@@ -684,6 +684,24 @@ async def test_a_call_that_wants_more_scope_is_said_and_the_next_sign_in_asks_fo
 
 
 @scenario
+async def test_a_step_up_asks_for_what_was_requested_when_the_token_names_no_scope(
+    tmp_path: Path,
+) -> None:
+    server = OAuthMcp(omits_scope=True)  # RFC 6749 section 5.1: the scope is then as requested
+    h = await signed_in(tmp_path, server, ECHO)
+    server.require = "write"
+    await h.send("go")
+    await h.settle()
+    running = asyncio.ensure_future(h.run("mcp_login"))
+    assert scope_of(await asked(h, running)) == {"tools", "write"}
+    await h.respond(None)
+    with pytest.raises(CommandFailed):
+        await running
+    await h.close()
+    server.close()
+
+
+@scenario
 async def test_a_token_in_headers_that_lacks_scope_is_told_so_not_to_sign_in(
     tmp_path: Path,
 ) -> None:

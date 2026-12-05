@@ -18,8 +18,9 @@ and device endpoints demand of a client that has a secret in `secrets` (a client
 gets one), and what the metadata lists; `registers_as` is what a registration says the client
 authenticates by (`enforce`, else nothing). `faults` answers a GET of a path with a status and
 a body (`(404, "")`: none there). `names_metadata=False` leaves the protected resource metadata
-out of the 401's challenge. Tokens carry the scope they were asked for (`scopes`), and with
-`require` a `tools/call` needs a token whose scope has it: else 403 `insufficient_scope`.
+out of the 401's challenge. Tokens carry the scope they were asked for (`scopes`);
+with `omits_scope` token responses leave `scope` out; with `require` a `tools/call`
+needs a token whose scope has it: else 403 `insufficient_scope`.
 """
 
 import base64
@@ -63,6 +64,7 @@ class OAuthMcp(HttpMcp):
         registers_as: str | None = None,
         names_metadata: bool = True,
         require: str | None = None,
+        omits_scope: bool = False,
     ) -> None:
         super().__init__()
         self.origin = self.url.removesuffix("/mcp")
@@ -75,6 +77,7 @@ class OAuthMcp(HttpMcp):
         self.registers_as = registers_as or enforce
         self.names_metadata = names_metadata
         self.require = require
+        self.omits_scope = omits_scope
         self.secrets: dict[str, str] = {}
         self.faults: dict[str, tuple[int, str]] = {}
         self.scopes: dict[str, str] = {}
@@ -321,5 +324,5 @@ class OAuthMcp(HttpMcp):
             "refresh_token": refresh,
             "token_type": "Bearer",
             "expires_in": 3600,
-            "scope": scope,
+            **({} if self.omits_scope else {"scope": scope}),
         }

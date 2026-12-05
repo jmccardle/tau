@@ -294,7 +294,12 @@ class Authorization:
         if self.fixed:
             return False
         if said.status != _UNAUTHORIZED:  # for want of scope: only a new sign-in widens it
-            granted = self._grant.tokens.scope if self._grant and self._grant.tokens else None
+            held = self._grant
+            granted = None
+            if held is not None and held.tokens is not None:
+                # a token response may leave `scope` out (RFC 6749 section 5.1): it is then what
+                # was asked for
+                granted = held.tokens.scope or held.endpoints.scope
             self._need(said, oauth.union_scopes(granted, said.scope))
             return False
         if used is None:
