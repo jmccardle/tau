@@ -8,14 +8,19 @@ The shape is the one Claude Code's `.mcp.json` and most MCP clients write:
 A server with a `command` is a stdio server (`type` `"stdio"`, or none); one with a `url` is a
 streamable HTTP server (`type` `"http"`, or none). `"disabled": true` turns a server off, and
 needs nothing else: written in a nearer file, it turns off a server of the same name in a farther
-one. Other keys (other clients' `timeout`, `alwaysAllow`, ...) are ignored, so a file written for
-another client loads as it is; a key this reader knows with the wrong type is a problem.
+one. An HTTP server may have `"oauth"`: `{"clientId": "...", "clientSecret": "${VAR}",
+"callbackPort": 8765, "scope": "a b"}`, all optional (Claude Code's `clientId` and `callbackPort`),
+for a client the user registered with the server's authorization server themselves; without it τ
+registers itself when the user signs in (`_mcp_auth`). Other keys (other clients' `timeout`,
+`alwaysAllow`, ...) are ignored, so a file written for another client loads as it is; a key this
+reader knows with the wrong type is a problem.
 
 Where: `$TAU_HOME/mcp.json` (the user's), then the trusted project's `.mcp.json` (Claude Code's
 file, at the project's root) and `.tau/mcp.json`, read from the bytes trust approved. For one
 name the nearest wins whole: `.tau/mcp.json` over `.mcp.json` over the user's.
 
-`${VAR}` and `${VAR:-default}` in `command`, `args`, `env` values, `url` and `headers` values are
+`${VAR}` and `${VAR:-default}` in `command`, `args`, `env` values, `url`, `headers` values and
+`oauth`'s strings are
 replaced from the environment τ reads keys from (the shell's over a trusted project's `.env`), so
 a token stays out of the file. Its value is never shown, nor is any `env` or `headers` value: a
 report names them only.
@@ -49,11 +54,26 @@ class McpConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class McpOAuth:
+    """An HTTP server's `oauth` settings: the OAuth client the user registered for τ at the
+    server's authorization server (`client_id`, and `client_secret` if it has one, left out of the
+    repr), the port on this machine its redirect address `http://127.0.0.1:PORT/callback` names
+    (`callback_port`; `None`: any free port), and the `scope` to ask for instead of what the
+    server names. Each is optional: with no `client_id`, τ registers itself."""
+
+    client_id: str | None = None
+    client_secret: str | None = field(default=None, repr=False)
+    callback_port: int | None = None
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
 class McpServer:
     """One server to start: its `name` (the `mcp__NAME__` of its tools), the file it is from
     (`origin`), its `transport`, and for stdio the `command`, `args` and `env` (its environment,
-    over the few variables it inherits from τ's), for HTTP the `url` and `headers`. `${VAR}`s
-    are replaced. `env` and `headers` are left out of its repr: they may hold a token."""
+    over the few variables it inherits from τ's), for HTTP the `url`, `headers` and `oauth`
+    (`None`: no settings; signing in still works). `${VAR}`s are replaced. `env` and `headers`
+    are left out of its repr: they may hold a token."""
 
     name: str
     origin: str
@@ -63,6 +83,7 @@ class McpServer:
     env: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     url: str = ""
     headers: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
+    oauth: McpOAuth | None = None
 
     def shown(self) -> str:
         """What it runs or reaches, for a person: the command and its arguments, or the URL."""
@@ -173,7 +194,34 @@ def _http(
     if not url.startswith(("http://", "https://")):
         raise McpConfigError(f"{where}: 'url' must be an http(s) URL")
     headers = {k: _expand(v, environ, where) for k, v in _strings(spec, "headers", where).items()}
-    return McpServer(name, origin, "http", url=url, headers=headers)
+    oauth = _oauth(spec, environ, where)
+    return McpServer(name, origin, "http", url=url, headers=headers, oauth=oauth)
+
+
+_PORTS = range(1, 65536)
+
+
+def _oauth(spec: Mapping[str, object], environ: Mapping[str, str], where: str) -> McpOAuth | None:
+    raw = spec.get("oauth")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise McpConfigError(f"{where}: 'oauth' must be an object")
+    given = cast("dict[str, object]", raw)
+    texts: dict[str, str | None] = {}
+    for key in ("clientId", "clientSecret", "scope"):
+        value = given.get(key)
+        if value is not None and (not isinstance(value, str) or not value):
+            raise McpConfigError(f"{where}: oauth's {key!r} must be a non-empty string")
+        texts[key] = None if value is None else _expand(value, environ, where)
+    port = given.get("callbackPort")
+    if port is not None and (isinstance(port, bool) or port not in _PORTS):
+        raise McpConfigError(f"{where}: oauth's 'callbackPort' must be a port, 1 to 65535")
+    if texts["clientSecret"] is not None and texts["clientId"] is None:
+        raise McpConfigError(f"{where}: oauth's 'clientSecret' needs its 'clientId'")
+    return McpOAuth(
+        texts["clientId"], texts["clientSecret"], cast("int | None", port), texts["scope"]
+    )
 
 
 def _stdio(

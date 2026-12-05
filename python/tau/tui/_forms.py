@@ -9,6 +9,7 @@ in, and the missing ones first. The question box is inline, docked above the edi
 transcript stays readable while a question waits (a question can wait for hours).
 """
 
+import re
 from typing import ClassVar, Protocol, cast
 
 from textual.app import ComposeResult
@@ -149,13 +150,18 @@ class OptionsDialog(FormDialog):
         return {k: v for k, v in arguments.items() if wanted(k, v)}
 
 
+_ADDRESS = re.compile(r"https?://\S+")
+
+
 class QuestionBox(Vertical):
     """One open question, inline: who asks, the text, the field and the buttons. A question that
     only asks to choose among values has a button per value; any other has its field and an
     Answer button. Decline (Esc) answers `None`; it has a button unless a choice is `no`. A
-    question `to` another client is shown with its name and no buttons. It posts `Answered` or
-    `Declined`; the app makes the call and, if the
-    answer is refused, `show_error`."""
+    question `to` another client is shown with its name and no buttons. A question whose text
+    holds an address (a sign-in's) has a Copy address button, which puts the first one on the
+    clipboard (OSC 52, so over SSH too): selecting it on the screen takes the box's border and the
+    breaks of its wrapped lines with it. It posts `Answered` or `Declined`; the app makes the call
+    and, if the answer is refused, `show_error`."""
 
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "decline", "Decline", show=False)]
 
@@ -181,6 +187,8 @@ class QuestionBox(Vertical):
         self._completer = completer
         self._field: SchemaField | None = None
         self._message = Static("", classes="form-error", markup=False)
+        found = _ADDRESS.search(question.text)
+        self._address = found.group() if found is not None else None
         self.border_title = f"{question.extension} asks"
 
     @property
@@ -215,6 +223,8 @@ class QuestionBox(Vertical):
                 yield Button("Answer", id=f"answer-{qid}-send", variant="primary")
             if "no" not in (found or ()):  # `no` already says it; Esc declines either way
                 yield Button("Decline", id=f"decline-{qid}")
+            if self._address is not None:
+                yield Button("Copy address", id=f"copy-{qid}")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -222,6 +232,10 @@ class QuestionBox(Vertical):
         button = event.button.id or ""
         if button == f"decline-{qid}":
             self.action_decline()
+        elif button == f"copy-{qid}":
+            assert self._address is not None
+            self.app.copy_to_clipboard(self._address)  # pyright: ignore[reportUnknownMemberType]
+            self.notify("Copied the address", timeout=3)
         elif button == f"answer-{qid}-send":
             self._answer_from_field()
         else:

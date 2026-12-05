@@ -541,7 +541,8 @@ the TUI) and
 streamable HTTP (a POST per message, answered in JSON or an event stream; the session id it gives
 goes with every later request, and a `DELETE` ends it). The legacy SSE transport (`type: "sse"`)
 is refused with what to use instead. No `GET` stream is opened, so an HTTP server's unprompted
-messages reach us only in the answer to a request of ours. No OAuth: `headers` carry a token.
+messages reach us only in the answer to a request of ours. `headers` carry a token; a server that
+wants OAuth is section 13.
 
 **A stdio server's environment (review, 2026-11-26; John's ruling: the MCP Python SDK's
 behaviour).** A server inherits only `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` (Windows:
@@ -620,7 +621,116 @@ stdin close, which the specification makes its signal to exit.
 
 **Not in 0.18.** Prompts (`prompts/list` as commands) and resources: tools are what models use,
 and a prompt's arguments would need commands built at run time from a schema. Sampling,
-elicitation and roots (we offer no client capabilities: such a request is `-32601`). OAuth.
+elicitation and roots (we offer no client capabilities: such a request is `-32601`). OAuth
+(section 13, after 0.18).
+
+### 13. Signing in to an MCP server (OAuth; after 0.18)
+
+**Status: built as a first cut, 2026-11-29, for review.** Section 12 left a server that wants
+OAuth with one way in: get a token by hand and write it in `headers`. This section lets a person
+sign in from inside τ, in any frontend, and keeps the token out of the config files.
+
+**No new client call, event or protocol version.** Everything a sign-in needs from a person is a
+question (D16 §3): `cursor.ask` shows text to every client of a cursor, takes a typed answer, stays
+open with nobody connected, and is withdrawn when the `ask` is cancelled. So OAuth is built inside
+the `mcp` extension, and every frontend that can answer a question (the TUI, `tau serve`'s web and
+editor clients, the ratatui example) can sign in today. What τ lacks, and this cut does without,
+is under "Not built".
+
+**Where the person is.** τ runs as a local TUI, over SSH, or behind `tau serve` with the person in
+a browser or an editor's webview, and it cannot tell which: so it never opens a browser itself,
+and the question carries everything.
+
+| the person's browser is | how the sign-in ends |
+|---|---|
+| on τ's machine (local TUI) | the authorization server redirects to `http://127.0.0.1:PORT/callback`, where τ listens; the question is withdrawn and τ goes on |
+| elsewhere (SSH, web client, remote editor) | the same redirect cannot be opened there, but the browser shows it; the person pastes that address as the question's answer |
+| anywhere, and the server offers device codes | the question shows an address and a code (RFC 8628); τ polls, and withdraws the question on approval |
+
+The listener waits 5 seconds for a connection's request line, and when the sign-in ends it closes
+the connections still open (a browser opens idle ones ahead of need), so it never holds the
+sign-in up.
+
+A pasted answer must be the address (or its query) with this sign-in's `state`: a bare code, or
+an address from another sign-in, is refused and the question asked again, saying why. `auto` (the
+default) takes a device code where the authorization server's metadata offers the endpoint, since
+it works the same from every seat, and falls back to the browser if the server refuses the client
+one; `/mcp_login SERVER browser` or `device` chooses.
+
+**Finding out.** A server answering 401 at the start, with no `Authorization` among its `headers`,
+is not broken: it is listed as `failed:` with *needs authorization … sign in with `/mcp_login
+NAME`, or give it a token in `headers`*, and that is a standing `warning` notice, not an `error`.
+A 401 to a configured `Authorization` header is an `error` saying that header was refused, and no
+sign-in applies (the user chose a token). A 403 whose challenge says `insufficient_scope` names
+the sign-in too. During a session a 401 first renews the token and sends the request once more;
+if that fails the call answers `Err` saying to sign in again. No discovery request is made until
+the person asks to sign in: a start costs one refused request.
+
+**The protocol** is the MCP authorization specification of 2025-11-25 (`_mcp_oauth.py`):
+protected resource metadata (RFC 9728) from the challenge's `resource_metadata` or the well-known
+addresses, else the server's own origin as its authorization server (the 2025-03-26
+specification); authorization server metadata (RFC 8414, then OpenID Connect discovery); the
+authorization code with PKCE S256 (refused if the metadata does not list S256, as the
+specification requires); `resource` (RFC 8707) on every request; scope from the user's setting,
+else the challenge, else the metadata. Refused with the reason: metadata for another resource,
+an `issuer` that is not the one asked, any endpoint that is not `https` (`http` only on this
+machine). The MCP server's own address is held to the same rule: `/mcp_login` refuses a server at
+plain `http` on another machine before any request, saying why, and a token kept for one is never
+sent (its start fails saying the same), since a bearer token in the clear is anyone's on the way.
+
+**The client τ is.** In order: the one the user registered (`"oauth": {"clientId", "clientSecret",
+"callbackPort", "scope"}` on the server, Claude Code's keys, `${VAR}` replaced); the one τ
+registered at that authorization server before (kept with the tokens, so its exact redirect
+address is used again); else dynamic registration (RFC 7591) as a public native client. Client ID
+Metadata Documents, which the specification prefers, need an address τ serves a document at, and
+τ has none. A server that takes neither registration says so with the redirect address to
+register by hand. A registration τ kept can die (it expired, or the server forgot it): an
+`invalid_client` from the device endpoint, the token endpoint or the browser's way back registers
+again, once, and the sign-in goes on (asking again if the browser was the way). `invalid_client`
+never means "no device codes". For a client the user configured it is their settings' error, and
+says so.
+
+**The token file.** `$TAU_HOME/mcp-auth.json`, mode 0600, written whole through a temporary file
+while τ holds an advisory lock on `mcp-auth.json.lock` beside it (`flock`; `msvcrt.locking` on
+Windows) from the read to the rename, so two τ signing in to two servers at once both keep
+theirs. It is keyed by the server's **address**, never its name: a project's `.mcp.json` cannot name a server
+`github` and be sent the token another address was given, and the token only ever goes to the
+address it was granted for (httpx follows no redirects). It holds the endpoints, the client and
+the tokens, so a renewal needs no discovery. It is read again at each use: several τ share one
+sign-in, and a τ whose token was refused looks for one another τ already renewed before it spends
+the refresh token. Only `invalid_grant` from the refresh means the sign-in is gone, and even then
+the file is read once more first: a refresh token another τ rotated a moment earlier is refused
+the same way, and its new tokens are taken. Any other failure (the authorization server
+unreachable, an HTTP error, another OAuth error) is the call's error, naming it, and the tokens
+are kept for the next try. `/mcp_logout NAME` forgets the tokens, keeps the client, and stops the server.
+Not the OS keyring: τ has no dependency for one, and `TAU_HOME` already holds the user's secrets
+by reference; a keyring is a later choice behind the same `TokenStore`.
+
+**After a sign-in** the server is started and its tools are offered from the next sample
+(`reassemble`), without restarting τ.
+
+**Not built, and what it would take.**
+
+- *A secret answer.* A pasted callback address holds a one-time code bound to the PKCE verifier,
+  and a device code is typed elsewhere, so nothing a person types here is a standing secret. A
+  password or API key prompt would need a hint the frontends mask (and that the log never
+  holds): a new answer kind, so a protocol change.
+- *A link a frontend opens.* The question's text holds the address; terminals and web clients
+  make it clickable already. Selecting it in the TUI's box takes the border and the wrapped
+  lines' breaks with it, so a TUI question whose text holds an address has a *Copy address*
+  button (the first address, by OSC 52, which reaches the person's clipboard over SSH too). A
+  frontend-opened link (the web client opening a tab, the TUI calling
+  the desktop's opener when it knows it is local) would need the question to carry a URL field.
+- *Withdrawing the standing notice.* A client that connects after a sign-in is still told the
+  server needed one at the start (D32's standing notices are forgotten per extension, on stop).
+- *Signing in outside a session* (`tau mcp login NAME`), for `tau -p` and scripts: the same
+  `sign_in` over a terminal prompt.
+- Token revocation at sign-out (RFC 7009), and step-up within a call on `insufficient_scope`.
+- *A lock held across a refresh.* The file's lock covers a change to it, not the request to the
+  authorization server: two τ can spend one refresh token at once. The one refused
+  (`invalid_grant`) reads the file again and takes the other's tokens, unless the other has not
+  written them yet, a window of one response; it then says to sign in again. Closing it means
+  holding the lock across a network request, off the event loop.
 
 ## Alternatives
 

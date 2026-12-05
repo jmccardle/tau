@@ -14,7 +14,10 @@ UI): their last lines are kept (`tail`), and the last of them ends the message w
 **HTTP**: each message is a POST to the server's URL, answered with
 `202`, a JSON body, or an event stream that carries the answer (and what the server sends
 before it). The session id the server gives at `initialize` goes with every later POST, and a
-`DELETE` ends it at stop. We open no `GET` stream, so an HTTP server's unprompted messages
+`DELETE` ends it at stop. A server that is given a `Bearer` (`_mcp_auth`: one whose `headers` set
+no `Authorization`) is sent its access token; a 401 has the token renewed and the message sent
+once more, and a 401 that stands, or a 403 that asks for more scope, is `McpUnauthorized` with
+the server's `Challenge`. We open no `GET` stream, so an HTTP server's unprompted messages
 (`list_changed` among them) reach us only inside the answer to one of our requests.
 
 No `env` or `headers` value is ever logged or put in an error.
@@ -32,7 +35,9 @@ from typing import Any, Protocol, cast
 
 import httpx
 
+from tau._mcp_auth import Bearer
 from tau._mcp_config import McpServer
+from tau._mcp_oauth import Challenge, OAuthError, challenge
 from tau._mcp_process import Child, environment, spawn, stop
 
 PROTOCOL_VERSION = "2025-11-25"
@@ -41,6 +46,7 @@ STOP_GRACE = 1.5  # between closing stdin, SIGTERM and SIGKILL
 _TAIL = 20
 METHOD_NOT_FOUND = -32601
 LIST_CHANGED = "notifications/tools/list_changed"
+_UNAUTHORIZED = 401
 Message = dict[str, Any]
 _END = asyncio.IncompleteReadError  # rules: allow(incomplete): asyncio's name for end of stream
 
@@ -54,12 +60,29 @@ class McpMalformed(McpError):
     """The server sent something that is not JSON-RPC or MCP."""
 
 
+class McpUnauthorized(McpError):
+    """The server refused for want of authorization (401, or a 403 asking for more scope);
+    `challenge` is what it said."""
+
+    def __init__(self, message: str, challenge: Challenge) -> None:
+        super().__init__(message)
+        self.challenge = challenge
+
+
 class McpExited(Exception):
     """The server process exited; the message says so, with its last line of output (`tail`)."""
 
 
 class McpStartError(Exception):
     """A server could not be started; the message names it and says why."""
+
+
+class McpSignIn(McpStartError):
+    """A server did not start because it wants authorization; `challenge` is what it said."""
+
+    def __init__(self, message: str, challenge: Challenge) -> None:
+        super().__init__(message)
+        self.challenge = challenge
 
 
 @dataclass(frozen=True)
@@ -83,9 +106,10 @@ class McpClient:
     `call` calls one; `stop` ends it. `on_change` is called on `list_changed`, `on_exit` once
     when a stdio server exits by itself."""
 
-    def __init__(self, server: McpServer) -> None:
+    def __init__(self, server: McpServer, bearer: Bearer | None = None) -> None:
         self.name = server.name
         self.server = server
+        self.bearer = bearer
         self._pending: dict[int, asyncio.Future[Any]] = {}
         self._next_id = 0
         self.exited: str | None = None  # why it is gone, once it is
@@ -98,12 +122,18 @@ class McpClient:
 
     @classmethod
     async def start(
-        cls, server: McpServer, cwd: Path, *, cancel_grace: float = STOP_GRACE
+        cls,
+        server: McpServer,
+        cwd: Path,
+        *,
+        cancel_grace: float = STOP_GRACE,
+        bearer: Bearer | None = None,
     ) -> "McpClient":
-        """Start or reach the server and shake hands. `McpStartError` naming it, with nothing
-        left running, if that fails; cancelling it stops what it started, with `cancel_grace`
-        between each step of the stop."""
-        client = cls(server)
+        """Start or reach the server and shake hands, sending an HTTP server `bearer`'s token.
+        `McpStartError` naming it, with nothing left running, if that fails (`McpSignIn` if it
+        wants authorization); cancelling it stops what it started, with `cancel_grace` between
+        each step of the stop."""
+        client = cls(server, bearer)
         try:
             if server.transport == "stdio":
                 client._transport = await _Stdio.open(client, cwd)
@@ -113,6 +143,9 @@ class McpClient:
         except McpExited as e:
             await client.stop()
             raise McpStartError(str(e)) from None
+        except McpUnauthorized as e:
+            await client.stop()
+            raise McpSignIn(f"MCP server {server.name}: {e}", e.challenge) from None
         except McpError as e:
             await client.stop()
             raise McpStartError(f"MCP server {server.name}: {e}") from None
@@ -367,17 +400,20 @@ class _Http:
     def __init__(self, client: McpClient) -> None:
         self._client = client
         self._url = client.server.url
+        self._bearer = client.bearer
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None))
         self._session: str | None = None
         self._version: str | None = None
         self._posts: set[asyncio.Task[None]] = set()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, token: str | None = None) -> dict[str, str]:
         headers = {
             **self._client.server.headers,
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
         }
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
         if self._session is not None:
             headers["Mcp-Session-Id"] = self._session
         if self._version is not None:
@@ -400,13 +436,54 @@ class _Http:
         task.add_done_callback(self._posts.discard)
 
     async def _exchange(self, message: Message) -> None:
+        """Send `message`; once more with a renewed token if the server answers 401."""
         body = json.dumps(message).encode()
+        bearer = self._bearer
+        try:
+            used = bearer.token() if bearer is not None else None
+            said = await self._attempt(message, body, used)
+            refused = said is not None and said.status == _UNAUTHORIZED
+            if refused and bearer is not None and await bearer.renew(used):
+                used = bearer.token()
+                said = await self._attempt(message, body, used)
+        except OAuthError as e:
+            raise McpError(str(e)) from None
+        if said is not None:
+            raise McpUnauthorized(self._refusal(said, sent=used is not None), said)
+
+    def _refusal(self, said: Challenge, *, sent: bool) -> str:
+        """Why the server refused, and what the person can do."""
+        name, status = self._client.name, f"HTTP {said.status}"
+        detail = f": {said.description:.200}" if said.description else ""
+        if said.status != _UNAUTHORIZED:
+            return (
+                f"{self._url} refused the request for want of scope ({status}{detail}); "
+                f"/mcp_login {name} signs in again, asking for what it names"
+            )
+        if self._bearer is None:
+            return f"{self._url} refused its Authorization header ({status}{detail})"
+        if sent:
+            return (
+                f"{self._url} no longer accepts your sign-in ({status}{detail}); sign in again "
+                f"with /mcp_login {name}"
+            )
+        return (
+            f"{self._url} needs authorization ({status}{detail}): sign in with /mcp_login "
+            f"{name}, or give it a token in `headers`"
+        )
+
+    async def _attempt(self, message: Message, body: bytes, token: str | None) -> Challenge | None:
+        """One POST of `message`; the server's `Challenge` if it refused for want of
+        authorization, `None` once it is answered."""
         async with self._http.stream(
-            "POST", self._url, content=body, headers=self._headers()
+            "POST", self._url, content=body, headers=self._headers(token)
         ) as response:
             if response.status_code == 202:  # noqa: PLR2004 - accepted, nothing to answer
-                return
+                return None
             if response.status_code >= 400:  # noqa: PLR2004
+                said = challenge(response.status_code, response.headers.get("www-authenticate"))
+                if said.status == _UNAUTHORIZED or said.error == "insufficient_scope":
+                    return said
                 expired = response.status_code == 404 and self._session is not None  # noqa: PLR2004
                 why = "its session expired; restart τ" if expired else "refused the request"
                 raise McpError(f"{self._url} {why} (HTTP {response.status_code})")
@@ -419,6 +496,7 @@ class _Http:
                 self._client.receive(await response.aread())
             if message.get("method") == "initialize":
                 self._version = PROTOCOL_VERSION
+        return None
 
     async def _events(self, response: httpx.Response, ident: object) -> None:
         """Dispatch each event's data until the answer to `ident` has come."""
@@ -439,6 +517,7 @@ class _Http:
             task.cancel()
         await asyncio.gather(*self._posts, return_exceptions=True)
         if self._session is not None:
-            with contextlib.suppress(httpx.HTTPError):
-                await self._http.delete(self._url, headers=self._headers(), timeout=grace)
+            with contextlib.suppress(httpx.HTTPError, OAuthError):
+                token = self._bearer.token() if self._bearer is not None else None
+                await self._http.delete(self._url, headers=self._headers(token), timeout=grace)
         await self._http.aclose()

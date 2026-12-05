@@ -1884,8 +1884,34 @@ fails or is too slow is skipped (`Mcp.failed`, its reason), said on stderr, and 
 tool is offered as its **MCP tool name**, `mcp__SERVER__TOOL` (the tool's name reduced to
 `[A-Za-z0-9_-]`, at most 64 characters; a server's name holds no `__`). A server's
 `list_changed` lists it again and `reassemble`s; one that exits is an `error` notice and its tools
-answer `Err`. `_mcp_client` is the JSON-RPC client (from tau-acp), `_mcp_process` a stdio server's
+answer `Err`. A server that wants OAuth is signed in to with `/mcp_login` (the next heading). `_mcp_client` is the JSON-RPC client (from tau-acp), `_mcp_process` a stdio server's
 process and its group, signalled through a pidfd where there is one.
+
+### MCP sign-in, token file, McpOAuth, Challenge, Endpoints, Registration, Tokens, DeviceCode, Grant, TokenStore, Bearer, Loopback
+`/mcp_login`, `/mcp_logout`; `tau.McpOAuth` (`_mcp_config.py`); `_mcp_oauth.py`, `_mcp_auth.py` (private) · D24 section 13 · new (after 0.18)
+
+An HTTP MCP server that answers 401 and has no `Authorization` among its `headers` **needs a
+sign-in**: `mcp` lists it as failed with that reason, as a `warning`. `/mcp_login SERVER [how]`
+signs the person in with OAuth through its cursor's questions and starts the server;
+`/mcp_logout SERVER` forgets the tokens and stops it. **`McpOAuth`** is a server's `oauth`
+settings (`client_id`, `client_secret`, `callback_port`, `scope`, all optional): the client the
+user registered themselves. In `_mcp_oauth` (requests only): a **`Challenge`** is what a 401 or
+403 said (`WWW-Authenticate`); **`Endpoints`** the authorization server discovered for a server
+(issuer, token, authorization, registration and device endpoints, the `resource` and `scope` to
+name); a **`Registration`** the OAuth client τ is there (`client_id`, `redirect`, a secret if
+any); **`Tokens`** an access token and its refresh token; a **`DeviceCode`** one RFC 8628
+authorization; `OAuthError` a failed step, `NotTheAddress` a pasted answer that is not this
+sign-in's, `Refused` an authorization server's OAuth error (`invalid_client` has τ register
+again, once, when the client was one it registered: a `Source` says where the client came from,
+`configured`, `kept` or `registered`). In `_mcp_auth`: a **`Grant`** is what τ keeps for
+one server address (endpoints, registration, tokens or `None` once signed out); the
+**`TokenStore`** is the **token file** `$TAU_HOME/mcp-auth.json` (mode 0600, keyed by address,
+changed under an advisory lock on `mcp-auth.json.lock` beside it), or memory when `Mcp` is given
+no `auth_file`; a **`Bearer`** is the token one server's requests
+carry, renewed on a 401; the **`Loopback`** is the listener at the redirect address
+`http://127.0.0.1:PORT/callback`; `How` is `auto`, `device` or `browser`; `SignInCancelled` a
+declined question. In `_mcp_client`: `McpUnauthorized` (a refusal with its `Challenge`) and
+`McpSignIn` (a start that failed for one).
 
 ### inherited environment (of a stdio MCP server)
 `tau._mcp_process.INHERITED_ENVIRONMENT`, `environment` (private) · D24 section 12 · new (0.18)
@@ -2522,8 +2548,10 @@ An open question, inline: docked above the editor, titled with the asking extens
 the field and the buttons. A question that only asks to choose among values has a button per value,
 any other has its field and an Answer button; Decline (Esc in the box) answers `None`. A refused
 answer (`ValueError`) stays in the box with the reason; `LookupError` (someone answered first)
-closes it quietly; a question `to` another client shows its name and no buttons. Several stack,
-oldest first. It never blocks the screen.
+closes it quietly; a question `to` another client shows its name and no buttons. A question whose
+text holds an address (`http://` or `https://`, a sign-in's) has a Copy address button: the first
+address, whole, to the clipboard by OSC 52. Several stack, oldest first. It never blocks the
+screen.
 
 ### form renderer
 `tau.tui._fields`, `_forms.FormDialog` · D23 §3 · new
