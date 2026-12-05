@@ -145,16 +145,18 @@ class TokenStore:
         """Keep `grant` for the server at `url`."""
         self._change(url, lambda _: grant)
 
-    def sign_out(self, url: str) -> bool:
-        """Forget the tokens for the server at `url` (the client is kept); whether it had any."""
-        had: list[bool] = []
+    def sign_out(self, url: str) -> tuple[bool, Grant | None]:
+        """Forget the tokens for the server at `url` (the client is kept): whether it had any,
+        and the grant now stored (`None`: there is none)."""
+        was: list[tuple[bool, Grant | None]] = []
 
         def forget(grant: Grant | None) -> Grant | None:
-            had.append(grant is not None and grant.tokens is not None)
-            return dataclasses.replace(grant, tokens=None) if grant is not None else None
+            now = dataclasses.replace(grant, tokens=None) if grant is not None else None
+            was.append((grant is not None and grant.tokens is not None, now))
+            return now
 
         self._change(url, forget)
-        return had[0]
+        return was[0]
 
     def renewed(self, url: str, started: Tokens, tokens: Tokens) -> Grant | None:
         """Keep `tokens`, a refresh of `started`, for the server at `url`, only if the grant stored
@@ -348,8 +350,12 @@ class Authorization:
 
     async def _renew(self, used: str, said: Challenge) -> bool:
         async with self._renewing:
+            held = self._grant
+            if held is not None and held.tokens is not None and held.tokens.access != used:
+                # renewed while this request waited, unless that renewal's token was refused too
+                return not self._lapsed
             if await self._another(used):
-                if self._lapsed:  # another request, or another τ, found tokens that work
+                if self._lapsed:  # tokens that work came from the file or a refresh
                     self._lapsed = False
                     self.challenge = None
                 return True
@@ -357,11 +363,8 @@ class Authorization:
             return False
 
     async def _another(self, used: str) -> bool:
-        """Whether there is an access token other than `used` now: ours, from a renewal that
-        ran while this request waited, another τ's in the token file, or one the refresh gets."""
-        held = self._grant
-        if held is not None and held.tokens is not None and held.tokens.access != used:
-            return True
+        """Whether there is an access token other than `used` to take: another τ's in the token
+        file, or one the refresh gets."""
         grant = self._grant = self.store.get(self.url)
         if grant is None or grant.tokens is None:  # signed out by another τ
             return False
@@ -398,8 +401,7 @@ class Authorization:
         """Forget the tokens (the client is kept), after any renewal under way: whether there
         were any. `OAuthError` if the token file cannot be used."""
         async with self._renewing:
-            had = self.store.sign_out(self.url)
-            self._grant = self.store.get(self.url)
+            had, self._grant = self.store.sign_out(self.url)
             self.challenge = self.scope = self._unreadable = None
             self._lapsed = False
             return had
