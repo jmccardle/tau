@@ -190,3 +190,25 @@ async def test_a_question_with_a_no_choice_has_no_decline_button_beside_it(tmp_p
         labels = [str(b.label) for b in app.query(".question-buttons Button").results(Button)]
         assert labels == ["yes", "always", "no"]
     await h.close()
+
+
+@scenario
+async def test_an_address_in_a_question_is_copied_whole_by_its_button(tmp_path: Path) -> None:
+    address = "https://auth.example/authorize?client_id=tau&state=" + "x" * 150
+    redirect = "http://127.0.0.1:1/callback"
+
+    class Asks:
+        name = "asks"
+
+        async def pre_step(self, cursor: Cursor, subject: Subject) -> None:
+            await cursor.ask(f"Sign in. Open:\n\n{address}\n\nor paste {redirect}...", str)
+
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]), extensions=[Asks()])
+    await h.send("go")
+    async with running(h, tmp_path) as (app, pilot):
+        await shows(pilot, app, "Sign in. Open:")
+        await answer(pilot, app, ".question-buttons Button:last-child")
+        assert str(app.query(".question-buttons Button").last(Button).label) == "Copy address"
+        await until(pilot, lambda: app.clipboard == address)  # the first address, unbroken
+        assert app.query(".question-box"), "copying does not answer"
+    await h.close()

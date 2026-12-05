@@ -431,6 +431,9 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
 - **0.18.1 (released 2026-11-29): a fix release.** The TUI's and trusty's marks are one cell wide
   in every font (`▸ ▾ ◌ ◂ ≈`), every HTTP request stops paying for a failed import, and the test
   suite runs a worker per core (the gate is held under five minutes).
+- **0.18.2 (released 2026-12-05).** Signing in to an MCP server with OAuth (D24 §13, PR #3),
+  with each server's authorization one `Authorization`; the meter keeps what each report settles
+  (PR #4), so a long session's count no longer freezes the loop.
 - **The HTTP edge (D29), tau-code's Phase T.** `tau serve` also listens over HTTP (SSE
   and POST, a bearer token in the serve record), both transports by default; `RemoteClient`
   dials it; the behavior suite runs a third wired mode, `http`. Merged as `ea0a3dcd`. Windows' HTTP-only serve is T2 (D29 Open 1).

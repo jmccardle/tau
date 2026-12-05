@@ -20,6 +20,7 @@ class HttpMcp:
         self.sse = sse
         self.token = token
         self.log: list[dict[str, Any]] = []
+        self.deleted_with: list[str | None] = []  # the `Authorization` of each `DELETE`
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -28,11 +29,15 @@ class HttpMcp:
 
             def do_DELETE(self) -> None:
                 owner.log.append({"delete": self.headers.get("Mcp-Session-Id")})
+                owner.deleted_with.append(self.headers.get("Authorization"))
                 self.send_response(200)
                 self.end_headers()
 
             def do_POST(self) -> None:
                 owner.post(self)
+
+            def do_GET(self) -> None:
+                owner.get(self)
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/mcp"
@@ -44,6 +49,11 @@ class HttpMcp:
             daemon=True,
         )
         self._thread.start()
+
+    def get(self, request: BaseHTTPRequestHandler) -> None:
+        request.send_response(404)
+        request.send_header("Content-Length", "0")
+        request.end_headers()
 
     def post(self, request: BaseHTTPRequestHandler) -> None:
         body = json.loads(request.rfile.read(int(request.headers["Content-Length"])))

@@ -163,8 +163,16 @@ class Mcp
         *,
         warnings: Sequence[str] = (),
         start_timeout: float | None = None,
+        auth_file: Path | None = None,
     ) -> None
     def mcp(self) -> str
+    async def mcp_login(
+        self,
+        cursor: Cursor,
+        server: Annotated[str, "the server's name; none: the one that needs a sign-in"] = '',
+        how: Annotated[Literal['auto', 'device', 'browser'], 'a device code, the browser, or whichever the server offers'] = 'auto',
+    ) -> str
+    async def mcp_logout(self, server: Annotated[str, "the server's name"]) -> str
     name = NAME
     @classmethod
     def of(cls, loaded: LoadedConfig, cwd: Path) -> 'Mcp'
@@ -173,12 +181,19 @@ class Mcp
     property tools: tuple[Tool, ...]
 class McpConfigError(ValueError)
 @dataclass(frozen=True)
+class McpOAuth
+    callback_port: int | None = None
+    client_id: str | None = None
+    client_secret: str | None = field(default=None, repr=False)
+    scope: str | None = None
+@dataclass(frozen=True)
 class McpServer
     args: tuple[str, ...] = ()
     command: str = ''
     env: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     headers: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     name: str
+    oauth: McpOAuth | None = None
     origin: str
     def shown(self) -> str
     transport: Literal['stdio', 'http']

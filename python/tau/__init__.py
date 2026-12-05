@@ -139,7 +139,7 @@ from tau._images import MAX_INPUT_BYTES, MAX_INPUT_IMAGES, ImageInput, ImageLimi
 from tau._lifecycle import START_TIMEOUT, STOP_TIMEOUT
 from tau._markdown import to_markdown
 from tau._markers import UndoMarker
-from tau._mcp import Mcp, McpConfigError, McpServer
+from tau._mcp import Mcp, McpConfigError, McpOAuth, McpServer
 from tau._model_list import ModelInfo, ModelPrice
 from tau._open import Opened, open_client
 from tau._permissions import Permissions
@@ -298,6 +298,7 @@ __all__ = [
     "LocalClient",
     "Mcp",
     "McpConfigError",
+    "McpOAuth",
     "McpServer",
     "MissingImage",
     "Model",

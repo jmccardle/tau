@@ -427,7 +427,7 @@ impl Step {
             }
             (_, Some(reason)) => self.on_hook_stop(s, reason, halted_by),
             (Pos::PreStep, None) if self.command => {
-                self.hop("a command's step ends", Pos::PostStep);
+                self.hop("answer Hooks (command step)", Pos::PostStep);
             }
             (Pos::PreStep, None) => self.go(Pos::Input),
             (Pos::Input | Pos::PreReply, None) => {

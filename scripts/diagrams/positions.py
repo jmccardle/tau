@@ -52,6 +52,8 @@ def _allowed() -> set[tuple[str, str, str]]:
         for event in STOP_OR_FAIL:
             a.add((pos, event, "PostStep"))
     a.add(("PreStep", "answer Hooks", "Input"))
+    # a command's step (a slash command taking a Cursor) skips input, sample and tools
+    a.add(("PreStep", "answer Hooks (command step)", "PostStep"))
     a.add(("Input", "no input to offer", "PreSample"))
     a.add(("Input", "answer Hooks", "Input"))  # one input committed; the next is offered
     a.add(("Input", "commit refused", "PostStep"))

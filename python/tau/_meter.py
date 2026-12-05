@@ -69,9 +69,6 @@ from tau._counts import (
 from tau._lines import prefix_length
 from tau._values import DefinitionError
 
-KEPT = 16
-"""How many measured walks a `Meter` keeps."""
-
 
 @dataclass(frozen=True)
 class Measured:
@@ -209,15 +206,36 @@ def _proof(walk: list[Node], first: _Report, second: _Report) -> SpanProof | Non
     return None
 
 
+_Settled = tuple[dict[int, Count], dict[int, tuple[int, ...]], Count | Span | None]
+"""What a report settles of every walk through it (`Meter`): counts by node id, lumps by their
+first node, and for the first report the base, for any other the span it proves, if it does."""
+
+
+KEPT_WALKS = 16
+"""How many finished measures a `Meter` keeps (the least recently asked about go first)."""
+
+
 class Meter:
     """Measures the walk to a node, from `node` (a node by id), counting its images by an
-    `ImageRule`. The last `KEPT` measures are kept, by node and rule (nodes never change, so a
-    kept one is always right); a long-lived server asks about a new tip every turn, and an older
-    one is measured again if it is asked for."""
+    `ImageRule`.
+
+    What a report settles is kept, by the report and the rule: the counts of the nodes before the
+    first report, and of the nodes from one report up to the next (whether that span is proved,
+    and every count in it, depend only on the nodes between the two, which never change). So a walk
+    is measured again only from its newest report on. The last `KEPT_WALKS` finished measures are
+    kept too, by their last node and the rule: a walk is asked about again and again within a step
+    (a compaction counts the line it wrote, each hook the same tip), and one with no report since
+    its last prune would otherwise be measured whole each time. Within one measure each walk it
+    asks about (an original, a summary's source) is measured once. A miss is cheap, since the
+    spans are settled per report. `measure` hands out copies, so a caller cannot change what is
+    kept. Whether a node reports, and what, is kept by node for the same reason."""
 
     def __init__(self, node: Callable[[int], Node]) -> None:
         self._node = node
-        self._kept: OrderedDict[tuple[int, ImageRule], Measured] = OrderedDict()
+        self._reports: dict[int, _Report | None] = {}
+        self._settled: dict[tuple[int, ImageRule], _Settled] = {}
+        self._done: OrderedDict[tuple[int, ImageRule], Measured] = OrderedDict()
+        self._within: dict[tuple[int, ImageRule], Measured] = {}  # the measure under way
 
     def walk(self, at: int) -> list[Node]:
         """The nodes from the root to `at`."""
@@ -232,19 +250,44 @@ class Meter:
     def measure(self, at: int, images: ImageRule) -> Measured:
         """The walk to `at` measured, its images counted by `images`."""
         key = (at, images)
-        if key in self._kept:
-            self._kept.move_to_end(key)
-            return self._kept[key]
-        measured = self._measure(self.walk(at), images)
-        self._kept[key] = measured
-        while len(self._kept) > KEPT:
-            self._kept.popitem(last=False)
-        return measured
+        found = self._done.get(key)
+        if found is None:
+            self._within = {}
+            try:
+                found = self._measured(at, images)
+            finally:
+                self._within = {}
+            self._done[key] = found
+            while len(self._done) > KEPT_WALKS:
+                self._done.popitem(last=False)
+        else:
+            self._done.move_to_end(key)
+        request = replace(found.request, nodes=dict(found.request.nodes))
+        return replace(found, request=request, lumps=dict(found.lumps))
+
+    def _measured(self, at: int, images: ImageRule) -> Measured:
+        key = (at, images)
+        found = self._within.get(key)
+        if found is None:
+            found = self._within[key] = self._measure(self.walk(at), images)
+        return found
+
+    def _marks(self, walk: list[Node]) -> list[_Report]:
+        """`_reports(walk)`, each node read once for the life of the meter."""
+        found: list[_Report] = []
+        for i, node in enumerate(walk):
+            if node.id not in self._reports:
+                read = _reports([node])
+                self._reports[node.id] = read[0] if read else None
+            mark = self._reports[node.id]
+            if mark is not None:
+                found.append(replace(mark, at=i))
+        return found
 
     def _measure(self, walk: list[Node], images: ImageRule) -> Measured:
         nodes: dict[int, Count] = {}
         lumps: dict[int, tuple[int, ...]] = {}
-        marks = _reports(walk)
+        marks = self._marks(walk)
         if not marks:
             self._fill(walk, (0, len(walk)), images, nodes, lumps)
             base, covered = self._carried(walk, images)
@@ -253,29 +296,59 @@ class Meter:
             return Measured(RequestCount(total, base, covered, nodes), base, after, lumps)
         first, last = marks[0].at, marks[-1].at
         spans: list[Span] = []
-        self._fill(walk, (0, first), images, nodes, lumps)
+        head_nodes, head_lumps, base = self._settle(walk, None, marks[0], images)
+        nodes.update(head_nodes)
+        lumps.update(head_lumps)
         for earlier, later in pairwise(marks):
-            i, j = earlier.at, later.at
-            proof = _proof(walk, earlier, later)
-            if proof is not None:
-                ids = tuple(n.id for n in walk[i:j])
-                cost = later.usage.input - earlier.usage.input
-                nodes[ids[0]] = reported(cost)
-                spans.append(Span(tuple(walk[i:j]), cost, proof))
-                if len(ids) > 1:
-                    lumps[ids[0]] = ids
-            else:
-                nodes[walk[i].id] = reported(earlier.usage.output)
-                self._fill(walk, (i + 1, j), images, nodes, lumps)
+            span_nodes, span_lumps, span = self._settle(walk, earlier, later, images)
+            nodes.update(span_nodes)
+            lumps.update(span_lumps)
+            if isinstance(span, Span):
+                spans.append(span)
         newest = marks[-1].usage
         nodes[walk[last].id] = reported(newest.output)
         self._fill(walk, (last + 1, len(walk)), images, nodes, lumps)
         anchor = reported(newest.input) + reported(newest.output)
         after = tuple(n.id for n in walk[last + 1 :] if n.id in nodes)
         total = anchor + _sum(nodes[i] for i in after)
-        base = _base(walk, marks[0].usage.input, first, nodes, lumps)
+        assert isinstance(base, Count)
         request = RequestCount(total, base, first, nodes)
         return Measured(request, anchor, after, lumps, tuple(spans))
+
+    def _settle(
+        self,
+        walk: list[Node],
+        earlier: _Report | None,
+        later: _Report,
+        images: ImageRule,
+    ) -> _Settled:
+        """What `later` settles (`_Settled`), kept: from `earlier`, the report before it on
+        `walk`, or from the root when it is the first (`None`)."""
+        key = (walk[later.at].id, images)
+        kept = self._settled.get(key)
+        if kept is not None:
+            return kept
+        nodes: dict[int, Count] = {}
+        lumps: dict[int, tuple[int, ...]] = {}
+        settled: Count | Span | None = None
+        if earlier is None:
+            self._fill(walk, (0, later.at), images, nodes, lumps)
+            settled = _base(walk, later.usage.input, later.at, nodes, lumps)
+        else:
+            i, j = earlier.at, later.at
+            proof = _proof(walk, earlier, later)
+            if proof is not None:
+                ids = tuple(n.id for n in walk[i:j])
+                cost = later.usage.input - earlier.usage.input
+                nodes[ids[0]] = reported(cost)
+                settled = Span(tuple(walk[i:j]), cost, proof)
+                if len(ids) > 1:
+                    lumps[ids[0]] = ids
+            else:
+                nodes[walk[i].id] = reported(earlier.usage.output)
+                self._fill(walk, (i + 1, j), images, nodes, lumps)
+        self._settled[key] = (nodes, lumps, settled)
+        return nodes, lumps, settled
 
     def _fill(
         self,
@@ -309,7 +382,7 @@ class Meter:
         prefix = prefix_length(walk)
         for node in walk[prefix:]:
             if node.derived_from is not None:
-                old = self.measure(node.derived_from, images).request
+                old = self._measured(node.derived_from, images).request
                 return (old.base, prefix) if old.base_nodes else (NONE, 0)
         return NONE, 0
 
@@ -337,7 +410,7 @@ class Meter:
         origins = [n.copied_from for n in run]
         last = origins[-1]
         assert last is not None
-        original = self.measure(last, images)
+        original = self._measured(last, images)
         k = 0
         while k < len(run):
             node, origin = run[k], origins[k]
