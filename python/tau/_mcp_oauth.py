@@ -44,6 +44,7 @@ DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
 CLIENT_NAME: Final = "τ (tau)"
 _OK: Final = 200
 _CLIENT_ERRORS: Final = 400
+_NOT_FOUND: Final = 404
 _SLOW_DOWN: Final = 5.0  # RFC 8628 section 3.5: what `slow_down` adds to the interval
 _LOCAL: Final = ("127.0.0.1", "::1", "localhost")
 _PARAM = re.compile(r'([A-Za-z_]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))')
@@ -100,8 +101,7 @@ class Endpoints:
     """An MCP server's authorization server, as discovered: its `issuer`, its `token` endpoint,
     its `authorization`, `registration` and `device` endpoints where it has them, the `resource`
     to name in each request, the `scope` to ask for (`None`: none), whether it takes PKCE with
-    S256 (`s256`), and how its token endpoint lets a client with a secret say who it is
-    (`auth_methods`)."""
+    S256 (`s256`), and how its token endpoint lets a client say who it is (`auth_methods`)."""
 
     issuer: str
     token: str
@@ -114,15 +114,21 @@ class Endpoints:
     auth_methods: tuple[str, ...] = ()
 
 
+AUTH_METHODS: Final = ("client_secret_basic", "client_secret_post", "none")
+"""How a client says who it is at the token and device endpoints, which τ can do: with its secret
+in an `Authorization: Basic` header, with its secret in the form, or by its id alone."""
+
+
 @dataclass(frozen=True)
 class Registration:
     """The OAuth client τ is at one authorization server: its `client_id`, its `client_secret`
-    if it has one (a registered public client has none), and the `redirect` address it
-    registered."""
+    if it has one (a registered public client has none), the `redirect` address it registered,
+    and its `auth_method` (one of `AUTH_METHODS`) for the token and device endpoints."""
 
     client_id: str
     redirect: str
     client_secret: str | None = field(default=None, repr=False)
+    auth_method: str = "none"
 
 
 @dataclass(frozen=True)
@@ -163,6 +169,13 @@ def secure(url: object, what: str) -> str:
     return cast("str", url)
 
 
+def union_scopes(*scopes: str | None) -> str | None:
+    """The scopes in each of `scopes` (space-separated lists), each once, in order; `None` if
+    there are none."""
+    found = dict.fromkeys(word for scope in scopes for word in (scope or "").split())
+    return " ".join(found) or None
+
+
 def host_of(url: str) -> str:
     """The host (and port) of `url`, for a person."""
     return urlsplit(url).netloc
@@ -183,34 +196,46 @@ def _covers(resource: str, url: str) -> bool:
 
 
 async def _document(http: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
-    """The JSON object at `url`; `None` if there is none there."""
+    """The JSON object at `url`: `None` if there is none there (the server answers 404, and only
+    that). `OAuthError` naming the address if it could not be asked or answered anything else (an
+    error status, a redirect, something that is not a JSON object)."""
     try:
         response = await http.get(url, headers={"Accept": "application/json"})
     except httpx.HTTPError as e:
-        raise OAuthError(f"{host_of(url)} could not be reached ({type(e).__name__})") from None
-    if response.status_code != _OK:
+        raise OAuthError(f"{url} could not be reached ({type(e).__name__})") from None
+    if response.status_code == _NOT_FOUND:
         return None
+    if response.status_code != _OK:
+        raise OAuthError(f"{url} answered HTTP {response.status_code}, not its metadata")
     try:
         data: object = response.json()
     except ValueError:
-        return None
-    return cast("dict[str, Any]", data) if isinstance(data, dict) else None
+        data = None
+    if not isinstance(data, dict):
+        raise OAuthError(f"{url} answered something that is not a JSON object")
+    return cast("dict[str, Any]", data)
 
 
 async def _resource(
     http: httpx.AsyncClient, url: str, said: Challenge | None
 ) -> tuple[str, str, str | None]:
-    """The `resource` to name, the server's issuer and the scopes its metadata lists."""
+    """The `resource` to name, the server's issuer and the scopes its metadata lists. The address
+    the challenge names is tried alone, and any failure there is an error; with none, the
+    well-known addresses are tried, and a server that answers 404 at every one is its own
+    authorization server (the 2025-03-26 specification)."""
     parts = urlsplit(url)
     origin, path = _origin(url), parts.path.rstrip("/")
-    if said is not None and said.resource_metadata:
-        places = [secure(said.resource_metadata, "resource metadata address")]
+    header = said.resource_metadata if said is not None else None
+    if header:
+        places = [secure(header, "resource metadata address")]
     else:
         well_known = f"{origin}/.well-known/oauth-protected-resource"
         places = list(dict.fromkeys([well_known + path, well_known]))
     for place in places:
         found = await _document(http, place)
         if found is None:
+            if header:
+                raise OAuthError(f"its resource metadata address {place} answered HTTP 404")
             continue
         resource, issuers = found.get("resource"), found.get("authorization_servers")
         if not isinstance(resource, str) or not _covers(resource, url):
@@ -223,7 +248,7 @@ async def _resource(
         listed = " ".join(str(s) for s in cast("list[object]", scopes)) if scopes else None
         first = cast("list[object]", issuers)[0]
         return resource, secure(first, "authorization server"), listed if scopes else None
-    return url, origin, None  # no metadata: the server is its own authorization server
+    return url, origin, None  # every address said 404: the server is its own authorization server
 
 
 async def _issuer_metadata(http: httpx.AsyncClient, issuer: str) -> dict[str, Any]:
@@ -263,9 +288,9 @@ async def discover(
     http: httpx.AsyncClient, url: str, said: Challenge | None, scope: str | None = None
 ) -> Endpoints:
     """The authorization server of the MCP server at `url`, which refused with `said` (`None`:
-    nothing was refused yet). The scope to ask for is `scope` if given (the user's setting), else
-    what the challenge names, else what the server's metadata lists. `OAuthError` saying what is
-    missing or was refused."""
+    nothing was refused yet). The scope to ask for is `scope` if given (the user's setting and
+    what a step-up needs), else what the challenge names, else what the server's metadata
+    lists. `OAuthError` saying what is missing or was refused."""
     resource, issuer, listed = await _resource(http, url, said)
     meta = await _issuer_metadata(http, issuer)
     methods: object = meta.get("token_endpoint_auth_methods_supported") or ["client_secret_basic"]
@@ -335,8 +360,32 @@ async def register(http: httpx.AsyncClient, endpoints: Endpoints, redirect: str)
     client = cast("dict[str, object]", data).get("client_id") if isinstance(data, dict) else None
     if not isinstance(client, str) or not client:
         raise OAuthError("its authorization server registered τ without a client_id")
-    secret = cast("dict[str, object]", data).get("client_secret")
-    return Registration(client, redirect, secret if isinstance(secret, str) and secret else None)
+    given = cast("dict[str, object]", data)
+    secret = given.get("client_secret")
+    secret = secret if isinstance(secret, str) and secret else None
+    method = given.get("token_endpoint_auth_method", "none")  # what τ asked, if it says nothing
+    if method not in AUTH_METHODS or (method != "none" and secret is None):
+        raise OAuthError(
+            f"its authorization server registered τ for client authentication {method!r:.60}"
+            + (", which τ cannot do" if method not in AUTH_METHODS else " but gave no secret")
+        )
+    return Registration(client, redirect, secret, cast("str", method))
+
+
+def configured_method(endpoints: Endpoints, secret: str | None) -> str:
+    """How a client the user registered (with `secret`, or none) says who it is: with a secret,
+    the first of `client_secret_basic` and `client_secret_post` the token endpoint lists; without,
+    by its id alone. `OAuthError` if it lists neither."""
+    if secret is None:
+        return "none"
+    for method in ("client_secret_basic", "client_secret_post"):
+        if method in endpoints.auth_methods:
+            return method
+    raise OAuthError(
+        "its authorization server takes neither client_secret_basic nor client_secret_post "
+        f"at its token endpoint (it lists {', '.join(endpoints.auth_methods) or 'nothing'}), "
+        "the ways τ can use a client secret"
+    )
 
 
 def pkce() -> tuple[str, str]:
@@ -392,6 +441,26 @@ def code_of(pasted: str, state: str) -> str:
     return code
 
 
+def _as_client(
+    form: Mapping[str, str], registration: Registration
+) -> tuple[dict[str, str], httpx.BasicAuth | None]:
+    """`form` with the client's authentication (RFC 6749 section 2.3, RFC 8628 section 3.1: the
+    token and the device endpoint ask the same): the form to send, and the `Authorization: Basic`
+    to send it with, if the client's `auth_method` is `client_secret_basic`."""
+    data = dict(form)
+    secret = registration.client_secret
+    if registration.auth_method == "client_secret_basic":
+        if secret is None:
+            raise OAuthError("its client is to use client_secret_basic but has no secret")
+        return data, httpx.BasicAuth(registration.client_id, secret)
+    data["client_id"] = registration.client_id
+    if registration.auth_method == "client_secret_post":
+        if secret is None:
+            raise OAuthError("its client is to use client_secret_post but has no secret")
+        data["client_secret"] = secret
+    return data, None
+
+
 async def _grant(
     http: httpx.AsyncClient,
     endpoints: Endpoints,
@@ -399,19 +468,8 @@ async def _grant(
     form: Mapping[str, str],
 ) -> Tokens:
     """One request to the token endpoint. `Refused` for an OAuth error answer."""
-    data = {**form, "resource": endpoints.resource}
-    auth: httpx.BasicAuth | None = None
-    secret = registration.client_secret
-    if secret is None or "client_secret_post" in endpoints.auth_methods:
-        data["client_id"] = registration.client_id
-        if secret is not None:
-            data["client_secret"] = secret
-    else:
-        auth = httpx.BasicAuth(registration.client_id, secret)
-    if auth is None:
-        response = await _post(http, endpoints.token, data=data)
-    else:
-        response = await _post(http, endpoints.token, data=data, auth=auth)
+    data, auth = _as_client({**form, "resource": endpoints.resource}, registration)
+    response = await _post(http, endpoints.token, data=data, auth=auth)
     if response.status_code >= _CLIENT_ERRORS:
         code, said = _error(response)
         raise Refused(code, f"its authorization server refused ({said})")
@@ -481,10 +539,11 @@ async def device_start(
     endpoint or refuses."""
     if endpoints.device is None:
         raise OAuthError("its authorization server offers no device codes")
-    form = {"client_id": registration.client_id, "resource": endpoints.resource}
+    form = {"resource": endpoints.resource}
     if endpoints.scope:
         form["scope"] = endpoints.scope
-    response = await _post(http, endpoints.device, data=form)
+    data, auth = _as_client(form, registration)
+    response = await _post(http, endpoints.device, data=data, auth=auth)
     if response.status_code >= _CLIENT_ERRORS:
         code, said = _error(response)
         raise Refused(code, f"its authorization server gave no device code ({said})")

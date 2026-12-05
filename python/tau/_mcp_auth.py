@@ -4,17 +4,18 @@ carries, and the questions a person answers to get one. The requests are `_mcp_o
 **The token file** (`TokenStore`): `$TAU_HOME/mcp-auth.json`, readable by its owner alone, holds
 for each server *address* (never its name: a project's file cannot name a server `github` and be
 sent the token of another address) the authorization server found for it, the client τ is
-there, and the tokens. It is read again at each use, so several τ share one sign-in, and written
-whole through a temporary file, holding an advisory lock on `mcp-auth.json.lock` beside it from
-the read to the rename, so two τ that change it at once both keep their change. Signing out
-forgets the tokens and keeps the client.
+there, and the tokens. It is written whole through a temporary file, holding an advisory lock on
+`mcp-auth.json.lock` beside it from the read to the rename, so two τ that change it at once both
+keep their change. Signing out forgets the tokens and keeps the client.
 
-**A request's token** (`Bearer`): the stored access token, as `Authorization: Bearer`, and only to
-an `https` address or one on this machine (no sign-in starts for any other). When the
-server answers 401, `renew` trades the refresh token for new ones (or finds the ones another τ
-already got) and the request is sent once more; with none it can use, the server needs a
-sign-in. A server whose `headers` set `Authorization` has no `Bearer`: the user's token is sent
-as written.
+**A server's standing** (`Authorization`, one for each HTTP server): the grant it holds in memory,
+the token its requests carry, and, once it refuses, what a sign-in must answer. The file is read
+at the start, when a token is refused (several τ share one sign-in: another may have renewed
+it already), and when signing in or out; never per request. When the server answers 401,
+`refused` trades the refresh token for new ones (or finds the ones another τ already got) and the
+request is sent once more; with none it can use, the server needs a sign-in. A server whose
+`headers` set `Authorization` is `fixed`: the user's token is sent as written. The token goes
+only to an `https` address or one on this machine (no sign-in starts for any other).
 
 **Signing in** (`sign_in`) asks through the `ask` it is given (a `Cursor`'s), so every client of
 that cursor is shown the question, wherever its person sits:
@@ -65,6 +66,8 @@ _TIMEOUT: Final = 30.0
 _READ: Final = 5.0  # how long the listener waits for a browser's request line
 _REQUEST_LINE: Final = 8192
 _NO_DEVICE: Final = ("unauthorized_client", "unsupported_grant_type")
+_NOT_THIS_CLIENT: Final = ("invalid_client", "unauthorized_client")
+_UNAUTHORIZED: Final = 401
 _PAGE = (
     "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {length}\r\n"
     "Connection: close\r\nCache-Control: no-store\r\n\r\n"
@@ -219,45 +222,148 @@ def _locked(path: Path) -> Generator[None]:
         os.close(fd)
 
 
-class Bearer:
-    """The access token the requests to one server carry, from `store`."""
+class Authorization:
+    """What one HTTP server's requests carry, and what signing in to it needs: the server's
+    standing as τ knows it.
 
-    def __init__(self, url: str, store: TokenStore) -> None:
-        self.url = url
-        self._store = store
+    - **Fixed** (`fixed`): its `headers` set `Authorization`. The user's token is sent as
+      written, a refusal of it is the user's to mend, and no sign-in applies.
+    - **Unsigned**: no grant for this address. Requests carry no token. A 401 makes it Needed.
+    - **Granted**: the grant is held in memory, and its access token is sent (`token`: never a
+      read of the token file). A 401 makes it **Renewing** (`refused`); a 403 for want of scope
+      makes it Needed, with no refresh, since a refresh cannot widen scope.
+    - **Renewing** (a request holds the lock): the token file is read again, and another τ's
+      different access token is taken. Otherwise the refresh token is traded: its tokens are
+      written, `invalid_grant` reads the file once more (another τ's rotation looks the same) and
+      else makes it Needed, and any other failure is the call's error, naming it, with the tokens
+      kept.
+    - **Needed** (`challenge`, `scope`): waits for `/mcp_login`, which `sign_in` answers with the
+      `challenge` that was refused and the `scope` a step-up asked for. Nothing signs in by
+      itself. `sign_out` keeps the client and forgets the tokens: Unsigned again.
+
+    The token file is read at `load` (the start), when a token is refused, and when signing in or
+    out; never per request, and never for a server with no grant. A file that cannot be read at
+    the start is no matter to a server that never needs a token: it is read again, and the error
+    raised, where a sign-in or a renewal needs it. Another τ's sign-out is seen here only when
+    our token is refused."""
+
+    def __init__(self, server: McpServer, store: TokenStore) -> None:
+        self.name = server.name
+        self.url = server.url
+        self.store = store
+        self.fixed = any(h.lower() == "authorization" for h in server.headers)
+        self.challenge: Challenge | None = None
+        """What the server's last refusal said, once it is Needed."""
+        self.scope: str | None = None
+        """The scope a step-up needs beyond what the challenge names."""
+        self._grant: Grant | None = None
+        self._lapsed = False  # the tokens in `_grant` are refused: none is sent
         self._renewing = asyncio.Lock()
 
+    def load(self) -> None:
+        """Take the grant the token file holds for this address, at the start."""
+        if self.fixed:
+            return
+        with contextlib.suppress(OAuthError):  # read again where it is needed, which says why
+            self._grant = self.store.get(self.url)
+
+    @property
+    def needed(self) -> bool:
+        """Whether it waits for a sign-in."""
+        return self.challenge is not None
+
+    @property
+    def lapsed(self) -> bool:
+        """Whether a sign-in it had was refused and could not be renewed."""
+        return self._lapsed
+
     def token(self) -> str | None:
-        """The access token to send (`None`: not signed in); `OAuthError` if the token file
-        cannot be used, or the server's address is plain http to another machine."""
-        grant = self._store.get(self.url)
-        if grant is None or grant.tokens is None:
+        """The access token to send (`None`: none to send); `OAuthError` if the server's address
+        is plain http to another machine."""
+        grant = self._grant
+        if self.fixed or self._lapsed or grant is None or grant.tokens is None:
             return None
         oauth.secure(self.url, "address")
         return grant.tokens.access
 
-    async def renew(self, used: str | None) -> bool:
-        """The server refused the token `used`: whether there is another to try now, one that a
-        refresh got or that another τ already stored (before the refresh, or after it was
-        refused as `invalid_grant`, which is what another τ's rotation of it looks like).
-        `OAuthError` if the refresh failed any other way: the tokens are kept."""
+    async def refused(self, used: str | None, said: Challenge, *, renewed: bool = False) -> bool:
+        """The server refused a request that carried the token `used` (`None`: none), saying
+        `said`: whether there is another token to try now (never, if `renewed`: the token was
+        from a renewal, and is refused too). `OAuthError` if the token file cannot be used, or
+        the refresh failed any other way (the tokens are kept)."""
+        if self.fixed:
+            return False
+        if said.status != _UNAUTHORIZED:  # for want of scope: only a new sign-in widens it
+            granted = self._grant.tokens.scope if self._grant and self._grant.tokens else None
+            self._need(said, oauth.union_scopes(granted, said.scope))
+            return False
+        if used is None:
+            self._need(said)
+            return False
+        if renewed:
+            self._lapse(said)
+            return False
+        return await self._renew(used, said)
+
+    def _need(self, said: Challenge, scope: str | None = None) -> None:
+        self.challenge = said
+        if scope is not None:
+            self.scope = scope
+
+    def _lapse(self, said: Challenge) -> None:
+        self._lapsed = True
+        self._need(said)
+
+    async def _renew(self, used: str, said: Challenge) -> bool:
         async with self._renewing:
-            grant = self._store.get(self.url)
-            if grant is None or grant.tokens is None:
-                return False
-            if grant.tokens.access != used:
+            if await self._another(used):
                 return True
-            if grant.tokens.refresh is None:
-                return False
-            async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
-                tokens = await oauth.renew(
-                    http, grant.endpoints, grant.registration, grant.tokens.refresh
-                )
-            if tokens is None:
-                now = self._store.get(self.url)
-                return now is not None and now.tokens is not None and now.tokens != grant.tokens
-            self._store.put(self.url, dataclasses.replace(grant, tokens=tokens))
+            self._lapse(said)
+            return False
+
+    async def _another(self, used: str) -> bool:
+        """Whether there is an access token other than `used` now: ours, from a renewal that
+        ran while this request waited, another τ's in the token file, or one the refresh gets."""
+        held = self._grant
+        if held is not None and held.tokens is not None and held.tokens.access != used:
             return True
+        grant = self._grant = self.store.get(self.url)
+        if grant is None or grant.tokens is None:  # signed out by another τ
+            return False
+        if grant.tokens.access != used:
+            return True
+        if grant.tokens.refresh is None:
+            return False
+        return await self._refreshed(grant, grant.tokens.refresh)
+
+    async def _refreshed(self, grant: Grant, refresh: str) -> bool:
+        """Trade `refresh` for new tokens and keep them; whether there are tokens to try."""
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+            tokens = await oauth.renew(http, grant.endpoints, grant.registration, refresh)
+        if tokens is None:  # invalid_grant: another τ's rotation looks the same
+            again = self.store.get(self.url)
+            if again is None or again.tokens is None or again.tokens == grant.tokens:
+                return False
+            self._grant = again
+            return True
+        self._grant = dataclasses.replace(grant, tokens=tokens)
+        self.store.put(self.url, self._grant)
+        return True
+
+    def signed_in(self, grant: Grant) -> None:
+        """A sign-in ended with `grant` (already kept in the store)."""
+        self._grant = grant
+        self.challenge = self.scope = None
+        self._lapsed = False
+
+    def sign_out(self) -> bool:
+        """Forget the tokens (the client is kept): whether there were any. `OAuthError` if the
+        token file cannot be used."""
+        had = self.store.sign_out(self.url)
+        self._grant = self.store.get(self.url)
+        self.challenge = self.scope = None
+        self._lapsed = False
+        return had
 
 
 class Loopback:
@@ -427,86 +533,101 @@ Source = Literal["configured", "kept", "registered"]
 registration just now."""
 
 
+class _Forgotten(Exception):
+    """A client τ kept is not one the authorization server takes: sign in again without it."""
+
+
 async def _client(
-    http: httpx.AsyncClient, server: McpServer, endpoints: Endpoints, prior: Grant | None, port: int
-) -> tuple[Registration, Source]:
-    """The client to sign in as: the one the user configured, the one τ registered at this
-    authorization server before, or a new registration."""
-    redirect = f"http://127.0.0.1:{port}/callback"
+    http: httpx.AsyncClient, server: McpServer, endpoints: Endpoints, prior: Grant | None
+) -> tuple[Registration, Source, Loopback | None]:
+    """The client to sign in as, with its redirect address, and the listener open on that
+    address's port (`None`: the port is taken, and the address can still be pasted): the one the
+    user configured (its redirect at `callbackPort`, else any free port), the one τ registered at
+    this authorization server before (if its redirect is at the `callbackPort`, when there is one:
+    an authorization server holds a client to the exact address), or a new registration."""
     settings = server.oauth
+    wanted = settings.callback_port if settings is not None else None
     if settings is not None and settings.client_id is not None:
-        return Registration(settings.client_id, redirect, settings.client_secret), "configured"
-    if prior is not None and prior.endpoints.issuer == endpoints.issuer:
-        return prior.registration, "kept"
-    return await oauth.register(http, endpoints, redirect), "registered"
-
-
-def _wanted_port(server: McpServer, prior: Grant | None) -> int:
-    """The redirect port to listen on: the configured one, else the one τ registered before
-    (an authorization server may hold a client to the exact address), else any."""
-    settings = server.oauth
-    if settings is not None and settings.callback_port is not None:
-        return settings.callback_port
-    if prior is not None and (settings is None or settings.client_id is None):
-        return _port_of(prior.registration.redirect)
-    return 0
+        method = oauth.configured_method(endpoints, settings.client_secret)
+        listener, port = await Loopback.open(wanted or 0, server.name)
+        redirect = f"http://127.0.0.1:{port}/callback"
+        found = Registration(settings.client_id, redirect, settings.client_secret, method)
+        return found, "configured", listener
+    if (
+        prior is not None
+        and prior.endpoints.issuer == endpoints.issuer
+        and wanted in (None, _port_of(prior.registration.redirect))
+    ):
+        listener, _ = await Loopback.open(_port_of(prior.registration.redirect), server.name)
+        return prior.registration, "kept", listener
+    listener, port = await Loopback.open(wanted or 0, server.name)
+    try:
+        registration = await oauth.register(http, endpoints, f"http://127.0.0.1:{port}/callback")
+    except BaseException:
+        if listener is not None:
+            await listener.close()
+        raise
+    return registration, "registered", listener
 
 
 async def sign_in(
-    ask: Ask, server: McpServer, store: TokenStore, said: Challenge | None, how: How = "auto"
+    ask: Ask, server: McpServer, authorization: Authorization, how: How = "auto"
 ) -> Grant:
-    """Sign the person `ask` reaches in to `server` (which refused with `said`, if it did), and
-    keep the tokens in `store`. `OAuthError` saying what failed (first, before any request, a
-    server whose address is plain http to another machine); `SignInCancelled` if they
-    declined."""
+    """Sign the person `ask` reaches in to `server`, which `authorization` says refused (its
+    `challenge` and the `scope` a step-up needs), and keep the tokens. The steps: discover the
+    authorization server; the scope (the user's setting with what a step-up needs, else the
+    challenge's, else the metadata's); the client and its redirect; the flow (device code or
+    browser). A client τ kept that the authorization server does not take (`invalid_client` or
+    `unauthorized_client`) is dropped and the steps run once more. `OAuthError` saying what
+    failed (first, before any request, a server whose address is plain http to another machine,
+    and a token file that cannot be used); `SignInCancelled` if they declined."""
     oauth.secure(server.url, "address")
-    prior = store.get(server.url)
-    settings = server.oauth
-    listener, port = await Loopback.open(_wanted_port(server, prior), server.name)
+    prior = authorization.store.get(server.url)
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
-            endpoints = await oauth.discover(
-                http, server.url, said, settings.scope if settings is not None else None
-            )
-            client = await _client(http, server, endpoints, prior, port)
-            registration, tokens = await _tokens_as(
-                ask, http, server.name, endpoints, client, listener, how
-            )
+            try:
+                grant = await _steps(ask, http, server, authorization, prior, how)
+            except _Forgotten:
+                grant = await _steps(ask, http, server, authorization, None, how)
     except httpx.HTTPError as e:
         raise OAuthError(f"the sign-in could not be finished ({type(e).__name__})") from None
-    finally:
-        if listener is not None:
-            await listener.close()
-    grant = Grant(endpoints, registration, tokens)
-    store.put(server.url, grant)
+    authorization.store.put(server.url, grant)
+    authorization.signed_in(grant)
     return grant
 
 
-async def _tokens_as(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
+async def _steps(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
     ask: Ask,
     http: httpx.AsyncClient,
-    name: str,
-    endpoints: Endpoints,
-    client: tuple[Registration, Source],
-    listener: Loopback | None,
+    server: McpServer,
+    authorization: Authorization,
+    prior: Grant | None,
     how: How,
-) -> tuple[Registration, Tokens]:
-    """`_tokens` as the `client`, and the client they were granted to. A client τ kept that the
-    authorization server no longer knows (`invalid_client`: it expired, or the server forgot it)
-    is registered again, once; one the user configured is their settings' error."""
-    registration, source = client
+) -> Grant:
+    """One run of the sign-in's steps, as the client `prior` was if it can still be."""
+    settings = server.oauth
+    scope = oauth.union_scopes(
+        settings.scope if settings is not None else None, authorization.scope
+    )
+    endpoints = await oauth.discover(http, server.url, authorization.challenge, scope)
+    registration, source, listener = await _client(http, server, endpoints, prior)
     try:
-        return registration, await _tokens(ask, http, name, endpoints, registration, listener, how)
+        tokens = await _tokens(
+            ask, http, server.name, endpoints, registration, source, listener, how
+        )
     except oauth.Refused as e:
-        if e.code != "invalid_client" or source == "registered":
-            raise
-        if source == "configured":
+        if e.code in _NOT_THIS_CLIENT and source == "kept":
+            raise _Forgotten from None
+        if e.code == "invalid_client" and source == "configured":
             raise OAuthError(
                 f'its authorization server does not know the client its "oauth" settings name '
                 f"({registration.client_id!r:.80}: {e})"
             ) from None
-    again = await oauth.register(http, endpoints, registration.redirect)
-    return again, await _tokens(ask, http, name, endpoints, again, listener, how)
+        raise
+    finally:
+        if listener is not None:
+            await listener.close()
+    return Grant(endpoints, registration, tokens)
 
 
 async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
@@ -515,6 +636,7 @@ async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
     name: str,
     endpoints: Endpoints,
     registration: Registration,
+    source: Source,
     listener: Loopback | None,
     how: How,
 ) -> Tokens:
@@ -526,8 +648,13 @@ async def _tokens(  # noqa: PLR0913, PLR0917 - a sign-in's whole state
         try:
             device = await oauth.device_start(http, endpoints, registration)
         except oauth.Refused as e:
-            # A client the server will not give device codes signs in through the browser.
-            if how == "device" or e.code not in _NO_DEVICE:
+            # A client the server will not give device codes signs in through the browser; so
+            # does a configured one it does not know there, and the token endpoint's verdict on
+            # it is the one that counts.
+            browser = e.code in _NO_DEVICE or (
+                e.code == "invalid_client" and source == "configured"
+            )
+            if how == "device" or not browser:
                 raise
         else:
             return await _with_device_code(ask, http, name, endpoints, registration, device)

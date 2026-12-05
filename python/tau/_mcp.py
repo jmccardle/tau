@@ -51,7 +51,7 @@ from tau._core import Image, Outcome
 from tau._events import NoticeLevel
 from tau._handles import Cursor, TreeHandle
 from tau._mcp_auth import FILE as AUTH_FILE
-from tau._mcp_auth import Bearer, SignInCancelled, TokenStore, sign_in
+from tau._mcp_auth import Authorization, SignInCancelled, TokenStore, sign_in
 from tau._mcp_client import McpClient, McpError, McpExited, McpSignIn, McpStartError, McpTool
 from tau._mcp_config import (
     PROJECT_FILES,
@@ -61,7 +61,7 @@ from tau._mcp_config import (
     McpServer,
     servers,
 )
-from tau._mcp_oauth import Challenge, OAuthError
+from tau._mcp_oauth import OAuthError
 from tau._protocols import Tool
 from tau._startup import LoadedConfig
 
@@ -208,12 +208,9 @@ class Mcp:
         self._tools: dict[str, list[_ServerTool]] = {}
         self._tree: TreeHandle | None = None
         self._store = TokenStore(auth_file)
-        self._bearers = {
-            s.name: Bearer(s.url, self._store)
-            for s in self.servers
-            if s.transport == "http" and not any(h.lower() == "authorization" for h in s.headers)
+        self._authorizations = {
+            s.name: Authorization(s, self._store) for s in self.servers if s.transport == "http"
         }
-        self._wants: dict[str, Challenge] = {}  # the servers that refused for want of a sign-in
         self.commands = (self.mcp, self.mcp_login, self.mcp_logout)
 
     @classmethod
@@ -258,6 +255,8 @@ class Mcp:
         self._tree = tree
         for warning in self.warnings:  # the start printed them; clients hear them from here
             tree.tell(warning, level="error")
+        for authorization in self._authorizations.values():
+            authorization.load()
         tasks = {s.name: asyncio.ensure_future(self._start_one(s)) for s in self.servers}
         if tasks:
             _, slow = await asyncio.wait(tasks.values(), timeout=self._within)
@@ -273,9 +272,8 @@ class Mcp:
                 continue
             self.failed[server.name] = why
             error = None if task.cancelled() else task.exception()
-            if isinstance(error, McpSignIn) and server.name in self._bearers:
+            if isinstance(error, McpSignIn) and server.name in self._signing_in():
                 # not broken: it waits for the person
-                self._wants[server.name] = error.challenge
                 self._report(f"{why}; τ starts without it", level="warning")
             else:
                 self._report(f"{why}; τ starts without it")
@@ -298,7 +296,10 @@ class Mcp:
 
     async def _start_one(self, server: McpServer) -> "_Started":
         client = await McpClient.start(
-            server, self._cwd, cancel_grace=_KILL_GRACE, bearer=self._bearers.get(server.name)
+            server,
+            self._cwd,
+            cancel_grace=_KILL_GRACE,
+            authorization=self._authorizations.get(server.name),
         )
         try:
             return client, await client.tools()
@@ -358,11 +359,8 @@ class Mcp:
             client, tools = await self._start_one(server)
         except McpStartError as e:
             self.failed[server.name] = str(e)
-            if isinstance(e, McpSignIn) and server.name in self._bearers:
-                self._wants[server.name] = e.challenge
             raise
         self.failed.pop(server.name, None)
-        self._wants.pop(server.name, None)
         self._clients[server.name] = client
         self._listed[server.name] = tools
         self._watch(client)
@@ -384,11 +382,16 @@ class Mcp:
         if self._tree is not None:
             self._tree.reassemble()
 
+    def _signing_in(self) -> dict[str, Authorization]:
+        """The servers a sign-in applies to: the HTTP servers whose `headers` do not set
+        `Authorization`."""
+        return {n: a for n, a in self._authorizations.items() if not a.fixed}
+
     def _signs_in(self, name: str) -> McpServer:
         """The server `name` (or, for `""`, the one server waiting for a sign-in), which must be
         one a sign-in applies to; `CommandFailed` saying why it is not."""
         if not name:
-            waiting = sorted(self._wants)
+            waiting = sorted(n for n, a in self._authorizations.items() if a.needed)
             if len(waiting) != 1:
                 raise CommandFailed(
                     "name the server: "
@@ -398,7 +401,7 @@ class Mcp:
         server = next((s for s in self.servers if s.name == name), None)
         if server is None:
             raise CommandFailed(f"no MCP server {name!r} is configured (/mcp lists them)")
-        if server.name not in self._bearers:
+        if server.name not in self._signing_in():
             raise CommandFailed(
                 f"MCP server {name} takes no sign-in: "
                 + (
@@ -421,7 +424,7 @@ class Mcp:
         """Sign in to an MCP server with OAuth, and start it."""
         found = self._signs_in(server)
         try:
-            await sign_in(cursor.ask, found, self._store, self._wants.get(found.name), how)
+            await sign_in(cursor.ask, found, self._authorizations[found.name], how)
         except SignInCancelled:
             raise CommandFailed(f"the sign-in to MCP server {found.name} was cancelled") from None
         except OAuthError as e:
@@ -436,7 +439,7 @@ class Mcp:
         """Forget the sign-in to an MCP server, and stop it."""
         found = self._signs_in(server)
         try:
-            had = self._store.sign_out(found.url)
+            had = self._authorizations[found.name].sign_out()
         except OAuthError as e:
             raise CommandFailed(f"MCP server {found.name}: {e}") from None
         await self._drop(found.name)
