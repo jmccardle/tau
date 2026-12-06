@@ -69,7 +69,7 @@ tool = BashTool(".")
 
 def stream() -> None:
     asyncio.run(tool.call(
-        '{"command": "for i in $(seq 100); do echo tick; sleep 0.02; done", "timeout": 60000}',
+        '{"command": "for i in $(seq 100); do echo tick; sleep 0.02; done", "timeout": 600000}',
         progress=seen.append,
     ))
 

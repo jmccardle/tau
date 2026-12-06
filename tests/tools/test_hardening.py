@@ -71,7 +71,11 @@ def test_each_call_has_its_own_thread(tmp_path: Path) -> None:
 
     async def scenario() -> list[Outcome]:
         tool = BashTool(tmp_path)
-        calls = [tool.call(json.dumps({"command": barrier, "timeout": 60_000})) for _ in range(100)]
+        # The tool's timeout is only a hang guard here (pytest-timeout is the test's own): its
+        # maximum, ten minutes. 60 s fired on a slow runner starting 100 shells.
+        calls = [
+            tool.call(json.dumps({"command": barrier, "timeout": 600_000})) for _ in range(100)
+        ]
         return list(await asyncio.gather(*calls))
 
     assert asyncio.run(scenario()) == [Outcome.Ok("together\n")] * 100
