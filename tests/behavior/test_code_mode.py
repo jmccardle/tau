@@ -598,3 +598,29 @@ async def test_history_follows_a_pruned_line_back_to_what_it_was_made_from(tmp_p
     assert "zeppelin berth is seven" in text, "the slot beside the old line is still found"
     assert "the zeppelin manifest lists nine crates of oranges" in text
     await h.close()
+
+
+@scenario
+async def test_walk_in_a_script_is_the_conversation_up_to_the_call(tmp_path: Path) -> None:
+    source = '[(n["kind"], n["by"], n["text"], [t for t, _ in n["calls"]]) for n in walk()][-2:]'
+    provider = FakeProvider([asks(call("code", source=source)), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
+    await h.send("look back")
+    await h.settle()
+    assert outcomes(h) == [
+        Outcome.Ok(
+            "[('user', 'frontend:term', 'look back', []), ('assistant', 'provider', '', ['code'])]"
+        )
+    ]
+    await h.close()
+
+
+@scenario
+async def test_walk_of_a_node_is_the_walk_to_it_and_of_no_node_an_error(tmp_path: Path) -> None:
+    source = "first = walk()[0]['id']\nprint(len(walk(first)))\nwalk(9999)"
+    provider = FakeProvider([asks(call("code", source=source)), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h) == [Outcome.Err("1\nKeyError: 'no node 9999' (line 3: walk(9999))")]
+    await h.close()

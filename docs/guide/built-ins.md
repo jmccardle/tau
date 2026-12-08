@@ -1425,6 +1425,14 @@ found = recall("context window")         # ids of the nodes that mention it
 [agent(task=preamble + t) for t in ("review a.py", "review b.py")]
 ```
 
+`walk()` is the conversation so far as a list of nodes, oldest first, each a dict with `id`,
+`kind` (`user`, `assistant`, `results`, ...), `by` (who wrote it, such as `frontend:tui` or
+`extension:jobs`), `text` and `calls`. `walk(id)` is the walk to any node of the session:
+
+```text
+asked = [n["text"] for n in walk() if n["kind"] == "user"]     # what was said to this cursor
+```
+
 A tool that answers an error raises `ToolError`. `help(bash)` prints a tool's description. The
 call answers what the script printed, then the value of its last line.
 

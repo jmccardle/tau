@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import cast
 
-from tau._core import Body, Node, Outcome, Part, Tree
+from tau._core import Author, Body, Node, Outcome, Part, Tree
 
 SLOT = "slot"
 """The kind of a `Custom` node that holds stored text."""
@@ -81,6 +81,32 @@ def text_of(body: Body) -> str:
 def kind_of(body: Body) -> str:
     """A node's kind as one word: `user`, `results`, or a `Custom` node's own kind."""
     return body.kind if isinstance(body, Body.Custom) else type(body).__name__.lower()
+
+
+def author_of(node: Node) -> str:
+    """Who wrote `node`, as a script reads it: `frontend:NAME`, `extension:NAME`, `provider`,
+    `tools` or `core`."""
+    by = node.by
+    kind = type(by).__name__.lower()
+    if isinstance(by, Author.Frontend):
+        return f"{kind}:{by.client}"
+    if isinstance(by, Author.Extension):
+        return f"{kind}:{by.name}"
+    return kind
+
+
+def seen(node: Node) -> dict[str, object]:
+    """`node` as a script's `walk()` gives it: its `id`, `kind` (`kind_of`), `by` (`author_of`),
+    `text` (`text_of`) and, for a reply that calls tools, `calls` as `(tool, arguments)` pairs."""
+    body = node.body
+    parts = body.parts if isinstance(body, Body.Assistant) else []
+    return {
+        "id": node.id,
+        "kind": kind_of(body),
+        "by": author_of(node),
+        "text": text_of(body),
+        "calls": [(p.tool, p.args_raw) for p in parts if isinstance(p, Part.Call)],
+    }
 
 
 def lineage(tree: Tree, at: int) -> list[Node]:

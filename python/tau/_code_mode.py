@@ -10,9 +10,9 @@ Three tools:
   offered is a function of the same name and arguments, called through that tool's hooks
   (`ToolCaller`), so `permissions` and every other guard judge a script's calls as they judge
   the model's. `store`, `recall` and `slots` are Python's own there: `store(value)` answers an
-  `int`, `recall(...)` a list of them, `slots[id]` a node's text. `parent` is the number of the
-  cursor that started this one (`tau._parents`), `None` if none did. `code` is not among the
-  functions: a script cannot run a script.
+  `int`, `recall(...)` a list of them, `slots[id]` a node's text, `walk()` the conversation as a
+  list of nodes. `parent` is the number of the cursor that started this one (`tau._parents`),
+  `None` if none did. `code` is not among the functions: a script cannot run a script.
 
 What a script does is logged beside the reply that called `code`, never on the walk: one
 `code_call` node per tool call, in order, each under the last; the slots it stores, in the same
@@ -44,7 +44,16 @@ from tau._core import Body, NoSuchNode, Outcome
 from tau._handles import NodeHandle
 from tau._parents import parent
 from tau._protocols import Progress
-from tau._recall import SLOT, call_log, everything, history, listed, search, text_of
+from tau._recall import (
+    SLOT,
+    call_log,
+    everything,
+    history,
+    listed,
+    search,
+    seen,
+    text_of,
+)
 from tau._tool_caller import ToolCaller
 from tau._tools import ToolError
 
@@ -157,6 +166,24 @@ class _Session:
 
         return self._on_loop(found())
 
+    def walk(self, at: object = None) -> list[dict[str, object]]:
+        """The conversation as nodes, oldest first: each a dict with `id`, `kind` ("system",
+        "user", "assistant", "results", "config", or a custom node's kind), `by` (who wrote it:
+        "frontend:NAME", "extension:NAME", "provider", "tools", "core"), `text`, and `calls` (the
+        `(tool, arguments)` pairs of a reply that calls tools). With no argument it is this
+        cursor's, up to the reply that called this script; `walk(id)` is the walk to any node."""
+        if at is not None and (isinstance(at, bool) or not isinstance(at, int | Result)):
+            raise TypeError(f"walk takes a node id, not {type(at).__name__}")
+        end = self._node.id if at is None else at.node if isinstance(at, Result) else at
+
+        async def walked() -> list[dict[str, object]]:
+            try:
+                return [seen(n) for n in self._node.tree.walk(end)]
+            except NoSuchNode:
+                raise KeyError(f"no node {end}") from None
+
+        return self._on_loop(walked())
+
     def read(self, id: int) -> str:
         async def text() -> str:
             try:
@@ -187,6 +214,7 @@ class _Session:
             store=self.store,
             recall=self.recall,
             slots=_Slots(self.read),
+            walk=self.walk,
             help=self.help,
             ToolError=ToolFailed,
             parent=parent(self._node.cursor(self._node.cursor_id).labels),
@@ -290,7 +318,9 @@ class CodeMode:
         of its last expression. Every other tool you have is a function with the same name and
         arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
         `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
-        `recall(query)` returns the ids of matching nodes. `help(bash)` describes a tool.
+        `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
+        a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
+        `help(bash)` or `help(walk)` describes one.
         `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no

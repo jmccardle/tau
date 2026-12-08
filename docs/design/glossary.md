@@ -1582,6 +1582,15 @@ The **text** of a node is a `System` or `User` node's text, an `Assistant` node'
 `Assistant` node, and a node copied forward counted as its copy. **`recall`** ranks the nodes of a
 history or of the whole session by BM25 over their text.
 
+### walk() (in a script)
+`tau._recall.seen`, `author_of` · D35 §2 · new
+
+A script's read of the tree by structure, where `recall` is by words: `walk()` is the walk of the
+node that called the script, `walk(id)` the walk to any node, as a list of dicts `{id, kind, by,
+text, calls}`. `kind` is `kind_of`, `by` is the author as text (`frontend:NAME`,
+`extension:NAME`, `provider`, `tools`, `core`), `text` the node's text, `calls` an `Assistant`
+node's calls as `(tool, arguments)` pairs. Plain values, so a script can keep them.
+
 ### undo marker, UndoMarker, return_to, reverses, priority (a marker's)
 `tau.UndoMarker` (`label`, `return_to`, `reverses`, `priority`, `extra`; `body()`, `of(body)`),
 `tau._markers` (`UNDO_KIND`, `MOVE`, `FILE`, `PRIORITY`) · D33 §1 (CV-01) · new (0.18)

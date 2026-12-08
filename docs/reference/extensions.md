@@ -386,7 +386,9 @@ Run a Python script that calls your tools, and get back what it prints and the v
 of its last expression. Every other tool you have is a function with the same name and
 arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
 `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
-`recall(query)` returns the ids of matching nodes. `help(bash)` describes a tool.
+`recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
+a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
+`help(bash)` or `help(walk)` describes one.
 `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
