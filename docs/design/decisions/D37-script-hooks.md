@@ -62,6 +62,9 @@ cursor is not closed and nothing is sent while a `code_hooks` node on its walk n
   (the refusal says to install one first).
 - `send` with no `to` from a cursor whose parent is a job with no hook goes past that job to
   the cursor that started it: a sub-agent started in the background by a bot reports to the bot.
+- **Failures are said.** A bot whose own script fails is over, hooks or not, and its starter is
+  told as for any job. A hook's call that fails leaves the bot there and sends its starter
+  `[job:P:N] a hook failed:` and the error: a bot that fails in silence is waited for for ever.
 - `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
 - A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
   message to itself in a minute.

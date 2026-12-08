@@ -238,7 +238,8 @@ class _Session:
 
         return self._on_loop(text())
 
-    def print(self, *values: object, sep: str = " ", end: str = "\n") -> None:
+    def print(self, *values: object, sep: str = " ", end: str = "\n", flush: bool = False) -> None:
+        """Python's `print`, into the call's answer; `flush` is accepted and changes nothing."""
         text = sep.join(str(v) for v in values) + end
         self.printed.append(text)
         if text.strip():
@@ -299,8 +300,14 @@ def _compiled(source: str) -> Script:
     try:
         return Script.of(source)
     except SyntaxError as e:
-        where = f"line {e.lineno}: {(e.text or '').strip()}"
-        raise ToolError(f"SyntaxError: {e.msg} ({where})") from None
+        text = (e.text or "").strip()
+        where = f"line {e.lineno}: {text}" if text else f"line {e.lineno}"
+        hint = (
+            ": a script is not a function; end it with the value as its last line"
+            if "'return' outside function" in e.msg
+            else ""
+        )
+        raise ToolError(f"SyntaxError: {e.msg}{hint} ({where})") from None
 
 
 def _define(

@@ -548,3 +548,65 @@ async def test_only_a_function_a_script_defined_is_a_hook(tmp_path: Path) -> Non
         )
     ]
     await h.close()
+
+
+@scenario
+async def test_a_bot_whose_own_script_fails_is_over_and_says_so(tmp_path: Path) -> None:
+    source = "def f(messages):\n    pass\npre_sample(f)\nprint('up', flush=True)\n1 / 0"
+    provider = FakeProvider([script(source, background=True), say("started"), say("oh")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert (
+        users(h)[1]
+        == "[job:0:1] code failed:\nup\nZeroDivisionError: division by zero (line 5: 1 / 0)"
+    )
+    assert h.session.cursors() == [h.cursor]
+    await h.close()
+
+
+FRAGILE = """
+def fragile(messages):
+    if "boom" in messages[-1]["text"]:
+        raise ValueError("no")
+    unhook(fragile)
+    return "bye"
+
+pre_sample(fragile)
+"""
+
+
+@scenario
+async def test_a_hook_that_fails_tells_the_starter_and_the_bot_stays(tmp_path: Path) -> None:
+    provider = FakeProvider(
+        [
+            script(FRAGILE, background=True),
+            asks(call("send", "c2", text="boom", to=1)),
+            say("sent"),
+            asks(call("send", "c3", text="fine", to=1)),
+            say("sent again"),
+            say("done"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    said = users(h)
+    assert said[1].startswith("[job:0:1] a hook failed:\nValueError: no")
+    assert said[-1] == "[job:0:1] code finished:\nbye"
+    await h.close()
+
+
+@scenario
+async def test_a_script_that_returns_is_told_how_a_script_ends(tmp_path: Path) -> None:
+    provider = FakeProvider([script("return 1"), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h.bodies()) == [
+        Outcome.Err(
+            "SyntaxError: 'return' outside function: a script is not a function; end it with "
+            "the value as its last line (line 1)"
+        )
+    ]
+    await h.close()

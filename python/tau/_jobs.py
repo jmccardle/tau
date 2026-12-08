@@ -154,6 +154,12 @@ def _said(body: Body.Results) -> str:
     return f"error: {outcome.error}" if isinstance(outcome, Outcome.Err) else "(interrupted)"
 
 
+def _failed(body: Body) -> str | None:
+    """The error of the call a `Results` node answers; `None` if it did not fail."""
+    outcome = body.outcomes[0][1] if isinstance(body, Body.Results) and body.outcomes else None
+    return outcome.error if isinstance(outcome, Outcome.Err) else None
+
+
 def _answered(job: Job, body: Body) -> str:
     """What a job's call answered, as the message its starter reads."""
     outcome = body.outcomes[0][1] if isinstance(body, Body.Results) and body.outcomes else None
@@ -295,10 +301,18 @@ class Jobs:
         if found is None or _over(cursor.tree, found[0].id):
             return None
         node, job = found
-        message = _ended(job, subject.ending, walk[-1].body)
-        bot = isinstance(subject.ending, Ending.Done) and hooks_on(cursor.tree, walk[-1].id)
-        if message is None or bot:
-            return None  # a bot stays for as long as it has a hook
+        last = walk[-1].body
+        message = _ended(job, subject.ending, last)
+        if message is None:
+            return None
+        if isinstance(subject.ending, Ending.Done) and hooks_on(cursor.tree, walk[-1].id):
+            failed = _failed(last)
+            if failed is None:
+                return None  # a bot stays for as long as it has a hook
+            if walk[-2].by != Author.Extension(self.name):  # a hook's call, not the job's own
+                if job.by in cursor.cursors():
+                    cursor.send(job.by, signed(job.label, f"a hook failed:\n{failed}"))
+                return None
         cursor.append(node.id, Body.Custom(JOB_DONE, message))
         cursor.set_auto(False)
         if job.by in cursor.cursors():
