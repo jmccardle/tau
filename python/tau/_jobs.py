@@ -16,12 +16,13 @@ message it reads at its next step (a cursor at rest wakes and answers), hangs a 
 beside the `job` node, and the cursor is closed.
 
 The call can be `code` (`CodeMode`): the job is then a script the model wrote, running with no
-model call for as long as it likes, with `sleep` to wait and `notify` to send its starter a
-message while it goes on. It starts with the variables the model's scripts had when it was
-started, and leaves none behind.
+model call for as long as it likes, with `sleep` to wait and `send` to message its parent (the
+cursor that started it, `tau._parents`) while it goes on. It starts with the variables the
+model's scripts had when it was started, and leaves none behind.
 
-Four tools: `jobs()` lists the jobs that have not finished, `cancel(job)` ends one, and for use in a
-job, `sleep(seconds)` and `notify(text)`.
+Four tools: `jobs()` lists the jobs that have not finished, `cancel(job)` ends one, for use in a
+job, `sleep(seconds)`; and `send(text, to)`, a message to another cursor, by default the parent
+of the one that sends (so a sub-agent has it too).
 
 A job does not start another, and Esc on the cursor that started one does not end it: `cancel`
 does, or aborting the job's own cursor. A job cut off by a restart comes back at rest and
@@ -50,6 +51,7 @@ from tau._core import (
 )
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._lines import prefix_length
+from tau._parents import name, parent
 from tau._protocols import CallDraft
 from tau._tools import ToolError
 
@@ -171,7 +173,7 @@ def _ended(job: Job, ending: Ending | None, last: Body) -> str | None:
 
 class Jobs:
     """Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and
-    `notify` tools (the module docstring)."""
+    `send` tools (the module docstring)."""
 
     name = "jobs"
     order: Mapping[str, int] = {"pre_tool": 100}
@@ -190,7 +192,7 @@ class Jobs:
     """`background`, the argument every other tool is shown with."""
 
     def __init__(self) -> None:
-        self.tools = (self.jobs, self.cancel, self.sleep, self.notify)
+        self.tools = (self.jobs, self.cancel, self.sleep, self.send)
         self._tree: TreeHandle | None = None
 
     async def start(self, tree: TreeHandle) -> None:
@@ -341,16 +343,30 @@ class Jobs:
         await asyncio.sleep(seconds)
         return f"slept {seconds:g} s"
 
-    async def notify(
-        self, node: NodeHandle, text: Annotated[str, "what to tell the cursor that started you"]
+    async def send(
+        self,
+        node: NodeHandle,
+        text: Annotated[str, "the message"],
+        to: Annotated[
+            int | None, "the number of the cursor to send to; left out, your parent"
+        ] = None,
     ) -> str:
-        """Only in a background job: send a message to whoever started the job, now, and keep
-        running. For a script that watches something: notify when it changes."""
-        found = _on(node.walk())
-        if found is None:
-            raise ToolError("notify is for a background job: here, just say it in your reply")
-        job = found[1]
-        if job.by not in node.cursors():
-            raise ToolError(f"cursor {job.by}, which started this job, is closed")
-        node.send(job.by, f"[{job.label}] {text}")
-        return f"sent to cursor {job.by}"
+        """Send a message to another cursor now, and keep going. With no `to` it goes to your
+        parent: the cursor that started you, if you are a background job or a sub-agent (in a
+        script, `parent` is its number). For a script that watches something: send when it
+        changes."""
+        labels = node.cursor(node.cursor_id).labels
+        target = parent(labels) if to is None else to
+        others = ", ".join(str(c) for c in node.cursors() if c != node.cursor_id) or "none"
+        if target is None:
+            raise ToolError(
+                "this cursor has no parent to send to (no job or agent started it): "
+                f"name a cursor with to (open: {others})"
+            )
+        if target == node.cursor_id:
+            raise ToolError(f"cursor {target} is this cursor: say it in your reply")
+        if target not in node.cursors():
+            whose = ", this cursor's parent," if to is None else ""
+            raise ToolError(f"cursor {target}{whose} is not open (open: {others})")
+        node.send(target, f"[{name(node.cursor_id, labels)}] {text}")
+        return f"sent to cursor {target}"

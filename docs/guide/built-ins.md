@@ -1472,7 +1472,9 @@ Four more tools come with it:
 - `cancel` ends one. Esc on your own cursor does not end the jobs it started; `cancel` does, or
   Esc on the job's cursor.
 - `sleep` waits a number of seconds.
-- `notify`, in a job, sends a message to whoever started it while the job goes on.
+- `send` sends a message to another cursor, which wakes it. With no `to` it goes to the sender's
+  parent, the cursor that started it: a job's, or a sub-agent's. On a cursor nothing started it
+  must name one, and the error lists the open cursors.
 
 **The guards apply.** A job's call goes through the same hooks as any call, on the job's cursor:
 a [permissions](#ask-before-a-tool-runs) rule that refuses it refuses it there, and one that asks
@@ -1487,7 +1489,7 @@ last = bash("wc -l < build.log")
 while True:
     now = bash("wc -l < build.log")
     if now != last:
-        notify("build.log is now " + now.strip() + " lines")
+        send("build.log is now " + now.strip() + " lines")
         last = now
     sleep(60)
 ```

@@ -12,6 +12,7 @@ from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, say, scenario
 
 from tau import (
+    Agents,
     Body,
     CallDraft,
     CodeMode,
@@ -154,7 +155,7 @@ async def test_every_tool_but_its_own_is_shown_the_argument(tmp_path: Path) -> N
         "jobs": False,
         "cancel": False,
         "sleep": False,
-        "notify": False,
+        "send": False,
     }
     await h.close()
 
@@ -253,14 +254,53 @@ async def test_cancel_of_no_job_names_the_running_ones(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_notify_outside_a_job_is_an_error(tmp_path: Path) -> None:
-    provider = FakeProvider([asks(call("notify", text="hi")), say("done")])
+async def test_send_with_no_parent_says_so_and_names_the_open_cursors(tmp_path: Path) -> None:
+    provider = FakeProvider([asks(call("send", text="hi")), say("done")])
     h = await Harness.create(tmp_path, provider=provider, extensions=[Jobs()])
     await h.send("go")
     await h.settle()
     assert outcomes(h.bodies()) == [
-        Outcome.Err("notify is for a background job: here, just say it in your reply")
+        Outcome.Err(
+            "this cursor has no parent to send to (no job or agent started it): "
+            "name a cursor with to (open: none)"
+        )
     ]
+    await h.close()
+
+
+@scenario
+async def test_send_to_a_cursor_that_is_not_open_or_is_the_sender_is_an_error(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider(
+        [asks(call("send", text="hi", to=7), call("send", "c2", text="hi", to=0)), say("done")]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h.bodies()) == [
+        Outcome.Err("cursor 7 is not open (open: none)"),
+        Outcome.Err("cursor 0 is this cursor: say it in your reply"),
+    ]
+    await h.close()
+
+
+@scenario
+async def test_a_sub_agent_sends_to_its_parent_by_default(tmp_path: Path) -> None:
+    provider = FakeProvider(
+        [
+            asks(call("agent", task="look")),
+            asks(call("send", "a1", text="halfway")),
+            say("found it"),
+            say("thanks"),
+            say("noted"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[Agents(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert "[agent:0:1] halfway" in users(h)
+    assert Outcome.Ok("sent to cursor 0") in outcomes([n.body for n in h.nodes()])
     await h.close()
 
 
@@ -276,14 +316,14 @@ seen = []
 for n in range(3):
     seen.append(shout("tick" + str(n)))
     if n == 1:
-        notify("halfway: " + seen[-1])
+        send("halfway: " + seen[-1])
     sleep(0.001)
 ", ".join(seen)
 """
 
 
 @scenario
-async def test_a_script_in_the_background_loops_sleeps_and_notifies_with_no_model_call(
+async def test_a_script_in_the_background_loops_sleeps_and_sends_with_no_model_call(
     tmp_path: Path,
 ) -> None:
     provider = FakeProvider(
@@ -377,3 +417,24 @@ async def test_cancel_stops_a_script_that_loops_for_ever(tmp_path: Path) -> None
     assert outcomes(h.bodies())[-1] == Outcome.Ok("job:0:1 cancelled")
     assert h.session.cursors() == [h.cursor]
     await h.close()  # and the worker thread has ended, or closing would wait for it for ever
+
+
+@scenario
+async def test_parent_in_a_script_is_the_cursor_that_started_the_job_and_none_elsewhere(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider(
+        [
+            script("parent is None"),
+            script('send("to " + str(parent), to=parent)', "c2", background=True),
+            say("started"),
+            say("noted"),
+            say("done"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h.bodies())[0] == Outcome.Ok("True")
+    assert users(h)[1:] == ["[job:0:1] to 0", "[job:0:1] code finished:\nsent to cursor 0"]
+    await h.close()

@@ -178,15 +178,16 @@ class Jobs
     async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
     async def jobs(self, node: NodeHandle) -> str
     name = 'jobs'
-    async def notify(
-        self,
-        node: NodeHandle,
-        text: Annotated[str, 'what to tell the cursor that started you'],
-    ) -> str
     order: Mapping[str, int] = {'pre_tool': 100}
     async def post_step(self, cursor: Cursor, subject: Subject) -> str | None
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
     async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+    async def send(
+        self,
+        node: NodeHandle,
+        text: Annotated[str, 'the message'],
+        to: Annotated[int | None, 'the number of the cursor to send to; left out, your parent'] = None,
+    ) -> str
     async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600']) -> str
     async def start(self, tree: TreeHandle) -> None
     async def stop(self) -> None

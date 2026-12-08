@@ -83,7 +83,7 @@ runs on the job's cursor for as long as it likes, calling tools through their ho
 model call. Two tools make it a monitor:
 
 - `sleep(seconds)` waits;
-- `notify(text)` sends the job's starter a message now, and the script goes on.
+- `send(text)` sends the job's parent (section 5) a message now, and the script goes on.
 
 Because the `job` node is `derived_from` the batch that asked, the script's history (D35 §4)
 reaches the asking branch: it starts with that branch's variables and definitions, and its
@@ -93,7 +93,16 @@ branch's history never reaches: a job hands back text, not variables.
 ### 5. The tools
 
 `jobs()` lists each job not over: label, running or at rest, who started it, and what it runs (a
-script's source, cut to one line). `cancel(job)`. `sleep(seconds)`. `notify(text)`.
+script's source, cut to one line). `cancel(job)`. `sleep(seconds)`.
+
+`send(text, to)` sends a message to another cursor: a `User` message authored by `jobs`, begun
+with the sender's name (`[job:0:1]`, `[agent:0:1]`, or `[cursor 2]`), which wakes the receiver.
+`to` is a cursor's number; left out, it is the sender's **parent**: the cursor that started it,
+read from its label `kind:P:N` (`tau._parents`), which `Agents` and `Jobs` both set. So a job
+and a sub-agent report the same way, and a script reads the same number as the variable
+`parent` (`None` on a cursor nothing started). `send` fails, naming the open cursors, when the
+cursor has no parent and names no `to`, and when the target is not open: the error is about the
+target, not about who may call the tool.
 
 ## Consequences
 
@@ -117,6 +126,6 @@ script's source, cut to one line). `cancel(job)`. `sleep(seconds)`. `notify(text
 - A program of more than one step: a cursor whose `pre_sample` runs a saved function over its
   walk, so each tick is a step, a restart resumes it, and `step_limit` bounds it. It needs a
   timer (an item added later), which core does not have and an extension can.
-- Mail between cursors in general (`send(to, text)` for the model, labels as addresses): a job's
-  report is the one case built.
+- Labels as addresses for `send` (it takes a cursor's number), and whether `send` belongs to
+  `jobs` or to an extension of its own: a sub-agent has it only where `jobs` is on.
 - Whether Esc on the asking cursor should end its jobs, as it ends its agents.

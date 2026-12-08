@@ -387,6 +387,7 @@ of its last expression. Every other tool you have is a function with the same na
 arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
 `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
 `recall(query)` returns the ids of matching nodes. `help(bash)` describes a tool.
+`parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
 files or network except through the tools.
@@ -979,7 +980,7 @@ class Jobs
 ```
 
 Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and
-`notify` tools (the module docstring).
+`send` tools (the module docstring).
 
 ### Jobs.__init__
 
@@ -1053,18 +1054,21 @@ async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600'
 Wait for a number of seconds. For a background script that checks something again
 and again: `sleep(60)` between checks.
 
-### Jobs.notify
+### Jobs.send
 
 ```python
-async def notify(
+async def send(
     self,
     node: NodeHandle,
-    text: Annotated[str, 'what to tell the cursor that started you'],
+    text: Annotated[str, 'the message'],
+    to: Annotated[int | None, 'the number of the cursor to send to; left out, your parent'] = None,
 ) -> str
 ```
 
-Only in a background job: send a message to whoever started the job, now, and keep
-running. For a script that watches something: notify when it changes.
+Send a message to another cursor now, and keep going. With no `to` it goes to your
+parent: the cursor that started you, if you are a background job or a sub-agent (in a
+script, `parent` is its number). For a script that watches something: send when it
+changes.
 
 ## LabelName
 

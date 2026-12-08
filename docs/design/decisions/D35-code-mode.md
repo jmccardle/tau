@@ -62,6 +62,8 @@ change to core, to the wire, or to the handles.
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
 - `store(value)` returns an `int`, `recall(query, scope, limit)` a list of them, `slots[id]` a
   node's text;
+- `parent` is the number of the cursor that started this one as a job or a sub-agent (D36 §5),
+  `None` if none did;
 - the builtins are a reduced set (what composes values; no `open`, `eval`, `exec`, `input`), and
   `import` finds seven modules (`collections`, `functools`, `itertools`, `json`, `math`, `re`,
   `textwrap`).

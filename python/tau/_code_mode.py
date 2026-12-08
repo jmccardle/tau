@@ -10,7 +10,8 @@ Three tools:
   offered is a function of the same name and arguments, called through that tool's hooks
   (`ToolCaller`), so `permissions` and every other guard judge a script's calls as they judge
   the model's. `store`, `recall` and `slots` are Python's own there: `store(value)` answers an
-  `int`, `recall(...)` a list of them, `slots[id]` a node's text. `code` is not among the
+  `int`, `recall(...)` a list of them, `slots[id]` a node's text. `parent` is the number of the
+  cursor that started this one (`tau._parents`), `None` if none did. `code` is not among the
   functions: a script cannot run a script.
 
 What a script does is logged beside the reply that called `code`, never on the walk: one
@@ -41,6 +42,7 @@ from tau._code_run import (
 from tau._code_state import NAMESPACE, Result, latest, restore, save
 from tau._core import Body, NoSuchNode, Outcome
 from tau._handles import NodeHandle
+from tau._parents import parent
 from tau._protocols import Progress
 from tau._recall import SLOT, call_log, everything, history, listed, search, text_of
 from tau._tool_caller import ToolCaller
@@ -187,6 +189,7 @@ class _Session:
             slots=_Slots(self.read),
             help=self.help,
             ToolError=ToolFailed,
+            parent=parent(self._node.cursor(self._node.cursor_id).labels),
         )
         given["__builtins__"] = {**safe_builtins(), "print": self.print}
         given["__name__"] = NAMESPACE
@@ -288,6 +291,7 @@ class CodeMode:
         arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
         `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
         `recall(query)` returns the ids of matching nodes. `help(bash)` describes a tool.
+        `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
         files or network except through the tools."""

@@ -1495,14 +1495,21 @@ A cursor whose every sample an extension answers in `pre_sample` (a reply, or a 
 no model is asked. Not a kind of cursor: the extension knows its own by a node on the walk.
 
 ### Jobs (extension), job, background
-`tau.Jobs` (`_jobs.py`), key `jobs`, tools `jobs`, `cancel`, `sleep`, `notify`; the tool argument
+`tau.Jobs` (`_jobs.py`), key `jobs`, tools `jobs`, `cancel`, `sleep`, `send`; the tool argument
 `background`; `tau._jobs.Job`; labels `job:P:N` · D36 · new · off by default
 
 The built-in extension that runs a call in the **background**: a call made with `background`
 true answers at once with a **job**'s label, and runs on a programmed cursor of its own, whose
 one-step program is that call. What it answered is sent to the cursor that asked as a message
 (`[job:P:N] tool finished:` and the text). A job whose call is `code` is a script running with
-no model call; `sleep` waits in it and `notify` sends its starter a message while it goes on.
+no model call; `sleep` waits in it and `send` messages its parent while it goes on.
+
+### parent (of a cursor), `parent` (in a script)
+`tau._parents.parent`, `name` · D36 §5 · new
+
+The cursor that started a cursor, read from its label `kind:P:N` (`agent:0:1`, `job:0:1`): `P`.
+Nothing else records it. `send` with no `to` sends there, and a `code` script has it as the
+variable `parent` (`None` where no label names one). It may be closed. Not a node's parent.
 
 ### job, job_done (nodes)
 `Custom` kinds `job` (`tau._jobs.JOB`) and `job_done` (`JOB_DONE`) · D36 §3 · new
