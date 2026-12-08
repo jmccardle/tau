@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -327,6 +327,69 @@ property tool: str
 ```
 
 The name of the tool being called. Read-only.
+
+## CodeMode
+
+```python
+class CodeMode
+    name = 'code'
+    options = Options
+```
+
+Gives the model the `store`, `recall` and `code` tools (the module docstring).
+
+### CodeMode.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### CodeMode.store
+
+```python
+async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
+```
+
+Keep text outside the conversation and get the id of the node that holds it. It is
+not shown to you again; read it back in `code` with `slots[id]`, or find it with
+`recall`.
+
+### CodeMode.recall
+
+```python
+async def recall(
+    self,
+    node: NodeHandle,
+    query: Annotated[str, 'words to look for'],
+    scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+    limit: Annotated[int, 'the most nodes to return'] = 5,
+) -> str
+```
+
+Search earlier messages, tool results and stored text by keyword. Answers the best
+matches, one per line, as `node ID (kind): excerpt`; read one in full in `code` with
+`slots[ID]`.
+
+### CodeMode.code
+
+```python
+async def code(
+    self,
+    node: NodeHandle,
+    call: ToolCaller,
+    progress: Progress,
+    source: Annotated[str, 'the Python script to run'],
+) -> str
+```
+
+Run a Python script that calls your tools, and get back what it prints and the value
+of its last expression. Every other tool you have is a function with the same name and
+arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
+`store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
+`recall(query)` returns the ids of matching nodes. `help(bash)` describes a tool.
+Variables, functions and classes stay for your next script. Only collections,
+functools, itertools, json, math, re and textwrap can be imported, and there are no
+files or network except through the tools.
 
 ## CommandHooks
 

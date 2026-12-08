@@ -374,8 +374,8 @@ driver writes itself (`Interrupted`, a failed hook's `Err`) skip `pre_result`.
 records; append anywhere; add, update, or remove any item; open cursors; set
 labels; `send` text to a cursor (authored by its extension); `await rest(cursor)` (the ending of a
 cursor's last step, or `None` if not known) and `abort(cursor)`, each refusing the handle's own cursor
-(waiting on itself deadlocks; aborting itself cancels itself); ask and tell (§9); read its branch's `model()` and the catalog's `models()`; `show(text)` (§9). *Not built (Phase 5, not yet):* `sample` a walk
-and run a tool outside any step. On its own cursor, and only while its hook job is out, it may `move`, `write(body, delivers)`, and set
+(waiting on itself deadlocks; aborting itself cancels itself); ask and tell (§9); read its branch's `model()` and the catalog's `models()`; `show(text)` (§9). A running tool may call the step's other tools through their hooks (a `ToolCaller`, D35 §1). *Not built:* `sample` a walk,
+and running a tool with no step running. On its own cursor, and only while its hook job is out, it may `move`, `write(body, delivers)`, and set
 `auto_step`. A node handle (tool hooks) is the same minus anything on the
 cursor. Every handle call goes into Rust at once (§11). An extension reads
 its own cursor's scratchpad in `pre_step` and `post_step`. Writes a hook

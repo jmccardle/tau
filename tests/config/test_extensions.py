@@ -53,10 +53,10 @@ BUILT_INS = [
     "usage",
 ]  # the extensions, in hook order
 KEYS = sorted(
-    [*BUILT_INS, "bash_guard", "hooks", "mcp", "retry", "router", "search", "token_calls"]
+    [*BUILT_INS, "bash_guard", "code", "hooks", "mcp", "retry", "router", "search", "token_calls"]
 )
-"""The keys `load` takes: `retry` is a provider wrapper; `bash_guard`, `hooks`, `mcp`, `router`,
-`search` and `token_calls` are off by default."""
+"""The keys `load` takes: `retry` is a provider wrapper; `bash_guard`, `code`, `hooks`, `mcp`,
+`router`, `search` and `token_calls` are off by default."""
 MODULE = """
 name = "{name}"
 {extra}
@@ -211,6 +211,7 @@ def test_an_installed_package_comes_after_built_ins_and_before_drop_ins(world: W
         "attachments",
         "base_tools",
         "bash_guard",
+        "code",
         "compaction",
         "fetch",
         "hooks",
@@ -375,7 +376,7 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
     assert result.code == 0
     pad = " " * 14
     lines = result.out.splitlines()
-    assert lines[:36] == [
+    assert lines[:38] == [
         "tau           always     built-in",
         f"{pad}commands: /model; tools: none",
         "session_name  always     built-in (added by the startup)",
@@ -388,6 +389,8 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
         f"{pad}commands: none; tools: {', '.join(BASE_TOOLS)}",
         "bash_guard    off        built-in",
         f"{pad}off (default); to turn it on: tau ext enable bash_guard",
+        "code          off        built-in",
+        f"{pad}off (default); to turn it on: tau ext enable code",
         "compaction    on         built-in",
         f"{pad}commands: /compact; tools: none",
         "fetch         on         built-in",

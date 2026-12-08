@@ -20,6 +20,7 @@ from typing import cast
 
 from tau._core import Image, Outcome
 from tau._functions import (
+    INJECT_CALLER,
     INJECT_CURSOR,
     INJECT_NODE,
     INJECT_TREE,
@@ -29,6 +30,7 @@ from tau._functions import (
 )
 from tau._handles import NodeHandle
 from tau._protocols import Progress
+from tau._tool_caller import ToolCaller
 from tau._values import (
     Context,
     DefinitionError,
@@ -81,6 +83,11 @@ class FunctionTool:
         extension that lists it can give it."""
         return self._described.takes(INJECT_TREE) or self._described.takes(INJECT_NODE)
 
+    @property
+    def takes_caller(self) -> bool:
+        """Whether the function takes a `ToolCaller`."""
+        return self._described.takes(INJECT_CALLER)
+
     def _arguments(self, args_raw: str, context: Context) -> dict[str, object]:
         """The call's arguments, all checked and then converted."""
         try:
@@ -102,6 +109,7 @@ class FunctionTool:
         progress: Progress,
         context: Context,
         handle: NodeHandle | None,
+        caller: ToolCaller | None = None,
     ) -> Outcome:
         """Parse and check `args_raw`, run the function, and answer `Ok` with what it returned
         (see `returned`).
@@ -111,12 +119,17 @@ class FunctionTool:
         `str`, an `Image` or a list of them. A sync function runs in a worker thread, so it
         never blocks the loop; aborting a call stops waiting for it, not the thread. A function
         wrapped (with `functools.wraps`) around an async one counts as async. `handle` is the
-        batch's, for a function that takes one.
+        batch's, for a function that takes one, and `caller` the call's `ToolCaller`.
         """
         try:
             arguments = self._arguments(args_raw, context)
             result = await invoke(
-                self.function, self._described, arguments, progress=progress, handle=handle
+                self.function,
+                self._described,
+                arguments,
+                progress=progress,
+                handle=handle,
+                caller=caller,
             )
         except ToolError as e:
             return Outcome.Err(str(e))  # the function talking to the model: its message, exactly

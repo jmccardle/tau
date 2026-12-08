@@ -4,7 +4,7 @@
 
 What the model can call. Write a `Tool`, or use the six base tools.
 
-Names: `BadImage`, `BashTool`, `EditTool`, `FindTool`, `GrepTool`, `Image`, `Progress`, `ReadTool`, `Tool`, `ToolError`, `WriteTool`, `base_tools`
+Names: `BadImage`, `BashTool`, `EditTool`, `FindTool`, `GrepTool`, `Image`, `Progress`, `ReadTool`, `Tool`, `ToolCaller`, `ToolError`, `WriteTool`, `base_tools`
 
 ## BadImage
 
@@ -436,6 +436,52 @@ async def call(self, args_raw: str) -> Outcome
 
 Run with the call's `args_raw`. Answer `Ok` or `Err`; an exception raised is
 the call's `Err(str(e))`.
+
+## ToolCaller
+
+```python
+class ToolCaller
+```
+
+Calls the tools the running tool's step was offered, each through its tool hooks.
+
+`tools` are the ones it can call: those offered to the sample that made the running call (all
+the driver has, when that is not known), without the running tool itself. A call of any other
+name answers as the driver answers the model: `Err("tool not offered: X")` or
+`Err("unknown tool: X")`. The caller dies with its call: afterwards a call raises
+`NotInHook`.
+
+### ToolCaller.__init__
+
+```python
+def __init__(self, tools: Sequence[Tool], call: Callable[[str, str], Awaitable[Outcome]]) -> None
+```
+
+### ToolCaller.tools
+
+```python
+property tools: tuple[Tool, ...]
+```
+
+The tools it can call, in the driver's order.
+
+### ToolCaller.__call__
+
+```python
+async def __call__(self, tool: str, args_raw: str) -> Outcome
+```
+
+Run `tool` with `args_raw` (the arguments as JSON text) and return its outcome:
+`Ok`, `Err`, or `Interrupted` once the running call is aborted. The call's id, for the
+hooks and a tool that takes one, is the running call's id, `/`, and a count from 1.
+
+### ToolCaller.retire
+
+```python
+def retire(self) -> None
+```
+
+Called by the driver when the tool returns: the caller is dead.
 
 ## ToolError
 

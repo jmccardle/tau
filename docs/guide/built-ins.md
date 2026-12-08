@@ -5,10 +5,10 @@ again, `@file` in a message attaches the file, files you write become commands (
 and skills), what the session has used and spent is shown, a long conversation can be shortened
 (`/compact`, `/prune`), the model can hand a job to a sub-agent, `/undo` takes back the last
 change, `/clear`, `/branch`, `/tree` and `/export` work on the session, and the model can read a
-web page (`fetch`). Six more wait for you to ask: rules that ask before a tool runs (permissions),
-which are on but do nothing until you write one, and five that are off until you turn them on: the
-bash guard, the router, tools from MCP servers, web search and shell commands at hook points
-(hooks). Each can be switched off, and each is a few lines to use. The
+web page (`fetch`). Seven more wait for you to ask: rules that ask before a tool runs (permissions),
+which are on but do nothing until you write one, and six that are off until you turn them on: the
+bash guard, the router, tools from MCP servers, web search, shell commands at hook points
+(hooks) and code mode. Each can be switched off, and each is a few lines to use. The
 examples run with the mock model, which needs no server and no key.
 
 ```json file=$TAU_HOME/config.json
@@ -1405,3 +1405,48 @@ commands are not given `session_id`, `transcript_path`, `permission_mode`, `effo
 **Windows.** `hooks` is not available there: it runs commands through a POSIX shell, which τ does
 not have on Windows (the `bash` tool is unavailable for the same reason). Turning it on stops the
 start with that said.
+
+## Let the model write a script over its tools
+
+Code mode is off until you turn it on (`tau ext enable code`). It gives the model three tools.
+
+- `store` keeps text outside the conversation and answers the id of the node that holds it. The
+  text is never sent back to the model; it is read by id.
+- `recall` searches earlier messages, tool results and stored text by keyword. Its `scope` is
+  `history` (this conversation, and what it was compacted or pruned from) or `session` (every
+  branch).
+- `code` runs a Python script. In it every other tool the model has is a function with the same
+  name and arguments, so one tool's answer can go to another without passing through the model:
+
+```text
+listing = store(bash("ls -la"))          # the id of the node that logs that call
+preamble = slots[listing]                # read a node's text by id
+found = recall("context window")         # ids of the nodes that mention it
+[agent(task=preamble + t) for t in ("review a.py", "review b.py")]
+```
+
+A tool that answers an error raises `ToolError`. `help(bash)` prints a tool's description. The
+call answers what the script printed, then the value of its last line.
+
+**What a script calls is guarded as the model's calls are.** Every call goes through the same
+hooks, so a [permissions](#ask-before-a-tool-runs) rule that asks before `bash` asks before a
+script's `bash` too, and a tool the model was not offered is not there to call. A script cannot
+call `code`.
+
+**Variables stay.** What a script defines or assigns is there for the next one: numbers, lists,
+functions, classes and their instances. It is saved in the session after each call, so it is
+still there after a restart, and each branch has its own: go back to an earlier message and the
+variables are the ones from then. What cannot be saved (a generator, a lambda, an open
+connection) is dropped, and the call says which name. `/config code` has two options: `seconds`
+(how long a script may run, not counting its tool calls; 30) and `state_bytes` (the most bytes of
+variables kept; 1,000,000).
+
+**What is logged.** Each call a script makes, each text it stores and what it left are written
+beside the reply that called `code`: in the session, shown by a frontend as it happens, and never
+sent to the model.
+
+**It is not a sandbox.** A script has a reduced set of Python's builtins (no `open`, no `eval`)
+and can import only `collections`, `functools`, `itertools`, `json`, `math`, `re` and `textwrap`,
+so that its work goes through the tools. Python has ways around that, and the script runs inside
+τ itself. Turn code mode on where running the model's code is acceptable, such as a container.
+An abort stops a script at its next line; one long call into C cannot be stopped.

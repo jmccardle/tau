@@ -59,6 +59,25 @@ class CallDraft
     def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None
     property id: str
     property tool: str
+class CodeMode
+    def __init__(self) -> None
+    async def code(
+        self,
+        node: NodeHandle,
+        call: ToolCaller,
+        progress: Progress,
+        source: Annotated[str, 'the Python script to run'],
+    ) -> str
+    name = 'code'
+    options = Options
+    async def recall(
+        self,
+        node: NodeHandle,
+        query: Annotated[str, 'words to look for'],
+        scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+        limit: Annotated[int, 'the most nodes to return'] = 5,
+    ) -> str
+    async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
 class CommandHooks
     def hooks(self) -> str
     name = NAME
@@ -456,6 +475,11 @@ class Tool(Protocol)
     property description: str
     property name: str
     property parameters: Mapping[str, object]
+class ToolCaller
+    async def __call__(self, tool: str, args_raw: str) -> Outcome
+    def __init__(self, tools: Sequence[Tool], call: Callable[[str, str], Awaitable[Outcome]]) -> None
+    def retire(self) -> None
+    property tools: tuple[Tool, ...]
 class ToolError(Exception)
 class WriteTool
     def __init__(self, cwd: str | os.PathLike[str] | None = None) -> None

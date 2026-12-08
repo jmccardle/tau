@@ -1,0 +1,162 @@
+# D35: Code mode (`ToolCaller`, and the `code` built-in)
+
+**Status:** proposed 2026-12-07; built on branch `code-mode` as a proof of concept, awaiting
+review. Amends model.md §7 (a tool can now run a tool: "run a tool outside any step" is built
+for the case of a running tool) and D24 §1 (a built-in that is off by default, `code`).
+Companion: the guide, `docs/guide/built-ins.md` ("Let the model write a script over its tools").
+
+## Context
+
+A model that needs the output of one tool as the input of another pays for it twice: the text
+comes back into its context, and it writes the text out again. A model that starts five sub-agents
+with one shared preamble writes the preamble five times. Both are the harness making the model a
+courier.
+
+Three things were wanted, small enough to test:
+
+- **slots**: text kept in the tree, outside the conversation, named by a node id;
+- **composition**: `store(bash("ls -la"))`, one tool's answer going to another without passing
+  through the model;
+- **search**: finding earlier nodes by their words.
+
+Constraints: "leave it to an extension" (core gets one new ability, not a feature); I1 (nothing
+reaches the model that the tree does not hold) and I7 (a reload is a replay: state that matters
+is in the tree); the guards (`permissions`, `bash_guard`, plan mode) must judge a script's calls as
+they judge the model's.
+
+## Decision
+
+### 1. `ToolCaller`: a tool can call the step's other tools
+
+A tool made from a function takes a `ToolCaller` by annotation, as it takes a `Progress`. Calling
+it with a tool's name and its arguments as JSON text runs that tool as the driver runs a call of
+the batch: the "not offered" check, `pre_tool` hooks, the tool, `pre_result` hooks, the image rule.
+It returns the outcome to the calling tool.
+
+- **What it can call**: the tools the sample that made the running call was offered, without the
+  running tool itself. Anything else answers `tool not offered: X` or `unknown tool: X`, as it
+  would for the model.
+- **Call ids**: the running call's id, `/`, and a count from 1 (`c1/1`). Extensions key state by
+  node and call id; these cannot collide with a model's.
+- **Asking**: a hook's `ask` works, because the running call is a live effect and questions
+  belong to the cursor.
+- **Abort**: aborting the running call aborts the call within; a caller used after that answers
+  `Interrupted`.
+- **Progress**: shown as the running call's.
+- **Nothing is written.** Core takes an outcome only for a call of its batch (I4), a `Results`
+  node appended by hand would make the cursor sample, and a provider refuses one that matches no
+  batch. What a caller records, and where, is its own business.
+- A command cannot take one: it is not a call of a batch.
+- The handle of an extension's `start` cannot: with no step running there is no cursor to ask on
+  and none to show progress to. Work on a timer wakes a cursor and runs in its step.
+
+The whole of it is `CallRun` (the class that already runs one call) making another `CallRun`. No
+change to core, to the wire, or to the handles.
+
+### 2. `code`: a script over the tools
+
+`code(source)` runs Python with `exec`, in the driver's process, on a worker thread. In it:
+
+- each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
+  tool's, by keyword or in the order its schema lists them; it returns the tool's text and raises
+  `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
+- `store(value)` returns an `int`, `recall(query, scope, limit)` a list of them, `slots[id]` a
+  node's text;
+- the builtins are a reduced set (what composes values; no `open`, `eval`, `exec`, `input`), and
+  `import` finds seven modules (`collections`, `functools`, `itertools`, `json`, `math`, `re`,
+  `textwrap`).
+
+`code` is not among the functions (section 1: a tool cannot call itself).
+
+**The reduced namespace is not a wall.** Python has ways around it, and a script runs with the
+driver's authority. Its purpose is that a script's work goes through the tools, where it is
+guarded and logged. Code mode is off by default and belongs where running the model's code is
+acceptable: a container.
+
+The call answers as any tool does: what the script printed, then the value of its last
+expression, then a line for each thing it could not keep. An exception is the call's error, with
+its line.
+
+A run is watched line by line (`sys.settrace` on the worker thread): an abort stops it at its
+next line, and so does running past `seconds` of its own time (waiting for a tool is not
+counted). A long call into C, or a loop that catches everything, cannot be stopped this way.
+
+### 3. The log: beside the reply, not on the walk
+
+Everything a script does is written as `Custom` nodes hung under the `Assistant` node that called
+`code`, beside the `Results` node the call answers into:
+
+- a **`code_call`** node per call, in order, each under the last: the tool, its arguments, what
+  it answered;
+- a **`slot`** node for each text stored, in the same line;
+- one **`code_state`** node (section 4), directly under the `Assistant` node.
+
+None is on the walk, so none is ever sent (I1) and none decides what the cursor does next.
+Clients receive them as they are appended, as they do every node.
+
+A **slot** is read by node id, and a node of a session is readable from every branch for ever. So
+a slot cannot be lost by compaction or prune, and a branch cannot read a wrong one: no rule about
+what a rewrite carries forward is needed for them.
+
+`store` of a tool's answer returns the id of the `code_call` node that already holds it, so
+`store(bash("ls"))` writes the text once.
+
+### 4. What a script leaves: a state per call, in the tree
+
+After each `code` call the namespace is saved in a `code_state` node. The next call starts from
+the nearest one in its **history**: its walk, then the walks its nodes were made from
+(`derived_from`, `copied_from`), nearest first.
+
+- There is no copy "when a cursor branches", because there is no such moment: a branch is a
+  cursor standing on an earlier node. Looking up from where the cursor stands gives a cursor that
+  went back, and a second cursor opened earlier, the variables of that node, never of a future it
+  is not on. A sub-agent, which starts under the prefix, starts clean.
+- Following `derived_from` and `copied_from` gives a compacted or pruned line the variables of
+  the line it was made from.
+- It is in the tree, so it survives a reload (I7) and needs no replay of earlier scripts.
+
+A state is **definitions** and **variables**:
+
+- a top-level `def` or `class` is kept as source and run again in the new namespace. A copied
+  function would read its globals from the namespace it was defined in, and so another branch's;
+- everything else is one pickle. What the script defined, and what it was given (a tool function,
+  a module), is saved by name, so an instance of a script's own class is kept, and so is
+  `loud = bash`;
+- what cannot be pickled is dropped and the call says which name and why. This is the rule
+  against a script holding a socket or a connection from one call to the next, enforced by the
+  mechanism: such a thing does not pickle. Connections belong behind a tool;
+- variables over `state_bytes` are not kept, and the call says so.
+
+Reading a state unpickles it with an allowlist of classes (the builtin types, four `collections`
+types, compiled patterns): a session file from elsewhere cannot name anything else.
+
+Two `code` calls in one batch run in turn, in the order they start: the second has what the
+first left.
+
+### 5. `recall`: search by words
+
+`recall(query, scope, limit)` ranks nodes by BM25 over their text: a `System` or `User` node's
+text, an `Assistant` node's text parts, a `Results` node's outcomes, a slot, a logged call. Scope
+`history` (the default) is section 4's history with the side nodes of each `Assistant` node in
+it, and a node copied forward counted once; it never reaches a sub-agent's branch. Scope
+`session` is every node.
+
+## Consequences
+
+- One new public name for the mechanism (`ToolCaller`), one for the built-in (`CodeMode`).
+- `permissions`, `bash_guard` and any other tool hook apply to a script's calls with no change.
+  They also see the `code` call itself, with the source as its argument.
+- A tool list narrowed in `pre_sample` narrows what a script can call. Hiding a tool's schema
+  from the model while leaving it callable from a script (to save context) is not possible yet:
+  it needs "offered" and "callable" to be two sets. Not decided here.
+- Each `code` call that leaves anything writes its whole state. A session with many calls and
+  large variables grows (D14); `state_bytes` bounds one state, nothing bounds their sum.
+- Calls within a script run one after another. A script that starts five sub-agents saves the
+  preamble and loses the parallelism. A helper that runs several at once is the next step.
+
+## Not decided
+
+- Whether a cursor hook may take a `ToolCaller` (model.md §7: a hook's writes trigger no hooks on
+  its own step).
+- Images: a script reads text; an image a tool answers is counted in the log and not kept.
+- A kernel in its own process (real isolation, a stoppable run) in place of `exec` on a thread.

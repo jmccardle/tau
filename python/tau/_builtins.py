@@ -13,6 +13,7 @@ from tau._agents import Agents
 from tau._attachments import Attachments
 from tau._base_tools import BaseTools
 from tau._bash_guard import BashGuard
+from tau._code_mode import CodeMode
 from tau._command_hooks import CommandHooks, CommandHooksUnavailable
 from tau._command_hooks_file import HookFileError
 from tau._compaction import Compaction
@@ -35,6 +36,7 @@ BUILTINS: Mapping[str, Callable[[LoadedConfig], object]] = {
     Attachments.name: lambda loaded: Attachments(Path.cwd()),
     BaseTools.name: lambda loaded: BaseTools(),
     BashGuard.name: lambda loaded: BashGuard(),
+    CodeMode.name: lambda loaded: CodeMode(),
     Compaction.name: lambda loaded: Compaction(),
     Fetch.name: lambda loaded: Fetch.configured(loaded.catalog.extensions),
     CommandHooks.name: CommandHooks.of,  # a file it cannot use raises `HookFileError`
@@ -52,7 +54,15 @@ BUILTINS: Mapping[str, Callable[[LoadedConfig], object]] = {
     Usage.name: lambda loaded: Usage(),
 }
 OFF_BY_DEFAULT = frozenset(
-    {BashGuard.name, CommandHooks.name, Mcp.name, Router.name, Search.name, TokenCalls.name}
+    {
+        BashGuard.name,
+        CodeMode.name,
+        CommandHooks.name,
+        Mcp.name,
+        Router.name,
+        Search.name,
+        TokenCalls.name,
+    }
 )
 """The built-ins that `load` must turn on (`load: {router: true}`, `tau ext enable router`)."""
 FILE_ERRORS = (SkillFileError, McpConfigError, HookFileError, CommandHooksUnavailable)

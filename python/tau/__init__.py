@@ -15,6 +15,7 @@ from tau._base_tools import (
 )
 from tau._client import Client, LocalClient
 from tau._clock import SystemClock
+from tau._code_mode import CodeMode
 from tau._command_hooks import CommandHooks
 from tau._commands import CommandFailed
 from tau._compaction import Compaction
@@ -194,6 +195,7 @@ from tau._startup import (
 )
 from tau._step_limit import StepLimit
 from tau._tokens import TokenCalls, Tokenizers, Tokens
+from tau._tool_caller import ToolCaller
 from tau._tools import ToolError
 from tau._trust import Trusted, UntrustedProject
 from tau._user_config import UserConfig
@@ -234,6 +236,7 @@ __all__ = [
     "Client",
     "Clock",
     "Closed",
+    "CodeMode",
     "CommandFailed",
     "CommandHooks",
     "Commands",
@@ -376,6 +379,7 @@ __all__ = [
     "Tokens",
     "TooLarge",
     "Tool",
+    "ToolCaller",
     "ToolError",
     "ToolHook",
     "ToolProgress",

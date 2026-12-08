@@ -10,7 +10,7 @@ import sys
 import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import cast
 
 from tau import trace
@@ -46,6 +46,7 @@ from tau._protocols import (
     Tool,
     ToolHook,
 )
+from tau._tool_caller import ToolCaller
 from tau._tools import FunctionTool, ToolError
 from tau._values import Context
 
@@ -426,6 +427,16 @@ class _HookError(Exception):
         self.author = author
 
 
+@dataclass(frozen=True)
+class _CallWithin:
+    """A call a running tool makes through its `ToolCaller`: what a `RunCall` says of a call
+    the model made."""
+
+    id: str
+    tool: str
+    args_raw: str
+
+
 class CallRun:
     """One call of a batch: `pre_tool` hooks, the tool, `pre_result` hooks.
 
@@ -434,12 +445,14 @@ class CallRun:
     `abort` cancels the tool; a hook that is running finishes (Q34). A tool that opted in
     (`tool_keywords` names it) is given a `Progress` that turns each call into
     `on_progress(ToolProgress(node, call id, text))` on the loop while the tool runs, and does
-    nothing before or after.
+    nothing before or after. A function tool that takes a `ToolCaller` is given one: each call
+    it makes is a `CallRun` of its own, offered what this call was without this call's tool,
+    aborted with this call, and showing its progress as this call's.
     """
 
     def __init__(  # noqa: PLR0913 - what one call needs to run
         self,
-        call: RunCall,
+        call: RunCall | _CallWithin,
         node: Callable[[str], NodeHandle],
         tools: Mapping[str, Tool],
         order: HookOrder,
@@ -468,10 +481,14 @@ class CallRun:
         self._task: asyncio.Future[Outcome] | None = None
         self._aborted = False
         self._showing = False
+        self._within: set[CallRun] = set()
+        self._made = 0
 
     def abort(self) -> None:
         self._aborted = True
         self._showing = False
+        for run in tuple(self._within):
+            run.abort()
         if self._task is not None:
             self._task.cancel()
 
@@ -592,13 +609,56 @@ class CallRun:
         and (if it takes one) a handle bound to the extension that lists it, retired when the
         call is over."""
         handle = self._node(self._owners[tool.name]) if tool.takes_handle else None
+        caller = self._caller() if tool.takes_caller else None
         try:
             return await tool.call(
-                args_raw, progress=self._progress(), context=self._context, handle=handle
+                args_raw,
+                progress=self._progress(),
+                context=self._context,
+                handle=handle,
+                caller=caller,
             )
         finally:
             if handle is not None:
                 handle.retire()
+            if caller is not None:
+                caller.retire()
+
+    def _caller(self) -> ToolCaller:
+        """The running tool's `ToolCaller` (D35 section 1)."""
+        names = tuple(
+            n
+            for n in self._tools
+            if n != self._tool and (self._offered is None or n in self._offered)
+        )
+
+        def shown(progress: ToolProgress) -> None:
+            self._on_progress(ToolProgress(progress.node, self.id, progress.text))
+
+        async def call(tool: str, args_raw: str) -> Outcome:
+            if self._aborted:
+                return Outcome.Interrupted()
+            self._made += 1
+            run = CallRun(
+                _CallWithin(f"{self.id}/{self._made}", tool, args_raw),
+                self._node,
+                self._tools,
+                self._order,
+                context=self._context,
+                owners=self._owners,
+                batch=self._batch,
+                tool_keywords=self._tool_keywords,
+                on_progress=shown,
+                offered=names,
+                image_problem=self._image_problem,
+            )
+            self._within.add(run)
+            try:
+                return (await run._outcome())[0]
+            finally:
+                self._within.discard(run)
+
+        return ToolCaller(tuple(self._tools[n] for n in names), call)
 
     async def _run(self, args_raw: str) -> Outcome:
         tool = self._tools.get(self._tool)

@@ -1479,6 +1479,69 @@ A shape τ's built-ins keep stable over what the wire and the extension API alre
 A client that does not know one still works: it shows a `Custom` node by its kind, an answer as
 text. The first is the undo marker.
 
+### ToolCaller, a call within
+`tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`; `tau._tool_caller`), injected by annotation
+(`INJECT_CALLER`) · D35 §1 · new
+
+What a tool made from a function calls the step's other tools with. A **call within** runs as a
+call of the batch does (the "not offered" check, `pre_tool`, the tool, `pre_result`, the image
+rule) and answers the calling tool; nothing is written for it. `tools` are what it can call: the
+tools the running call's sample was offered, without the running tool. Its call id is the running
+call's, `/`, and a count from 1. Aborted with the running call; its progress is shown as the
+running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
+
+### CodeMode (extension), code mode, script
+`tau.CodeMode` (`_code_mode.py`, `_code_run.py`), key `code`, tools `store`, `recall`, `code`,
+options `seconds`, `state_bytes` · D35 · new · off by default
+
+The built-in extension that lets the model write a **script**: Python source the `code` tool runs
+with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function of the
+same name (arguments by keyword or in schema order; a `Result` back; `ToolError` for an error),
+and `store`, `recall` and `slots` are Python's own. The builtins are reduced and `import` finds
+`MODULES`; this is not a security boundary. The call answers what was printed, then the last
+expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
+`seconds` of its own time.
+
+### slot, slots, Result
+`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script; `tau._code_state.Result` ·
+D35 §3 · new
+
+A **slot** is a `Custom` node holding text the `store` tool was given, hung beside the reply that
+made the call: never on the walk, never sent, read by its node id from any branch. `slots[id]` in
+a script is the text of node `id`, a slot or any other node. A **`Result`** is what a tool
+function returns in a script: the text (a `str`), and `node`, the id of the `code_call` node that
+logs the call; `store` of one returns that id and writes nothing.
+
+### code_call (a node)
+`Custom` kind `code_call` (`tau._recall.CODE_CALL`, `call_log`) · D35 §3 · new
+
+The log of one call a script made: a JSON object with `tool`, `args` (the arguments as the JSON
+text sent) and `ok` (with `images`, a count), `err`, or `interrupted`. The first hangs under the
+`Assistant` node that called `code`, each later one (and each slot the script stores) under the
+last. Never on the walk.
+
+### code_state (a node), State, definitions, variables (a script's)
+`Custom` kind `code_state` (`tau._recall.CODE_STATE`); `tau._code_state.State`, `latest`, `save`,
+`restore` · D35 §4 · new
+
+What a script left for the next: a JSON object with **`definitions`** (the source of each
+top-level `def` and `class` still bound to what it defined, in order) and **`variables`** (base64
+of one pickle of every other name; what the script defined or was given is saved by name). Hung
+directly under the `Assistant` node that called `code`. The next `code` call starts from the
+nearest one in its history. What does not pickle is not kept and the call says so; reading one
+allows only the classes a script's values are made of.
+
+### recall, history (of a node), text (of a node)
+`tau._recall` (`text_of`, `lineage`, `history`, `everything`, `search`); the `recall` tool and a
+script's `recall` · D35 §4, §5 · new
+
+The **text** of a node is a `System` or `User` node's text, an `Assistant` node's text parts, a
+`Results` node's outcomes, a slot's text or a logged call's outcome; other nodes have none. The
+**history** of a node is its walk, then the walks its nodes were made from (`derived_from`,
+`copied_from`), nearest first, each node once, with the slot and `code_call` nodes beside each
+`Assistant` node, and a node copied forward counted as its copy. **`recall`** ranks the nodes of a
+history or of the whole session by BM25 over their text.
+
 ### undo marker, UndoMarker, return_to, reverses, priority (a marker's)
 `tau.UndoMarker` (`label`, `return_to`, `reverses`, `priority`, `extra`; `body()`, `of(body)`),
 `tau._markers` (`UNDO_KIND`, `MOVE`, `FILE`, `PRIORITY`) · D33 §1 (CV-01) · new (0.18)
@@ -2106,11 +2169,10 @@ driver did not sample (loaded with a batch pending, or gone back to) is not chec
 
 A built-in that `load` must turn on: its row in `tau ext list` is `off` with `off (default); to turn
 it on: tau ext enable KEY`. `load: {KEY: true}`, `tau ext enable KEY` and `-e KEY` turn it on;
-`--no-extensions` does not. They are `bash_guard`, `mcp`, `router` and `token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
+`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `mcp`, `router`, `search` and
+`token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
 cannot use (`SkillFileError`, `McpConfigError`): the start stops with the message alone, as an
 `ExtensionLoadError`.
-
-`--no-extensions` does not. They are `bash_guard`, `router`, `search` and `token_calls`.
 
 ### rest (a handle's) and an abort of the waiter
 `TreeHandle.rest` · D24 M7 · amended (8E-3)
@@ -2919,7 +2981,8 @@ only caller is `_handles.py`, and nothing public takes a hook: `TreeHandle` (exp
 `hook` parameter and always binds `None`, which syncs, and `_core` is a private module (rule 4
 keeps tests out of it). Not built: updating an item
 in place, and a handle's `sample` of a
-walk and running a tool outside any step (model.md §7).
+walk and running a tool with no step running (model.md §7; a running tool calls others with a
+`ToolCaller`, D35).
 
 ### Poke, Now, Changed
 Python aliases in `_handles.py` · new

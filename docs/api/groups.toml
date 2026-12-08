@@ -17,7 +17,7 @@ reader = "An extension is a module that adds hooks, tools, commands and options 
 names = [
     "Extension", "CursorHook", "ToolHook", "CallDraft", "Subject", "Cursor", "NodeHandle",
     "TreeHandle", "Form", "DefinitionError", "Model", "CursorId", "LabelName", "NodeId",
-    "StepLimit", "Attachments", "Skills", "Compaction", "Permissions", "CommandHooks", "Agents", "Prune", "UndoMarker", "CURSOR_POINTS", "TOOL_POINTS",
+    "StepLimit", "Attachments", "Skills", "Compaction", "Permissions", "CommandHooks", "Agents", "Prune", "CodeMode", "UndoMarker", "CURSOR_POINTS", "TOOL_POINTS",
     "Mcp", "McpServer", "McpOAuth", "McpConfigError",
     "Count", "Basis", "ImageRule", "image_rule", "RequestCount", "Reading", "reading", "counted", "Counter", "CountJob", "CounterAnswer", "Span", "SpanProof",
     "Observation", "Tokens", "TokenCalls", "Tokenizers", "Calibration", "CalibrationStore", "CalibrationError",
@@ -29,7 +29,7 @@ id = "tools"
 title = "Tools"
 reader = "What the model can call. Write a `Tool`, or use the six base tools."
 names = [
-    "Tool", "Progress", "ToolError", "ReadTool", "WriteTool", "EditTool", "GrepTool", "FindTool",
+    "Tool", "Progress", "ToolCaller", "ToolError", "ReadTool", "WriteTool", "EditTool", "GrepTool", "FindTool",
     "BashTool", "base_tools", "Image", "BadImage",
 ]
 
