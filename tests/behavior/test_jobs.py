@@ -390,7 +390,7 @@ async def test_a_job_cannot_start_another(tmp_path: Path) -> None:
     await h.send("go")
     await h.settle()
     assert users(h)[1].startswith(
-        "[job:0:1] code failed:\nToolError: a background job cannot start another"
+        "[job:0:1] code failed:\nToolError: a background job that starts another needs a hook"
     )
     assert len(customs(h, "job")) == 1
     await h.close()
@@ -437,4 +437,114 @@ async def test_parent_in_a_script_is_the_cursor_that_started_the_job_and_none_el
     await h.settle()
     assert outcomes(h.bodies())[0] == Outcome.Ok("True")
     assert users(h)[1:] == ["[job:0:1] to 0", "[job:0:1] code finished:\nsent to cursor 0"]
+    await h.close()
+
+
+SECRETARY = """
+def triage(messages):
+    for m in messages:
+        if m["sender"] in waiting and "finished" in m["text"]:
+            waiting.remove(m["sender"])
+            assert m["text"].startswith("shout finished:")
+            reports.append(m["text"].split("\\n", 1)[1])
+    if not waiting:
+        unhook(triage)
+        return "all: " + ", ".join(sorted(reports))
+
+pre_sample(triage)
+reports = []
+waiting = [shout(t, background=True).split()[0] for t in ("a", "b")]
+"""
+
+
+@scenario
+async def test_a_bot_starts_jobs_gathers_their_results_and_reports_once(tmp_path: Path) -> None:
+    provider = FakeProvider([script(SECRETARY, background=True), say("started"), say("got it")])
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[shout], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await h.settle()
+    assert users(h) == ["go", "[job:0:1] code finished:\nall: A, B"]
+    assert len(provider.requests) == 3, "the bot and its jobs asked no model"
+    assert h.session.cursors() == [0], "the bot and its jobs are closed"
+    await h.close()
+
+
+LISTENER = """
+def listen(messages):
+    said = [m["text"] for m in messages]
+    heard.extend(text for text in said if "stop" not in text)
+    if any("stop" in text for text in said):
+        unhook(listen)
+        return "stopped after " + str(len(heard))
+
+heard = []
+pre_sample(listen)
+"""
+
+
+@scenario
+async def test_a_bot_waits_for_messages_and_ends_when_its_last_hook_is_removed(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider(
+        [
+            script(LISTENER, background=True),
+            asks(call("jobs", "c2")),
+            asks(call("send", "c3", text="one", to=1), call("send", "c4", text="stop", to=1)),
+            say("sent"),
+            say("ok"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    listed = outcomes(h.bodies())[1]
+    assert isinstance(listed, Outcome.Ok)
+    assert "job:0:1  waiting for messages (listen)" in listed.value or "running" in listed.value
+    assert users(h)[-1] == "[job:0:1] code finished:\nstopped after 1"
+    await h.close()
+
+
+GREETER = """
+def greet(messages):
+    if "ping" in messages[-1]["text"]:
+        return "pong"
+
+pre_sample(greet)
+"""
+
+
+@scenario
+async def test_a_hook_on_a_cursor_with_a_model_answers_or_lets_the_model(tmp_path: Path) -> None:
+    provider = FakeProvider([script(GREETER), say("installed"), say("hello to you")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    await h.send("ping")
+    await h.settle()
+    assert len(provider.requests) == 2, "the hook answered: no model was asked"
+    await h.send("hello")
+    await h.settle()
+    assert replies(h) == ["installed", "pong", "hello to you"]
+    assert len(provider.requests) == 3
+    await h.close()
+
+
+@scenario
+async def test_only_a_function_a_script_defined_is_a_hook(tmp_path: Path) -> None:
+    lines = ["def f(messages):", "    pass", "try:", "    unhook(f)"]
+    lines += ["except ValueError as e:", "    print(e)", "pre_sample(len)"]
+    source = "\n".join(lines)
+    provider = FakeProvider([script(source), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h.bodies()) == [
+        Outcome.Err(
+            "f is not a hook (installed: none)\nTypeError: a hook is a function this script or "
+            "an earlier one defined with def, at the top level (line 7: pre_sample(len))"
+        )
+    ]
     await h.close()

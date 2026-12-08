@@ -21,6 +21,7 @@ from collections.abc import Iterable, Sequence
 from typing import cast
 
 from tau._core import Author, Body, Node, Outcome, Part, Tree
+from tau._parents import unsigned
 
 SLOT = "slot"
 """The kind of a `Custom` node that holds stored text."""
@@ -97,14 +98,21 @@ def author_of(node: Node) -> str:
 
 def seen(node: Node) -> dict[str, object]:
     """`node` as a script's `walk()` gives it: its `id`, `kind` (`kind_of`), `by` (`author_of`),
-    `text` (`text_of`) and, for a reply that calls tools, `calls` as `(tool, arguments)` pairs."""
+    `text` (`text_of`), `sender` (who a message from another cursor says sent it, else `None`;
+    the text is then without the `[sender] ` it began with) and, for a reply that calls tools,
+    `calls` as `(tool, arguments)` pairs."""
     body = node.body
     parts = body.parts if isinstance(body, Body.Assistant) else []
+    text = text_of(body)
+    sender = None
+    if isinstance(body, Body.User) and isinstance(node.by, Author.Extension):
+        sender, text = unsigned(text)
     return {
         "id": node.id,
         "kind": kind_of(body),
         "by": author_of(node),
-        "text": text_of(body),
+        "text": text,
+        "sender": sender,
         "calls": [(p.tool, p.args_raw) for p in parts if isinstance(p, Part.Call)],
     }
 

@@ -36,6 +36,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, cast
 
+from tau._code_hooks import hooks_on
 from tau._core import (
     Author,
     Body,
@@ -51,7 +52,7 @@ from tau._core import (
 )
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._lines import prefix_length
-from tau._parents import name, parent
+from tau._parents import name, parent, signed
 from tau._protocols import CallDraft
 from tau._tools import ToolError
 
@@ -145,6 +146,14 @@ def _flag(args_raw: str) -> tuple[bool, str] | None:
     return wanted, json.dumps(args)
 
 
+def _said(body: Body.Results) -> str:
+    """What a job's call answered, as the reply that ends its turn."""
+    outcome = body.outcomes[0][1] if body.outcomes else None
+    if isinstance(outcome, Outcome.Ok):
+        return outcome.value
+    return f"error: {outcome.error}" if isinstance(outcome, Outcome.Err) else "(interrupted)"
+
+
 def _answered(job: Job, body: Body) -> str:
     """What a job's call answered, as the message its starter reads."""
     outcome = body.outcomes[0][1] if isinstance(body, Body.Results) and body.outcomes else None
@@ -176,8 +185,9 @@ class Jobs:
     `send` tools (the module docstring)."""
 
     name = "jobs"
-    order: Mapping[str, int] = {"pre_tool": 100}
-    """After the guards: a call they refuse starts no job."""
+    order: Mapping[str, int] = {"pre_tool": 100, "pre_sample": 100}
+    """After the guards: a call they refuse starts no job. After `code`: a bot's sample is
+    answered by its hooks first."""
     tool_arguments: Mapping[str, Mapping[str, object]] = {
         ARGUMENT: {
             "type": "boolean",
@@ -216,8 +226,11 @@ class Jobs:
         wanted, call.args_raw = flag
         if not wanted or call.outcome is not None:
             return None
-        if _on(node.walk()) is not None:
-            return "a background job cannot start another: call the tool without background"
+        if _on(node.walk()) is not None and not hooks_on(node.tree, node.id):
+            return (
+                "a background job that starts another needs a hook to receive its result: "
+                "call pre_sample(f) first, or call the tool without background"
+            )
         label = self._started(node, call.tool, call.args_raw)
         call.outcome = Outcome.Ok(
             f"{label} started. Its result will be sent to you when it finishes; go on with "
@@ -253,17 +266,26 @@ class Jobs:
     # The job's cursor
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
-        """Answer a job's sample with its call, so no model is asked; halt any later one."""
+        """Answer a job's sample, so no model is asked: the first with its call; a bot's later
+        ones, which its hooks did not answer, with what its last call said; halt any other."""
         walk = cursor.walk()
         found = _on(walk)
         if found is None:
             return None
         node, job = found
+        own = Author.Extension(self.name)
         after = walk[[n.id for n in walk].index(node.id) + 1 :]
-        if _over(cursor.tree, node.id) or any(isinstance(n.body, Body.Assistant) for n in after):
-            return f"{job.label} has made its call: a background job takes no other message"
-        call = Part.Call(f"job{node.id}", job.tool, job.args_raw)
-        subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], Author.Extension(self.name))
+        if _over(cursor.tree, node.id):
+            return f"{job.label} is over: it takes no message"
+        if not any(isinstance(n.body, Body.Assistant) for n in after):
+            call = Part.Call(f"job{node.id}", job.tool, job.args_raw)
+            subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
+        elif subject.draft is None:
+            last = walk[-1].body
+            if not (hooks_on(cursor.tree, walk[-1].id) and isinstance(last, Body.Results)):
+                return f"{job.label} has made its call: a job with no hook takes no other message"
+            said = _said(last)
+            subject.draft = Draft(Body.Assistant([Part.Text(said)], Stop.End), [], own)
         return None
 
     async def post_step(self, cursor: Cursor, subject: Subject) -> str | None:
@@ -274,8 +296,9 @@ class Jobs:
             return None
         node, job = found
         message = _ended(job, subject.ending, walk[-1].body)
-        if message is None:
-            return None
+        bot = isinstance(subject.ending, Ending.Done) and hooks_on(cursor.tree, walk[-1].id)
+        if message is None or bot:
+            return None  # a bot stays for as long as it has a hook
         cursor.append(node.id, Body.Custom(JOB_DONE, message))
         cursor.set_auto(False)
         if job.by in cursor.cursors():
@@ -313,11 +336,30 @@ class Jobs:
         """List the background jobs that have not finished: each one's id, whether it is
         running, the cursor that started it, and what it runs."""
         lines = [
-            f"{job.label}  {'running' if node.cursor(cursor).busy else 'at rest, unfinished'}  "
+            f"{job.label}  {self._state(node, cursor)}  "
             f"started by cursor {job.by}  {job.tool}: {job.source()}"
             for cursor, _, job in self._open(node)
         ]
         return "\n".join(lines) if lines else "no background jobs are running"
+
+    @staticmethod
+    def _state(node: NodeHandle, cursor: int) -> str:
+        state = node.cursor(cursor)
+        hooks = hooks_on(node.tree, state.at)
+        if state.busy:
+            return "running"
+        return f"waiting for messages ({', '.join(hooks)})" if hooks else "at rest, unfinished"
+
+    def _receiver(self, node: NodeHandle, cursor: int) -> int:
+        """Where a message for the parent `cursor` goes: past each job that cannot receive (it
+        has no hook), to the cursor that started it."""
+        while cursor in node.cursors():
+            at = node.cursor(cursor).at
+            on = _on(node.tree.walk(at))
+            if on is None or hooks_on(node.tree, at):
+                break
+            cursor = on[1].by
+        return cursor
 
     async def cancel(
         self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]
@@ -356,7 +398,10 @@ class Jobs:
         script, `parent` is its number). For a script that watches something: send when it
         changes."""
         labels = node.cursor(node.cursor_id).labels
-        target = parent(labels) if to is None else to
+        started = parent(labels)
+        target = to if to is not None else started
+        if to is None and started is not None:
+            target = self._receiver(node, started)
         others = ", ".join(str(c) for c in node.cursors() if c != node.cursor_id) or "none"
         if target is None:
             raise ToolError(
@@ -368,5 +413,5 @@ class Jobs:
         if target not in node.cursors():
             whose = ", this cursor's parent," if to is None else ""
             raise ToolError(f"cursor {target}{whose} is not open (open: {others})")
-        node.send(target, f"[{name(node.cursor_id, labels)}] {text}")
+        node.send(target, signed(name(node.cursor_id, labels), text))
         return f"sent to cursor {target}"

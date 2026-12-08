@@ -25,10 +25,13 @@ Off until turned on (`tau ext enable code`): it runs the model's code in the dri
 
 import asyncio
 import inspect
+import json
+import types
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
+from tau._code_hooks import hook_source, hooks_body, hooks_on, new_messages
 from tau._code_run import (
     Ran,
     Run,
@@ -40,8 +43,8 @@ from tau._code_run import (
     tool_function,
 )
 from tau._code_state import NAMESPACE, Result, latest, restore, save
-from tau._core import Body, NoSuchNode, Outcome
-from tau._handles import NodeHandle
+from tau._core import Author, Body, Draft, NoSuchNode, Outcome, Part, Stop
+from tau._handles import Cursor, NodeHandle, Subject
 from tau._parents import parent
 from tau._protocols import Progress
 from tau._recall import (
@@ -60,6 +63,8 @@ from tau._tools import ToolError
 MAX_OUTPUT = 10_000
 """The most characters a `code` call answers; the rest is said to be left out."""
 _OWN = ("store", "recall")
+NOTHING = "(the script printed nothing and its last line has no value)"
+"""What a `code` call answers for a script that said nothing."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +122,8 @@ class _Session:
         self._loop = asyncio.get_running_loop()
         self._last = node.id
         self.printed: list[str] = []
+        self.names: dict[str, object] = {}
+        self._hooks = list(hooks_on(node.tree, node.id))
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
         self._run.check()
@@ -184,6 +191,44 @@ class _Session:
 
         return self._on_loop(walked())
 
+    def _named(self, hook: object) -> str:
+        name = getattr(hook, "__name__", None)
+        if not isinstance(hook, types.FunctionType) or self.names.get(name or "") is not hook:
+            raise TypeError(
+                "a hook is a function this script or an earlier one defined with def, "
+                "at the top level"
+            )
+        return hook.__name__
+
+    def _installed(self, names: list[str]) -> None:
+        async def written() -> None:
+            self._node.append(self._node.id, hooks_body(names))
+
+        self._on_loop(written())
+        self._hooks = names
+
+    def pre_sample(self, hook: Any) -> Any:
+        """Install `hook(messages)` on this cursor: from now on, when new messages arrive, it
+        runs as a script in place of the model, with `messages` the new ones (as `walk()` gives
+        them; `m["sender"]` says who sent one). What it returns is the reply; on a cursor with a
+        model, returning None lets the model answer. Returns `hook`, so it is a decorator too.
+        `unhook(hook)` removes it. In a background script it makes the job a bot: it stays,
+        handling what is sent to it, until its last hook is removed."""
+        name = self._named(hook)
+        if name not in self._hooks:
+            self._installed([*self._hooks, name])
+        return hook
+
+    def unhook(self, hook: Any) -> None:
+        """Remove a hook `pre_sample` installed. A background job with none left is over when
+        this script returns: what the script returns is its result."""
+        name = self._named(hook)
+        if name not in self._hooks:
+            raise ValueError(
+                f"{name} is not a hook (installed: {', '.join(self._hooks) or 'none'})"
+            )
+        self._installed([n for n in self._hooks if n != name])
+
     def read(self, id: int) -> str:
         async def text() -> str:
             try:
@@ -215,6 +260,9 @@ class _Session:
             recall=self.recall,
             slots=_Slots(self.read),
             walk=self.walk,
+            messages=new_messages(self._node.tree.walk(self._node.id)[:-1]),
+            pre_sample=self.pre_sample,
+            unhook=self.unhook,
             help=self.help,
             ToolError=ToolFailed,
             parent=parent(self._node.cursor(self._node.cursor_id).labels),
@@ -272,7 +320,7 @@ def _answer(said: str, notes: Sequence[str], error: str | None) -> str:
     text = _capped("\n".join(part for part in [said.rstrip("\n"), *noted] if part))
     if error is not None:
         raise ToolError("\n".join(part for part in [text, error] if part))
-    return text or "(the script printed nothing and its last line has no value)"
+    return text or NOTHING
 
 
 class CodeMode:
@@ -284,6 +332,22 @@ class CodeMode:
     def __init__(self) -> None:
         self.tools = (self.store, self.recall, self.code)
         self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
+
+    async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
+        """Answer a sample on a cursor with hooks (`tau._code_hooks`): new input with a `code`
+        call of them, and what that call answered with a reply of that text."""
+        walk = cursor.walk()
+        last = walk[-1]
+        hooks = hooks_on(cursor.tree, last.id)
+        own = Author.Extension(self.name)
+        if hooks and new_messages(walk):
+            call = Part.Call(f"hook{last.id}", "code", json.dumps({"source": hook_source(hooks)}))
+            subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
+        elif isinstance(last.body, Body.Results) and walk[-2].by == own:
+            outcome = last.body.outcomes[0][1]
+            if isinstance(outcome, Outcome.Ok) and outcome.value != NOTHING:
+                subject.draft = Draft(Body.Assistant([Part.Text(outcome.value)], Stop.End), [], own)
+        return None
 
     async def store(self, node: NodeHandle, text: Annotated[str, "the text to keep"]) -> str:
         """Keep text outside the conversation and get the id of the node that holds it. It is
@@ -320,7 +384,8 @@ class CodeMode:
         `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
         `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
         a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-        `help(bash)` or `help(walk)` describes one.
+        `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
+        place of the model. `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
         `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
@@ -346,6 +411,7 @@ class CodeMode:
         session = _Session(node, call, run, progress)
         given = session.namespace()
         namespace = dict(given)
+        session.names = namespace
         defined: dict[str, tuple[str, object]] = {}
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, defined)

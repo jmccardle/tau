@@ -1582,12 +1582,35 @@ The **text** of a node is a `System` or `User` node's text, an `Assistant` node'
 `Assistant` node, and a node copied forward counted as its copy. **`recall`** ranks the nodes of a
 history or of the whole session by BM25 over their text.
 
+### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node)
+`tau._code_hooks` (`CODE_HOOKS`, `hooks_on`, `hooks_body`, `new_messages`, `hook_source`);
+`CodeMode.pre_sample` · D37 · new
+
+A function a script defined and installed with `pre_sample(f)`: when a sample is due on that
+cursor and input is new, `code` answers the sample with a call of `f(messages)`, so no model is
+asked. The names installed are a `Custom` node of kind `code_hooks` beside the reply that called
+the script; a cursor's hooks are the nearest one beside a node of its walk. `messages` is the
+input no reply has answered, as `walk()` gives nodes. Not a real hook: it runs as a tool call.
+
+### bot
+D37 §3 · new
+
+A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
+installed: it receives messages, may start jobs, and is over when its last hook is removed.
+
+### sender (of a message), signed
+`tau._parents.signed`, `unsigned`, `name` · D36 §5, D37 §2 · new
+
+A message one cursor sends another begins `[sender] `, the sender's label or `cursor N`. A
+script's `walk()` and `messages` give it as `sender`, with `text` without it; `None` for a node
+no extension wrote.
+
 ### walk() (in a script)
 `tau._recall.seen`, `author_of` · D35 §2 · new
 
 A script's read of the tree by structure, where `recall` is by words: `walk()` is the walk of the
 node that called the script, `walk(id)` the walk to any node, as a list of dicts `{id, kind, by,
-text, calls}`. `kind` is `kind_of`, `by` is the author as text (`frontend:NAME`,
+text, sender, calls}`. `kind` is `kind_of`, `by` is the author as text (`frontend:NAME`,
 `extension:NAME`, `provider`, `tools`, `core`), `text` the node's text, `calls` an `Assistant`
 node's calls as `(tool, arguments)` pairs. Plain values, so a script can keep them.
 

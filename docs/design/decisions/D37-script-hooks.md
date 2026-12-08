@@ -1,0 +1,86 @@
+# D37: A script's hooks, and bots (`pre_sample(f)`, `unhook(f)`)
+
+**Status:** proposed 2026-12-08; built on branch `code-mode` as a proof of concept, awaiting
+review. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
+Companion: the guide, `docs/guide/built-ins.md` ("Let a script answer in place of the model").
+
+## Context
+
+A background job (D36) is one call in one step: it can send, and it cannot receive. A job that
+starts other jobs has nowhere for their results to land, so D36 refused it. The case wanted is the
+**secretary**: an agent starts a background script, which starts several sub-agents, reads what
+they send as it arrives, decides with plain code (or a classifier behind a tool) what matters,
+and sends its starter one message at the end. The agent pays one model call for all of it.
+
+A cursor that receives is one that takes more than one step. What answers its samples must then
+be kept in the tree (I7), and be changeable while it runs: the hooks installed are its state
+machine.
+
+## Decision
+
+### 1. `pre_sample(f)` and `unhook(f)` in a script
+
+`pre_sample(f)` installs `f`, a function a script defined with a top-level `def`; it returns `f`,
+so it is a decorator too. `unhook(f)` removes it. Each change writes a `Custom` node of kind
+`code_hooks` beside the reply that called the script, holding the names installed after it.
+
+- The function is already kept: D35 §4 saves a top-level `def` as source and runs it again for
+  the next script. A hook is a name in that namespace.
+- **A cursor's hooks are the nearest `code_hooks` node beside a node of its walk.** Not of the
+  walks it was made from: a job started from a cursor with hooks has none until its own script
+  installs one. Definitions do carry over (D36 §4), so an agent defines a handler once and
+  starts bots with it later: `code("pre_sample(triage); start()", background=true)`.
+- The name is the hook point's own. A script's hook is not a real `pre_sample` hook, though: it
+  cannot edit the draft or the tool list. It answers the sample or lets it go.
+
+### 2. How a hook fires: as a `code` call
+
+When a sample is due on a cursor with hooks and its walk ends in input no reply has answered,
+`CodeMode`'s own `pre_sample` hook answers the sample with a call of `code` whose source is
+`f(messages)` for each hook. No model is asked.
+
+- The function runs as a tool call, so it has every tool, each through its guards, and is logged
+  and abortable as any script is. A real hook has no running call and so no tools (D35, "not
+  decided"): this is why a script's hook is not one.
+- `messages` is the new input, each as `walk()` gives a node, and is in every script's
+  namespace. A message another cursor sent has `sender` (`job:2:1`, `agent:0:1`, `cursor 3`),
+  and its `text` is without the `[sender] ` the node's text begins with.
+- Several inputs that arrive together are one call with all of them.
+- What the call answers is the reply. On a cursor with a model, a hook that answers nothing
+  (returns `None`, prints nothing) lets the model sample; it sees the call and its result.
+
+### 3. A bot: a job with a hook
+
+A job whose script installs a hook is a **bot**. `Jobs` keeps it: at the end of a step its
+cursor is not closed and nothing is sent while a `code_hooks` node on its walk names a hook.
+
+- A message to it starts a step, which its hook answers. A sample no hook answered is answered
+  by `Jobs` with what the last call said, so a bot never asks a model.
+- **A bot is over when it has no hook left** at the end of a step. What that last call answered
+  is sent to its starter as the job's result, and its cursor is closed.
+- A bot may start jobs: their results are messages to it. A job with no hook still may not
+  (the refusal says to install one first).
+- `send` with no `to` from a cursor whose parent is a job with no hook goes past that job to
+  the cursor that started it: a sub-agent started in the background by a bot reports to the bot.
+- `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
+- A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
+  message to itself in a minute.
+
+## Consequences
+
+- Hooks do not survive compaction or prune of a cursor with a model: the new line's nodes have
+  no `code_hooks` beside them. A script installs them again.
+- A hook that sends to its own cursor, or two bots that answer each other, loop until
+  cancelled. Each round is a step: `step_limit` does not bound it (input restarts its count).
+- A hook on a model's own cursor runs before the model on every message, a person's too.
+- A bot's replies are nodes on its walk; a bot that lives long has a long walk. Nothing compacts
+  it.
+- A script cannot see, remove or reorder other extensions' hooks: those are the config's.
+
+## Not decided
+
+- Other hook points for a script (`pre_input` to drop or rewrite a message before it is
+  written, `pre_tool`, `post_step`): none was needed for the secretary.
+- Changing a bot's hooks from outside it. Today: send it a message its hook understands, or
+  cancel it and start another.
+- A structured sender on the node itself, in place of the `[sender] ` its text begins with.

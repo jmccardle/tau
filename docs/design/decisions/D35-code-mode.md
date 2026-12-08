@@ -63,7 +63,7 @@ change to core, to the wire, or to the handles.
 - `store(value)` returns an `int`, `recall(query, scope, limit)` a list of them, `slots[id]` a
   node's text;
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
-  to any node: a list of dicts `{id, kind, by, text, calls}`, oldest first. Plain values, so a
+  to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a
   script can keep them;
 - `parent` is the number of the cursor that started this one as a job or a sub-agent (D36 §5),
   `None` if none did;

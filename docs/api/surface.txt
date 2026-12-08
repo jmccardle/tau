@@ -70,6 +70,7 @@ class CodeMode
     ) -> str
     name = 'code'
     options = Options
+    async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
     async def recall(
         self,
         node: NodeHandle,
@@ -178,7 +179,7 @@ class Jobs
     async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
     async def jobs(self, node: NodeHandle) -> str
     name = 'jobs'
-    order: Mapping[str, int] = {'pre_tool': 100}
+    order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
     async def post_step(self, cursor: Cursor, subject: Subject) -> str | None
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
     async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None

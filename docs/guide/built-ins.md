@@ -1508,6 +1508,47 @@ starts with the variables your scripts had when it was started, and hands back t
 variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
 its tool calls.
 
-**What it does not do.** A job does not start another job. A job cut off by a restart is not
+**What it does not do.** A job does not start another job, unless it is a bot (below). A job cut off by a restart is not
 started again: it stays in the session, and `jobs` shows it as unfinished. Nothing limits how
 many jobs run or for how long.
+
+### Let a script answer in place of the model
+
+With `code` on, a script can install one of its functions as a **hook**: from then on, when
+messages arrive on that cursor, the function runs in place of the model.
+
+```text
+def greet(messages):
+    if "ping" in messages[-1]["text"]:
+        return "pong"            # the reply; no model is asked
+
+pre_sample(greet)                # unhook(greet) removes it
+```
+
+`messages` is what arrived, each a dict as `walk()` gives it; one another cursor sent has
+`sender` (`job:2:1`, `agent:0:1`). The function runs as a `code` call: it has every tool, and
+the guards judge its calls. What it returns is the reply. Returning nothing lets the model
+answer, on a cursor that has one.
+
+**A bot** is a background script that installs a hook. It stays after its script ends, takes
+what is sent to it, and may start background calls of its own, whose results come to its hook.
+It is over when it removes its last hook; what that call returns is sent to whoever started it.
+
+```text
+def triage(messages):
+    for m in messages:
+        if m["sender"] in waiting and "finished" in m["text"]:
+            waiting.remove(m["sender"])
+            reports.append(m["text"])
+    if not waiting:
+        unhook(triage)
+        return "\n\n".join(reports)          # one message to the cursor that started the bot
+
+pre_sample(triage)
+reports = []
+waiting = [agent(task=t, background=True).split()[0] for t in tasks]
+```
+
+Run with `code(source, background=true)`, that is three sub-agents and one model call for the
+agent that asked. `jobs` lists a bot as `waiting for messages (triage)`; `cancel` ends it. A
+hook that messages its own cursor loops until it is cancelled.

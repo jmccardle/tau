@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterable
 
 _STARTED = re.compile(r"^[a-z_]+:(\d+):\d+$")
+_SENT = re.compile(r"^\[([^\]\n]+)\] ")
 
 
 def parent(labels: Iterable[str]) -> int | None:
@@ -26,3 +27,15 @@ def name(cursor: int, labels: Iterable[str]) -> str:
     """What to call cursor `cursor` in a message: the label that names its parent, else
     `cursor N`."""
     return next((label for label in sorted(labels) if _STARTED.match(label)), f"cursor {cursor}")
+
+
+def signed(sender: str, text: str) -> str:
+    """`text` as a message that says who sent it: `[sender] text`."""
+    return f"[{sender}] {text}"
+
+
+def unsigned(text: str) -> tuple[str | None, str]:
+    """Who sent the message `text`, if it says (`signed`: a label, or `cursor N`), and the text
+    without that."""
+    found = _SENT.match(text)
+    return (None, text) if found is None else (found.group(1), text[found.end() :])

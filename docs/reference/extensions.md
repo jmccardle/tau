@@ -344,6 +344,15 @@ Gives the model the `store`, `recall` and `code` tools (the module docstring).
 def __init__(self) -> None
 ```
 
+### CodeMode.pre_sample
+
+```python
+async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Answer a sample on a cursor with hooks (`tau._code_hooks`): new input with a `code`
+call of them, and what that call answered with a reply of that text.
+
 ### CodeMode.store
 
 ```python
@@ -388,7 +397,8 @@ arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `T
 `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
 `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
 a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-`help(bash)` or `help(walk)` describes one.
+`pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
+place of the model. `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
 `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
@@ -977,7 +987,7 @@ estimated to cost).
 ```python
 class Jobs
     name = 'jobs'
-    order: Mapping[str, int] = {'pre_tool': 100}
+    order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
     tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer.'}}
 ```
 
@@ -1020,7 +1030,8 @@ Take `background` out of a call, and start a job for one that asked for it.
 async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
 ```
 
-Answer a job's sample with its call, so no model is asked; halt any later one.
+Answer a job's sample, so no model is asked: the first with its call; a bot's later
+ones, which its hooks did not answer, with what its last call said; halt any other.
 
 ### Jobs.post_step
 

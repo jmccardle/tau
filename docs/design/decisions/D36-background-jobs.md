@@ -121,6 +121,10 @@ target, not about who may call the tool.
 
 ## Not decided
 
+D37 builds on this: a job whose script installs a hook stays and receives (a **bot**), which is
+how a job starts jobs and joins their results.
+
+
 - Waiting for a job from a script (`wait(job)` returning its answer as a value), which is what a
   fan-out of sub-agents with a join needs.
 - A program of more than one step: a cursor whose `pre_sample` runs a saved function over its
