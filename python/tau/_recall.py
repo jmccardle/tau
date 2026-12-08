@@ -84,16 +84,20 @@ def kind_of(body: Body) -> str:
     return body.kind if isinstance(body, Body.Custom) else type(body).__name__.lower()
 
 
-def author_of(node: Node) -> str:
-    """Who wrote `node`, as a script reads it: `frontend:NAME`, `extension:NAME`, `provider`,
-    `tools` or `core`."""
-    by = node.by
+def author_name(by: Author) -> str:
+    """An author as a script reads it: `frontend:NAME`, `extension:NAME`, `provider`, `tools`
+    or `core`."""
     kind = type(by).__name__.lower()
     if isinstance(by, Author.Frontend):
         return f"{kind}:{by.client}"
     if isinstance(by, Author.Extension):
         return f"{kind}:{by.name}"
     return kind
+
+
+def author_of(node: Node) -> str:
+    """Who wrote `node` (`author_name`)."""
+    return author_name(node.by)
 
 
 def seen(node: Node) -> dict[str, object]:

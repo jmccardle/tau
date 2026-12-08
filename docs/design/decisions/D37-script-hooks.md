@@ -58,16 +58,31 @@ cursor is not closed and nothing is sent while a `code_hooks` node on its walk n
   by `Jobs` with what the last call said, so a bot never asks a model.
 - **A bot is over when it has no hook left** at the end of a step. What that last call answered
   is sent to its starter as the job's result, and its cursor is closed.
-- A bot may start jobs: their results are messages to it. A job with no hook still may not
-  (the refusal says to install one first).
-- `send` with no `to` from a cursor whose parent is a job with no hook goes past that job to
-  the cursor that started it: a sub-agent started in the background by a bot reports to the bot.
+- What a bot starts reports to it: section 4.
 - **Failures are said.** A bot whose own script fails is over, hooks or not, and its starter is
   told as for any job. A hook's call that fails leaves the bot there and sends its starter
   `[job:P:N] a hook failed:` and the error: a bot that fails in silence is waited for for ever.
 - `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
 - A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
   message to itself in a minute.
+
+### 4. `job_can_read`, and `receive()`
+
+What a job starts reports to the job's parent (D36 §3), because a job cannot read. A script
+that can says so with a variable: **`job_can_read = True`**. From then on what it starts is
+labelled for its own cursor, so their results and their `send` come to it. It is read at each
+call the script makes, so a script may turn it on for some of what it starts and off for the
+rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
+
+- It is recorded as a `Custom` node of kind `code_reads` beside the reply, when it changes, and
+  read from the cursor's walk, as hooks are. It is not a kept variable and is not inherited: a
+  job starts with it false.
+- A variable, not an argument on every tool: the script is the only caller that needs it.
+
+**`receive()`** in a script returns the messages sent to its cursor and not yet taken, and
+removes them: for a script that keeps running and must hear without ending its step. Each is
+logged as a `code_received` node beside the reply. `messages` is what arrived before the script
+began; `receive()` is what arrived since.
 
 ## Consequences
 
@@ -81,6 +96,10 @@ cursor is not closed and nothing is sent while a `code_hooks` node on its walk n
 - A script cannot see, remove or reorder other extensions' hooks: those are the config's.
 
 ## Not decided
+
+- A script cannot call `code` (D35 §1: a tool's caller is not offered the running tool), so a
+  bot cannot start a background script of its own: the timer above is the model's to start.
+  Letting `code(source, background=True)` through from a script is wanted.
 
 - Other hook points for a script (`pre_input` to drop or rewrite a message before it is
   written, `pre_tool`, `post_step`): none was needed for the secretary.

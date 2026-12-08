@@ -1598,6 +1598,16 @@ D37 §3 · new
 A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
 installed: it receives messages, may start jobs, and is over when its last hook is removed.
 
+### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
+`tau._parents.reply_to`, `reads`, `CODE_READS`; `tau._code_mode.CAN_READ`, `RECEIVED` · D36 §3,
+D37 §4 · new
+
+**`reply_to`** of a call is the cursor that what the call starts reports to, the `P` of its
+label: the calling cursor if it can read a message (it has a model, or it is a job whose script
+set **`job_can_read`**), else that cursor's parent. The variable's value is recorded when it
+changes as a `code_reads` node beside the reply. **`receive()`** in a script returns and removes
+the messages pending on its cursor, logging each as a `code_received` node.
+
 ### sender (of a message), signed
 `tau._parents.signed`, `unsigned`, `name` · D36 §5, D37 §2 · new
 
@@ -2165,7 +2175,8 @@ config file: `api_key_env` names the variable.
 ### agent label (`agent:P:N`), sub-agent parentage
 the label of a sub-agent's cursor · CV-04 (D32 section 5, docs/guide/conventions.md) · new (0.18)
 
-`P` is the id of the cursor whose `agent` call opened it and `N` counts that cursor's agents from
+`P` is the id of the cursor it reports to (`reply_to`: the cursor whose `agent` call opened it,
+or, when that is a job that cannot read, that job's parent) and `N` counts that cursor's agents from
 1 (the first `N` no label has, for that `P`). A client groups a cursor under its parent by reading
 the label, `^agent:(\d+):(\d+)$`: the parent is on neither `CursorView` nor the wire as a field
 (PC-06 was rejected for this). Agents do not nest, so `P` is never itself an agent. `to=` continues

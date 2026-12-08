@@ -1508,8 +1508,10 @@ starts with the variables your scripts had when it was started, and hands back t
 variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
 its tool calls.
 
-**What it does not do.** A job does not start another job, unless it is a bot (below). A job cut off by a restart is not
-started again: it stays in the session, and `jobs` shows it as unfinished. Nothing limits how
+**A job can start jobs.** What it starts reports to the cursor that started *it*, since a job
+cannot read a message; a script that can says `job_can_read = True` first (below).
+
+**What it does not do.** A job cut off by a restart is not started again: it stays in the session, and `jobs` shows it as unfinished. Nothing limits how
 many jobs run or for how long.
 
 ### Let a script answer in place of the model
@@ -1547,6 +1549,19 @@ def triage(messages):
 pre_sample(triage)
 reports = []
 waiting = [agent(task=t, background=True).split()[0] for t in tasks]
+```
+
+A script that keeps running hears with `receive()`, which returns what was sent to it since
+it last looked. `job_can_read = True` makes what the script starts report to it; installing a
+hook sets it. Without it, what a background script starts reports to whoever started the script.
+
+```text
+job_can_read = True
+waiting = {agent(task=t, background=True).split()[0] for t in tasks}
+while waiting:
+    for m in receive():
+        waiting.discard(m["sender"])
+    sleep(5)
 ```
 
 Run with `code(source, background=true)`, that is three sub-agents and one model call for the

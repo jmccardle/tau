@@ -233,7 +233,7 @@ async def test_jobs_lists_a_running_job_and_cancel_ends_it_without_a_message(
     await h.send("go")
     await h.settle()
     _, listed, cancelled, after = outcomes(h.bodies())
-    assert listed == Outcome.Ok("job:0:1  running  started by cursor 0  slow: {}")
+    assert listed == Outcome.Ok("job:0:1  running  reports to cursor 0  slow: {}")
     assert cancelled == Outcome.Ok("job:0:1 cancelled")
     assert after == Outcome.Ok("no background jobs are running")
     assert users(h) == ["go"]
@@ -380,19 +380,90 @@ async def test_a_script_starts_a_job_with_the_argument_and_reads_its_name(tmp_pa
 
 
 @scenario
-async def test_a_job_cannot_start_another(tmp_path: Path) -> None:
+async def test_what_a_job_starts_reports_past_it_to_the_cursor_that_can_read(
+    tmp_path: Path,
+) -> None:
     provider = FakeProvider(
-        [script('shout("a", background=True)', background=True), say("started"), say("oh")]
+        [
+            script('shout("a", background=True).split()[0]', background=True),
+            say("started"),
+            say("one"),
+            say("two"),
+        ]
     )
     h = await Harness.create(
         tmp_path, provider=provider, tools=[shout], extensions=[CodeMode(), Jobs()]
     )
     await h.send("go")
     await h.settle()
-    assert users(h)[1].startswith(
-        "[job:0:1] code failed:\nToolError: a background job that starts another needs a hook"
+    assert sorted(users(h)[1:]) == [
+        "[job:0:1] code finished:\njob:0:2",
+        "[job:0:2] shout finished:\nA",
+    ]
+    await h.close()
+
+
+@scenario
+async def test_an_agent_a_job_starts_is_labelled_for_the_cursor_that_can_read(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([asks(call("agent", task="look", background=True)), *[say("ok")] * 3])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[Agents(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert [label for label, _ in h.session.labels()] == ["agent:0:1", "job:0:1"]
+    await h.close()
+
+
+JOIN = """
+job_can_read = True
+started = shout("a", background=True).split()[0]
+got = []
+while not got:
+    got = receive()
+    sleep(0.001)
+started, got[0]["sender"], got[0]["text"], receive()
+"""
+
+
+@scenario
+async def test_a_script_that_reads_receives_the_results_of_the_jobs_it_starts(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([script(JOIN, background=True), say("started"), say("ok")])
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[shout], extensions=[CodeMode(), Jobs()]
     )
-    assert len(customs(h, "job")) == 1
+    await h.send("go")
+    await h.settle()
+    assert users(h)[1:] == [
+        "[job:0:1] code finished:\n('job:1:1', 'job:1:1', 'shout finished:\\nA', [])"
+    ]
+    assert len(provider.requests) == 3
+    await h.close()
+
+
+UNREAD = """
+job_can_read = True
+inner = shout("a", background=True).split()[0]
+while inner in jobs():
+    sleep(0.001)
+"never looked"
+"""
+
+
+@scenario
+async def test_what_a_job_never_received_goes_to_its_parent_when_it_ends(tmp_path: Path) -> None:
+    provider = FakeProvider([script(UNREAD, background=True), say("started"), say("ok")])
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[shout], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await h.settle()
+    assert users(h)[1:] == [
+        "[job:1:1] shout finished:\nA",
+        "[job:0:1] code finished:\nnever looked",
+    ]
     await h.close()
 
 

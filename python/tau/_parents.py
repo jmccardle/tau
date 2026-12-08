@@ -1,13 +1,30 @@
 """A cursor's **parent**: the cursor that started it, read from its label.
 
 An extension that opens a cursor to work for another labels it `kind:P:N`: `P` is the cursor it
-works for, `N` a count from 1 (`agent:0:1` from `Agents`, `job:0:1` from `Jobs`). Nothing else
+reports to, `N` a count from 1 (`agent:0:1` from `Agents`, `job:0:1` from `Jobs`). Nothing else
 records it, so the label is how a client groups cursors, how `send` finds its default target, and
 what a script reads as `parent`.
+
+`P` is `reply_to` of the call that opened the cursor: the calling cursor if it can read a
+message, else that cursor's own parent. A cursor with a model can read. A job cannot, unless it
+runs a script that set `job_can_read` (which installing a hook does): so what a job starts
+reports past it, to the cursor that can act on it.
 """
 
+import json
 import re
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from tau._core import Body, Tree
+
+if TYPE_CHECKING:
+    from tau._handles import NodeHandle
+
+JOB = "job"
+"""The kind of the `Custom` node a job's cursor starts on (`tau._jobs`)."""
+CODE_READS = "code_reads"
+"""The kind of the `Custom` node that records a script's `job_can_read`."""
 
 _STARTED = re.compile(r"^[a-z_]+:(\d+):\d+$")
 _SENT = re.compile(r"^\[([^\]\n]+)\] ")
@@ -39,3 +56,23 @@ def unsigned(text: str) -> tuple[str | None, str]:
     without that."""
     found = _SENT.match(text)
     return (None, text) if found is None else (found.group(1), text[found.end() :])
+
+
+def reads(tree: Tree, at: int) -> bool:
+    """Whether the script of a job on node `at` said it reads its messages (`job_can_read`): the
+    nearest `code_reads` node beside a node of the walk; `False` if there is none."""
+    for node in reversed(tree.walk(at)):
+        for child in reversed(tree.children(node.id)):
+            body = tree.node(child).body
+            if isinstance(body, Body.Custom) and body.kind == CODE_READS:
+                return json.loads(body.data) is True
+    return False
+
+
+def reply_to(node: "NodeHandle") -> int:
+    """The cursor that what the batch of `node` starts reports to (the module docstring)."""
+    job = any(isinstance(n.body, Body.Custom) and n.body.kind == JOB for n in node.walk())
+    if not job or reads(node.tree, node.id):
+        return node.cursor_id
+    own = parent(node.cursor(node.cursor_id).labels)
+    return node.cursor_id if own is None else own

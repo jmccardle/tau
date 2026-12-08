@@ -69,7 +69,14 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
 A job's cursor never reaches a model: any sample of a walk that holds a `job` node is answered or
 halted by the hook.
 
-- **A job does not start another.** `background: true` on a job's cursor is an error.
+- **What a job starts reports past it.** A job's label is `job:P:N` for the cursor `P` it
+  reports to, which is `reply_to` of the call that started it (`tau._parents`): the calling
+  cursor if it can read a message, else that cursor's own parent. A cursor with a model can
+  read; a job cannot, unless its script says so (D37). So in `agent(1) -> job(2) -> job(3) ->
+  agent(4)` cursors 2, 3 and 4 all have parent 1: results and `send` go to the cursor that can
+  act on them, with no forwarding. `Agents` labels with the same rule.
+- **What a job was sent and never read** (D37's `receive`) is sent on to its parent when it
+  ends, before its result.
 - **A guard that refuses on the calling cursor** stops the hooks there, so no job starts.
 - **Esc on the cursor that asked does not end its jobs.** `cancel(job)` does (it marks the job
   over first, so nothing is sent), and so does aborting the job's own cursor from a client.

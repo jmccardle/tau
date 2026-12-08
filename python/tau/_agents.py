@@ -26,6 +26,7 @@ from tau._config import model_config
 from tau._core import Body, CursorClosed, Ending, NoSuchLabel, Part
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._lines import prefix_length
+from tau._parents import reply_to
 from tau._tools import ToolError
 from tau._values import Model
 
@@ -138,9 +139,10 @@ class Agents:
             at = node.append(at, Body.Config(model_config(wanted)))
         child = node.open(at)
         number = 1
-        while self._labelled(node, f"{PREFIX}{node.cursor_id}:{number}"):
+        to = reply_to(node)
+        while self._labelled(node, f"{PREFIX}{to}:{number}"):
             number += 1
-        label = f"{PREFIX}{node.cursor_id}:{number}"
+        label = f"{PREFIX}{to}:{number}"
         node.set_label(label, child)
         return child, label
 

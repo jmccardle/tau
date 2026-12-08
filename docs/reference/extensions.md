@@ -398,7 +398,9 @@ arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `T
 `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
 a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
 `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
-place of the model. `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
+place of the model. In a background script, `receive()` returns the messages sent to
+it, and `job_can_read = True` makes what it starts report to it, not to your parent.
+`help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
 `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no

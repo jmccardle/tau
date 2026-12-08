@@ -24,9 +24,11 @@ Four tools: `jobs()` lists the jobs that have not finished, `cancel(job)` ends o
 job, `sleep(seconds)`; and `send(text, to)`, a message to another cursor, by default the parent
 of the one that sends (so a sub-agent has it too).
 
-A job does not start another, and Esc on the cursor that started one does not end it: `cancel`
-does, or aborting the job's own cursor. A job cut off by a restart comes back at rest and
-unfinished; `jobs` shows it. Off until turned on (`tau ext enable jobs`).
+What a job starts reports past it, to the cursor that can read (`tau._parents.reply_to`), and
+what a job was sent and never read goes to its parent when it ends. Esc on the cursor that
+started a job does not end it: `cancel` does, or aborting the job's own cursor. A job cut
+off by a restart comes back at rest and unfinished; `jobs` shows it. Off until turned on
+(`tau ext enable jobs`).
 """
 
 import asyncio
@@ -43,6 +45,7 @@ from tau._core import (
     CursorClosed,
     Draft,
     Ending,
+    ItemData,
     Node,
     NoSuchLabel,
     Outcome,
@@ -52,14 +55,12 @@ from tau._core import (
 )
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._lines import prefix_length
-from tau._parents import name, parent, signed
+from tau._parents import JOB, name, parent, reply_to, signed
 from tau._protocols import CallDraft
 from tau._tools import ToolError
 
 ARGUMENT = "background"
 """The argument every other tool is given."""
-JOB = "job"
-"""The kind of the `Custom` node a job's cursor starts on."""
 JOB_DONE = "job_done"
 """The kind of the `Custom` node hung beside a `job` node once the job is over."""
 PREFIX = "job:"
@@ -232,11 +233,6 @@ class Jobs:
         wanted, call.args_raw = flag
         if not wanted or call.outcome is not None:
             return None
-        if _on(node.walk()) is not None and not hooks_on(node.tree, node.id):
-            return (
-                "a background job that starts another needs a hook to receive its result: "
-                "call pre_sample(f) first, or call the tool without background"
-            )
         label = self._started(node, call.tool, call.args_raw)
         call.outcome = Outcome.Ok(
             f"{label} started. Its result will be sent to you when it finishes; go on with "
@@ -250,15 +246,16 @@ class Jobs:
         `job:P:N`, and the message that makes it step."""
         walk = node.walk()
         prefix = walk[prefix_length(walk) - 1].id
+        to = reply_to(node)
         number = 1
-        while self._labelled(node, f"{PREFIX}{node.cursor_id}:{number}"):
+        while self._labelled(node, f"{PREFIX}{to}:{number}"):
             number += 1
-        label = f"{PREFIX}{node.cursor_id}:{number}"
-        job = Job(tool, args_raw, node.cursor_id, label)
+        label = f"{PREFIX}{to}:{number}"
+        job = Job(tool, args_raw, to, label)
         at = node.append(prefix, job.body(), derived_from=node.id)
         cursor = node.open(at)
         node.set_label(label, cursor)
-        node.send(cursor, f"run {tool} in the background for cursor {node.cursor_id}")
+        node.send(cursor, f"run {tool} in the background for cursor {to}")
         return label
 
     @staticmethod
@@ -316,6 +313,10 @@ class Jobs:
         cursor.append(node.id, Body.Custom(JOB_DONE, message))
         cursor.set_auto(False)
         if job.by in cursor.cursors():
+            for item in cursor.cursor(cursor.id).items:  # what it was sent and never read
+                if isinstance(item.data, ItemData.Input):
+                    cursor.send(job.by, item.data.text)
+                    cursor.remove_item(item.id)
             cursor.send(job.by, message)
         else:
             cursor.tell(f"{message}\n(cursor {job.by}, which started it, is closed)")
@@ -351,7 +352,7 @@ class Jobs:
         running, the cursor that started it, and what it runs."""
         lines = [
             f"{job.label}  {self._state(node, cursor)}  "
-            f"started by cursor {job.by}  {job.tool}: {job.source()}"
+            f"reports to cursor {job.by}  {job.tool}: {job.source()}"
             for cursor, _, job in self._open(node)
         ]
         return "\n".join(lines) if lines else "no background jobs are running"
@@ -363,17 +364,6 @@ class Jobs:
         if state.busy:
             return "running"
         return f"waiting for messages ({', '.join(hooks)})" if hooks else "at rest, unfinished"
-
-    def _receiver(self, node: NodeHandle, cursor: int) -> int:
-        """Where a message for the parent `cursor` goes: past each job that cannot receive (it
-        has no hook), to the cursor that started it."""
-        while cursor in node.cursors():
-            at = node.cursor(cursor).at
-            on = _on(node.tree.walk(at))
-            if on is None or hooks_on(node.tree, at):
-                break
-            cursor = on[1].by
-        return cursor
 
     async def cancel(
         self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]
@@ -412,10 +402,7 @@ class Jobs:
         script, `parent` is its number). For a script that watches something: send when it
         changes."""
         labels = node.cursor(node.cursor_id).labels
-        started = parent(labels)
-        target = to if to is not None else started
-        if to is None and started is not None:
-            target = self._receiver(node, started)
+        target = parent(labels) if to is None else to
         others = ", ".join(str(c) for c in node.cursors() if c != node.cursor_id) or "none"
         if target is None:
             raise ToolError(

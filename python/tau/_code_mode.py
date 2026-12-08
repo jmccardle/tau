@@ -43,12 +43,13 @@ from tau._code_run import (
     tool_function,
 )
 from tau._code_state import NAMESPACE, Result, latest, restore, save
-from tau._core import Author, Body, Draft, NoSuchNode, Outcome, Part, Stop
+from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
-from tau._parents import parent
+from tau._parents import CODE_READS, parent, reads, unsigned
 from tau._protocols import Progress
 from tau._recall import (
     SLOT,
+    author_name,
     call_log,
     everything,
     history,
@@ -63,6 +64,10 @@ from tau._tools import ToolError
 MAX_OUTPUT = 10_000
 """The most characters a `code` call answers; the rest is said to be left out."""
 _OWN = ("store", "recall")
+CAN_READ = "job_can_read"
+"""The script variable that says whether what this job starts reports to it."""
+RECEIVED = "code_received"
+"""The kind of the `Custom` node that logs a message a script took with `receive()`."""
 NOTHING = "(the script printed nothing and its last line has no value)"
 """What a `code` call answers for a script that said nothing."""
 
@@ -124,6 +129,7 @@ class _Session:
         self.printed: list[str] = []
         self.names: dict[str, object] = {}
         self._hooks = list(hooks_on(node.tree, node.id))
+        self._reads = reads(node.tree, node.id)
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
         self._run.check()
@@ -135,8 +141,38 @@ class _Session:
         self._last = self._node.append(self._last, body)
         return self._last
 
+    def noted(self) -> None:
+        """Write down the script's `job_can_read`, if it changed: what this cursor starts from
+        now on reports to it (true) or to its parent."""
+        wanted = self.names.get(CAN_READ) is True
+        if wanted != self._reads:
+            self._reads = wanted
+            self._node.append(self._node.id, Body.Custom(CODE_READS, json.dumps(wanted)))
+
+    def receive(self) -> list[dict[str, object]]:
+        """The messages sent to this cursor that it has not taken yet, oldest first, each a
+        dict with `text`, `sender` and `by` as `messages` has them. They are removed: a
+        message is received once. For a script that keeps running and must hear: call it in
+        the loop. What a background script never receives goes to its parent when it ends."""
+
+        async def taken() -> list[dict[str, object]]:
+            found: list[dict[str, object]] = []
+            for item in self._node.cursor(self._node.cursor_id).items:
+                data = item.data
+                if not isinstance(data, ItemData.Input):
+                    continue
+                signed_by = isinstance(data.by, Author.Extension)
+                sender, text = unsigned(data.text) if signed_by else (None, data.text)
+                self._node.remove_item(item.id)
+                self._log(Body.Custom(RECEIVED, data.text))
+                found.append({"text": text, "sender": sender, "by": author_name(data.by)})
+            return found
+
+        return self._on_loop(taken())
+
     def tool(self, name: str, args_raw: str) -> Result:
         async def called() -> tuple[Outcome, int]:
+            self.noted()
             outcome = await self._call(name, args_raw)
             return outcome, self._log(call_log(name, args_raw, outcome))
 
@@ -217,6 +253,7 @@ class _Session:
         name = self._named(hook)
         if name not in self._hooks:
             self._installed([*self._hooks, name])
+        self.names[CAN_READ] = True
         return hook
 
     def unhook(self, hook: Any) -> None:
@@ -263,6 +300,7 @@ class _Session:
             walk=self.walk,
             messages=new_messages(self._node.tree.walk(self._node.id)[:-1]),
             pre_sample=self.pre_sample,
+            receive=self.receive,
             unhook=self.unhook,
             help=self.help,
             ToolError=ToolFailed,
@@ -392,7 +430,9 @@ class CodeMode:
         `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
         a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
         `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
-        place of the model. `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
+        place of the model. In a background script, `receive()` returns the messages sent to
+        it, and `job_can_read = True` makes what it starts report to it, not to your parent.
+        `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
         `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
@@ -422,11 +462,14 @@ class CodeMode:
         defined: dict[str, tuple[str, object]] = {}
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, defined)
+        namespace[CAN_READ] = reads(node.tree, node.id)
         try:
             ran = await asyncio.to_thread(run.execute, script, namespace)
         except asyncio.CancelledError:
             run.stop()
             raise
+        await asyncio.to_thread(session.noted)
+        namespace.pop(CAN_READ, None)
         _define(script, namespace, defined)
         state, lost = save(namespace, given, defined, options.state_bytes)
         if not (state.empty and (before is None or before.empty)):
