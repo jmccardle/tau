@@ -16,7 +16,8 @@ class ToolCaller:
     """Calls the tools the running tool's step was offered, each through its tool hooks.
 
     `tools` are the ones it can call: those offered to the sample that made the running call (all
-    the driver has, when that is not known), without the running tool itself. A call of any other
+    the driver has, when that is not known), the running tool among them: whether it may run
+    within itself is its own to say (`code` does only in the background). A call of any other
     name answers as the driver answers the model: `Err("tool not offered: X")` or
     `Err("unknown tool: X")`. The caller dies with its call: afterwards a call raises
     `NotInHook`.

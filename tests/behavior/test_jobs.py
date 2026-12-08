@@ -22,6 +22,7 @@ from tau import (
     NodeHandle,
     Outcome,
     Part,
+    Prune,
     Stop,
 )
 
@@ -683,4 +684,84 @@ async def test_a_script_that_returns_is_told_how_a_script_ends(tmp_path: Path) -
             "the value as its last line (line 1)"
         )
     ]
+    await h.close()
+
+
+TIMER = """
+def tick(messages):
+    seen.extend(m["text"].split(":")[0] for m in messages if m["sender"] == timer)
+    if "code finished" in seen:
+        unhook(tick)
+        return ", ".join(seen)
+
+seen = []
+pre_sample(tick)
+timer = code(source="sleep(0.001)\\nsend('wake')", background=True).split()[0]
+"""
+
+
+@scenario
+async def test_a_bot_starts_a_script_in_the_background_as_its_timer(tmp_path: Path) -> None:
+    provider = FakeProvider([script(TIMER, background=True), say("started"), say("ok")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert users(h)[1:] == ["[job:0:1] code finished:\nwake, code finished"]
+    await h.close()
+
+
+HEARS = """
+got = []
+while not got:
+    got = receive()
+    sleep(0.001)
+got[0]["text"], got[0]["sender"]
+"""
+
+
+@scenario
+async def test_receive_gives_what_reached_a_job_before_it_began(tmp_path: Path) -> None:
+    provider = FakeProvider(
+        [
+            asks(
+                call("code", "c1", source=HEARS, background=True),
+                call("send", "c2", text="early", to=1),
+            ),
+            say("started"),
+            say("ok"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert users(h)[1:] == ["[job:0:1] code finished:\n('early', 'cursor 0')"]
+    await h.close()
+
+
+@scenario
+async def test_a_hook_is_kept_on_a_pruned_line(tmp_path: Path) -> None:
+    work = FakeTool("work", "worked " * 50)
+    provider = FakeProvider(
+        [
+            asks(call("code", "c1", source=GREETER), call("work", "w")),
+            say("Done one."),
+            say("Done two."),
+            say("Done three."),
+        ]
+    )
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[work], extensions=[CodeMode(), Jobs(), Prune()]
+    )
+    for text in ("task one", "task two", "task three"):
+        await h.send(text)
+        await h.settle()
+    before = {n.id for n in h.session.tree.walk(h.session.cursor(h.cursor).at)}
+    await h.run("prune")
+    await h.settle()
+    after = {n.id for n in h.session.tree.walk(h.session.cursor(h.cursor).at)}
+    assert not before <= after, "the cursor is on a new line"
+    await h.send("ping")
+    await h.settle()
+    assert replies(h)[-1] == "pong"
+    assert len(provider.requests) == 4, "the hook answered on the new line: no model was asked"
     await h.close()

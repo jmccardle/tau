@@ -12,7 +12,8 @@ Three tools:
   the model's. `store`, `recall` and `slots` are Python's own there: `store(value)` answers an
   `int`, `recall(...)` a list of them, `slots[id]` a node's text, `walk()` the conversation as a
   list of nodes. `parent` is the number of the cursor that started this one (`tau._parents`),
-  `None` if none did. `code` is not among the functions: a script cannot run a script.
+  `None` if none did. `code` is among the functions, for the background only
+  (`code(source, background=True)`, with `Jobs`): a script does not run a script within itself.
 
 What a script does is logged beside the reply that called `code`, never on the walk: one
 `code_call` node per tool call, in order, each under the last; the slots it stores, in the same
@@ -24,6 +25,7 @@ Off until turned on (`tau ext enable code`): it runs the model's code in the dri
 """
 
 import asyncio
+import contextvars
 import inspect
 import json
 import types
@@ -68,6 +70,7 @@ CAN_READ = "job_can_read"
 """The script variable that says whether what this job starts reports to it."""
 RECEIVED = "code_received"
 """The kind of the `Custom` node that logs a message a script took with `receive()`."""
+_WITHIN: contextvars.ContextVar[bool] = contextvars.ContextVar("code_within", default=False)
 NOTHING = "(the script printed nothing and its last line has no value)"
 """What a `code` call answers for a script that said nothing."""
 
@@ -130,6 +133,7 @@ class _Session:
         self.names: dict[str, object] = {}
         self._hooks = list(hooks_on(node.tree, node.id))
         self._reads = reads(node.tree, node.id)
+        self._early: list[dict[str, object]] = []
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
         self._run.check()
@@ -152,11 +156,13 @@ class _Session:
     def receive(self) -> list[dict[str, object]]:
         """The messages sent to this cursor that it has not taken yet, oldest first, each a
         dict with `text`, `sender` and `by` as `messages` has them. They are removed: a
-        message is received once. For a script that keeps running and must hear: call it in
+        message is received once. In a job's own script the first call also gives what
+        reached the job before it began. For a script that keeps running and must hear: call it in
         the loop. What a background script never receives goes to its parent when it ends."""
 
         async def taken() -> list[dict[str, object]]:
-            found: list[dict[str, object]] = []
+            found = self._early
+            self._early = []
             for item in self._node.cursor(self._node.cursor_id).items:
                 data = item.data
                 if not isinstance(data, ItemData.Input):
@@ -290,6 +296,10 @@ class _Session:
         functions = {
             t.name: tool_function(t, self.tool) for t in self._call.tools if t.name not in _OWN
         }
+        arrived = new_messages(self._node.tree.walk(self._node.id)[:-1])
+        told = [m for m in arrived if m["sender"] is not None or m["by"] != "extension:jobs"]
+        if len(told) < len(arrived):  # a job's own script: the rest is what makes it start
+            self._early = [{k: m[k] for k in ("text", "sender", "by")} for m in told]
         given: dict[str, object] = {n: f for n, f in functions.items() if n.isidentifier()}
         given.update(modules())
         given.update(
@@ -298,7 +308,7 @@ class _Session:
             recall=self.recall,
             slots=_Slots(self.read),
             walk=self.walk,
-            messages=new_messages(self._node.tree.walk(self._node.id)[:-1]),
+            messages=arrived,
             pre_sample=self.pre_sample,
             receive=self.receive,
             unhook=self.unhook,
@@ -437,6 +447,10 @@ class CodeMode:
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
         files or network except through the tools."""
+        if _WITHIN.get():
+            raise ToolError(
+                "a script runs another script only in the background: code(source, background=True)"
+            )
         lock, waiting = self._turns.get(node.id, (asyncio.Lock(), 0))
         self._turns[node.id] = (lock, waiting + 1)
         try:
@@ -463,6 +477,7 @@ class CodeMode:
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, defined)
         namespace[CAN_READ] = reads(node.tree, node.id)
+        _WITHIN.set(True)  # the thread, and each call it makes, start from this context
         try:
             ran = await asyncio.to_thread(run.execute, script, namespace)
         except asyncio.CancelledError:

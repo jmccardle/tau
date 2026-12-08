@@ -26,9 +26,10 @@ so it is a decorator too. `unhook(f)` removes it. Each change writes a `Custom` 
 
 - The function is already kept: D35 §4 saves a top-level `def` as source and runs it again for
   the next script. A hook is a name in that namespace.
-- **A cursor's hooks are the nearest `code_hooks` node beside a node of its walk.** Not of the
-  walks it was made from: a job started from a cursor with hooks has none until its own script
-  installs one. Definitions do carry over (D36 §4), so an agent defines a handler once and
+- **A cursor's hooks are the nearest `code_hooks` node in its own history**
+  (`tau._parents.nearest_beside`): its walk, then the walks its nodes were made from, so a
+  compacted or pruned line keeps them with no change to those extensions. Never past a `job`
+  node: a job started from a cursor with hooks has none until its own script installs one. Definitions do carry over (D36 §4), so an agent defines a handler once and
   starts bots with it later: `code("pre_sample(triage); start()", background=true)`.
 - The name is the hook point's own. A script's hook is not a real `pre_sample` hook, though: it
   cannot edit the draft or the tool list. It answers the sample or lets it go.
@@ -64,7 +65,8 @@ cursor is not closed and nothing is sent while a `code_hooks` node on its walk n
   `[job:P:N] a hook failed:` and the error: a bot that fails in silence is waited for for ever.
 - `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
 - A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
-  message to itself in a minute.
+  message to itself in a minute. A script may call `code` for this and nothing else (D35 §1,
+  §2).
 
 ### 4. `job_can_read`, and `receive()`
 
@@ -75,19 +77,19 @@ call the script makes, so a script may turn it on for some of what it starts and
 rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 
 - It is recorded as a `Custom` node of kind `code_reads` beside the reply, when it changes, and
-  read from the cursor's walk, as hooks are. It is not a kept variable and is not inherited: a
+  read from the cursor's own history, as hooks are. It is not a kept variable and is not inherited: a
   job starts with it false.
 - A variable, not an argument on every tool: the script is the only caller that needs it.
 
 **`receive()`** in a script returns the messages sent to its cursor and not yet taken, and
 removes them: for a script that keeps running and must hear without ending its step. Each is
-logged as a `code_received` node beside the reply. `messages` is what arrived before the script
+logged as a `code_received` node beside the reply. A message can reach a job between its
+cursor being opened and its first step; it is then input on the walk, and the first
+`receive()` of the job's own script returns it with the rest. `messages` is what arrived before the script
 began; `receive()` is what arrived since.
 
 ## Consequences
 
-- Hooks do not survive compaction or prune of a cursor with a model: the new line's nodes have
-  no `code_hooks` beside them. A script installs them again.
 - A hook that sends to its own cursor, or two bots that answer each other, loop until
   cancelled. Each round is a step: `step_limit` does not bound it (input restarts its count).
 - A hook on a model's own cursor runs before the model on every message, a person's too.
@@ -97,9 +99,6 @@ began; `receive()` is what arrived since.
 
 ## Not decided
 
-- A script cannot call `code` (D35 §1: a tool's caller is not offered the running tool), so a
-  bot cannot start a background script of its own: the timer above is the model's to start.
-  Letting `code(source, background=True)` through from a script is wanted.
 
 - Other hook points for a script (`pre_input` to drop or rewrite a message before it is
   written, `pre_tool`, `post_step`): none was needed for the secretary.

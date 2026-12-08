@@ -1526,7 +1526,7 @@ the job, or who cancelled it: a job is over when its `job` node has one.
 What a tool made from a function calls the step's other tools with. A **call within** runs as a
 call of the batch does (the "not offered" check, `pre_tool`, the tool, `pre_result`, the image
 rule) and answers the calling tool; nothing is written for it. `tools` are what it can call: the
-tools the running call's sample was offered, without the running tool. Its call id is the running
+tools the running call's sample was offered, the running tool among them. Its call id is the running
 call's, `/`, and a count from 1. Aborted with the running call; its progress is shown as the
 running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
 

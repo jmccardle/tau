@@ -58,15 +58,33 @@ def unsigned(text: str) -> tuple[str | None, str]:
     return (None, text) if found is None else (found.group(1), text[found.end() :])
 
 
+def nearest_beside(tree: Tree, at: int, kind: str) -> str | None:
+    """The data of the nearest `Custom` node of `kind` hung beside a node of the cursor's own
+    history: the walk of `at`, then the walks its nodes were made from (a compacted or pruned
+    line keeps what the line before it had), nearest first. Never past a `job` node to the
+    branch that started the job: a job starts with nothing of its starter's. `None` if there is
+    none."""
+    seen: set[int] = set()
+    pending = [at]
+    while pending:
+        for node in reversed(tree.walk(pending.pop(0))):
+            if node.id in seen:
+                break
+            seen.add(node.id)
+            for child in reversed(tree.children(node.id)):
+                body = tree.node(child).body
+                if isinstance(body, Body.Custom) and body.kind == kind:
+                    return body.data
+            if not (isinstance(node.body, Body.Custom) and node.body.kind == JOB):
+                pending.extend(n for n in (node.derived_from, node.copied_from) if n is not None)
+    return None
+
+
 def reads(tree: Tree, at: int) -> bool:
-    """Whether the script of a job on node `at` said it reads its messages (`job_can_read`): the
-    nearest `code_reads` node beside a node of the walk; `False` if there is none."""
-    for node in reversed(tree.walk(at)):
-        for child in reversed(tree.children(node.id)):
-            body = tree.node(child).body
-            if isinstance(body, Body.Custom) and body.kind == CODE_READS:
-                return json.loads(body.data) is True
-    return False
+    """Whether the script of a job on node `at` said it reads its messages (`job_can_read`):
+    the nearest `code_reads` node (`nearest_beside`); `False` if there is none."""
+    data = nearest_beside(tree, at, CODE_READS)
+    return data is not None and json.loads(data) is True
 
 
 def reply_to(node: "NodeHandle") -> int:

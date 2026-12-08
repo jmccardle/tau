@@ -111,10 +111,9 @@ async def test_it_lists_what_it_can_call_and_refuses_the_rest(tmp_path: Path) ->
     async def lists(call: ToolCaller) -> str:
         """Say what can be called, and try what cannot."""
         names = ",".join(t.name for t in call.tools)
-        own = await call("lists", "{}")
         hidden = await call("hidden", "{}")
         missing = await call("nothing", "{}")
-        return "\n".join([names, repr(own), repr(hidden), repr(missing)])
+        return "\n".join([names, repr(hidden), repr(missing)])
 
     class Narrow:
         name = "narrow"
@@ -135,8 +134,7 @@ async def test_it_lists_what_it_can_call_and_refuses_the_rest(tmp_path: Path) ->
     outcome = outcome_of(h)
     assert isinstance(outcome, Outcome.Ok)
     assert outcome.value.split("\n") == [
-        "echo",
-        repr(Outcome.Err("tool not offered: lists")),
+        "lists,echo",
         repr(Outcome.Err("tool not offered: hidden")),
         repr(Outcome.Err("unknown tool: nothing")),
     ]
@@ -224,3 +222,21 @@ def test_a_command_cannot_take_one() -> None:
 
     with pytest.raises(DefinitionError, match="only a tool takes one"):
         build([Bad()])
+
+
+@scenario
+async def test_a_tool_can_call_itself(tmp_path: Path) -> None:
+    async def countdown(call: ToolCaller, n: int) -> str:
+        """Count down to zero through itself."""
+        if n == 0:
+            return "0"
+        below = await call("countdown", json.dumps({"n": n - 1}))
+        assert isinstance(below, Outcome.Ok)
+        return f"{n} {below.value}"
+
+    provider = FakeProvider([calling("countdown", n=2), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, tools=[countdown])
+    await h.send("go")
+    await h.settle()
+    assert outcome_of(h) == Outcome.Ok("2 1 0")
+    await h.close()

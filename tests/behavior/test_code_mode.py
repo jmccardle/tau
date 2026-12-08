@@ -198,12 +198,15 @@ async def test_a_scripts_calls_run_the_tool_hooks(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_a_script_cannot_run_a_script(tmp_path: Path) -> None:
-    h = await scripted(tmp_path, 'sorted(tools), "code" in dir()', 'code("1")')
-    first, second = outcomes(h)
-    assert first == Outcome.Ok(repr((["shout"], False)))
-    assert isinstance(second, Outcome.Err)
-    assert second.error.startswith("NameError: name 'code' is not defined")
+async def test_a_script_does_not_run_a_script_within_itself(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "sorted(tools)", 'code("1")', "1 + 1")
+    first, second, third = outcomes(h)
+    assert first == Outcome.Ok(repr(["code", "shout"]))
+    assert second == Outcome.Err(
+        "ToolError: a script runs another script only in the background: "
+        'code(source, background=True) (line 1: code("1"))'
+    )
+    assert third == Outcome.Ok("2"), "and the next script runs"
     await h.close()
 
 

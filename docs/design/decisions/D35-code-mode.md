@@ -33,8 +33,10 @@ it with a tool's name and its arguments as JSON text runs that tool as the drive
 the batch: the "not offered" check, `pre_tool` hooks, the tool, `pre_result` hooks, the image rule.
 It returns the outcome to the calling tool.
 
-- **What it can call**: the tools the sample that made the running call was offered, without the
-  running tool itself. Anything else answers `tool not offered: X` or `unknown tool: X`, as it
+- **What it can call**: the tools the sample that made the running call was offered, the running
+  tool among them (amended 2026-12-08: leaving it out was a precaution, and it stopped a
+  script starting a script in the background; a tool that calls itself without end is its own
+  fault, as a function that does is). Anything else answers `tool not offered: X` or `unknown tool: X`, as it
   would for the model.
 - **Call ids**: the running call's id, `/`, and a count from 1 (`c1/1`). Extensions key state by
   node and call id; these cannot collide with a model's.
@@ -71,7 +73,8 @@ change to core, to the wire, or to the handles.
   `import` finds seven modules (`collections`, `functools`, `itertools`, `json`, `math`, `re`,
   `textwrap`).
 
-`code` is not among the functions (section 1: a tool cannot call itself).
+`code` is among the functions, for the background only: `code(source, background=True)` (D36)
+starts a job. A script does not run a script within itself; that call is an error saying so.
 
 **The reduced namespace is not a wall.** Python has ways around it, and a script runs with the
 driver's authority. Its purpose is that a script's work goes through the tools, where it is

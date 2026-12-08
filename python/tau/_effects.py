@@ -626,11 +626,7 @@ class CallRun:
 
     def _caller(self) -> ToolCaller:
         """The running tool's `ToolCaller` (D35 section 1)."""
-        names = tuple(
-            n
-            for n in self._tools
-            if n != self._tool and (self._offered is None or n in self._offered)
-        )
+        names = tuple(n for n in self._tools if self._offered is None or n in self._offered)
 
         def shown(progress: ToolProgress) -> None:
             self._on_progress(ToolProgress(progress.node, self.id, progress.text))
