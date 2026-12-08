@@ -395,6 +395,12 @@ A tool hook may rewrite `call.args_raw`, and may set `call.outcome` to an `Ok` o
 in `pre_tool` that answers the call and the tool does not run; in `pre_result` it replaces the
 result.
 
+An extension can add an argument to every tool but its own: `tool_arguments`, a mapping from
+the argument's name to its JSON Schema (`{"background": {"type": "boolean", "description":
+"..."}}`). The model sees it in each tool's schema; your `pre_tool` hook must take it out of
+`call.args_raw` before the tool checks its arguments. The built-in `jobs` adds `background` this
+way.
+
 Cursors talk to each other through the scratchpad. `cursor.send(to, text)` adds an input for
 another cursor, written by your extension; `cursor.add_item` leaves a note of your own for it.
 
@@ -723,7 +729,7 @@ with `.` or `_` are ignored.
 
 | source | where | key | on unless |
 |---|---|---|---|
-| built-in | inside τ (`agents`, `attachments`, `bash_guard`, `base_tools`, `compaction`, `fetch`, `hooks`, `mcp`, `permissions`, `prune`, `router`, `search`, `session`, `skills`, `step_limit`, `token_calls`, `tokens`, `undo` and `usage`, and the key `retry` for the provider wrapper) | its name | `load` says off |
+| built-in | inside τ (`agents`, `attachments`, `bash_guard`, `base_tools`, `code`, `compaction`, `fetch`, `hooks`, `jobs`, `mcp`, `permissions`, `prune`, `router`, `search`, `session`, `skills`, `step_limit`, `token_calls`, `tokens`, `undo` and `usage`, and the key `retry` for the provider wrapper) | its name | `load` says off |
 | package | the `tau.extensions` plugin group of an installed package | the registration's name | `load` says off, or `--no-extensions` |
 | user | `$TAU_HOME/extensions/NAME.py` or `NAME/` | `NAME` | `load` says off, or `--no-extensions` |
 | project | `.tau/extensions/NAME.py` or `NAME/` in a trusted project | `NAME` | the project is untrusted, or `load` says off, or `--no-extensions` |

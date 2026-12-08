@@ -1479,6 +1479,39 @@ A shape τ's built-ins keep stable over what the wire and the extension API alre
 A client that does not know one still works: it shows a `Custom` node by its kind, an answer as
 text. The first is the undo marker.
 
+### tool_arguments (an extension's)
+an extension's attribute `tool_arguments` (name to JSON Schema); `tau._tools.assemble_tools`,
+`FunctionTool.add_arguments`, `with_arguments` · D36 §1 · new
+
+Arguments an extension adds to every tool but its own: each is shown to the model as one more
+optional property of the tool's schema. A call that names one reaches the extension's `pre_tool`
+hook with it in `args_raw`, and the hook takes it out before the tool checks its arguments. A
+tool that has the name already, or two extensions adding it, is a `DefinitionError`.
+
+### programmed cursor
+D36 §2 · new · no type
+
+A cursor whose every sample an extension answers in `pre_sample` (a reply, or a tool batch), so
+no model is asked. Not a kind of cursor: the extension knows its own by a node on the walk.
+
+### Jobs (extension), job, background
+`tau.Jobs` (`_jobs.py`), key `jobs`, tools `jobs`, `cancel`, `sleep`, `notify`; the tool argument
+`background`; `tau._jobs.Job`; labels `job:P:N` · D36 · new · off by default
+
+The built-in extension that runs a call in the **background**: a call made with `background`
+true answers at once with a **job**'s label, and runs on a programmed cursor of its own, whose
+one-step program is that call. What it answered is sent to the cursor that asked as a message
+(`[job:P:N] tool finished:` and the text). A job whose call is `code` is a script running with
+no model call; `sleep` waits in it and `notify` sends its starter a message while it goes on.
+
+### job, job_done (nodes)
+`Custom` kinds `job` (`tau._jobs.JOB`) and `job_done` (`JOB_DONE`) · D36 §3 · new
+
+A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
+`label`; it hangs under the session's prefix, `derived_from` the batch that asked, and the job's
+cursor is opened on it. A **`job_done`** node, hung beside it, holds the message that reported
+the job, or who cancelled it: a job is over when its `job` node has one.
+
 ### ToolCaller, a call within
 `tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`; `tau._tool_caller`), injected by annotation
 (`INJECT_CALLER`) · D35 §1 · new
@@ -2169,7 +2202,7 @@ driver did not sample (loaded with a batch pending, or gone back to) is not chec
 
 A built-in that `load` must turn on: its row in `tau ext list` is `off` with `off (default); to turn
 it on: tau ext enable KEY`. `load: {KEY: true}`, `tau ext enable KEY` and `-e KEY` turn it on;
-`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `mcp`, `router`, `search` and
+`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `jobs`, `mcp`, `router`, `search` and
 `token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
 cannot use (`SkillFileError`, `McpConfigError`): the start stops with the message alone, as an
 `ExtensionLoadError`.
@@ -2194,7 +2227,7 @@ module `tau._extensions` (private; the names below are exported from `tau`) · D
 A **source** is one place extension code comes from; its **key** is the name `load` and `-e` use
 for it, and it obeys the extension-name rule (letters, digits, `_`, `-`). There are five kinds, in
 **load order** (which is no longer hook order: each point sorts by *hook order*, D28): a **built-in** (a class in `tau`, built at each load from the `LoadedConfig`: `agents`, `attachments`,
-`bash_guard` (off by default), `base_tools`, `compaction`, `fetch`, `hooks` (off by default), `mcp` (off by default), `permissions`, `prune`, `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
+`bash_guard` (off by default), `base_tools`, `code` (off by default), `compaction`, `fetch`, `hooks` (off by default), `jobs` (off by default), `mcp` (off by default), `permissions`, `prune`, `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
 name; it must name a module, not `module:attr`); a user **drop-in** (`$TAU_HOME/extensions/NAME.py`
 or `NAME/`); a project drop-in (`.tau/extensions/NAME.py` or `NAME/`, imported from the bytes trust
 approved); and `-e`. Within a row, sorted by key; names starting with `.` or `_` and anything that

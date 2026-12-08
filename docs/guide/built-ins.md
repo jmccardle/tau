@@ -1450,3 +1450,54 @@ and can import only `collections`, `functools`, `itertools`, `json`, `math`, `re
 so that its work goes through the tools. Python has ways around that, and the script runs inside
 τ itself. Turn code mode on where running the model's code is acceptable, such as a container.
 An abort stops a script at its next line; one long call into C cannot be stopped.
+
+## Run a tool in the background
+
+Background jobs are off until you turn them on (`tau ext enable jobs`). Every tool then has one
+more argument, `background`. A call made with it true answers at once:
+
+```text
+job:0:1 started. Its result will be sent to you when it finishes; go on with other work. ...
+```
+
+The call runs on a cursor of its own, labelled `job:0:1` (the first job of cursor 0), which a
+frontend shows like a sub-agent's. No model is asked for it. When the call finishes, what it
+answered is sent to the cursor that started it as a message, `[job:0:1] bash finished:` and the
+text. A model in the middle of other work reads it after its current tools; one that had finished
+its turn wakes and answers.
+
+Four more tools come with it:
+
+- `jobs` lists the jobs that have not finished, and what each runs.
+- `cancel` ends one. Esc on your own cursor does not end the jobs it started; `cancel` does, or
+  Esc on the job's cursor.
+- `sleep` waits a number of seconds.
+- `notify`, in a job, sends a message to whoever started it while the job goes on.
+
+**The guards apply.** A job's call goes through the same hooks as any call, on the job's cursor:
+a [permissions](#ask-before-a-tool-runs) rule that refuses it refuses it there, and one that asks
+is asked on the calling cursor first and then on the job's.
+
+**A script in the background** needs [code mode](#let-the-model-write-a-script-over-its-tools)
+on as well. `code` is a tool, so it takes the argument too, and the script then runs for as long
+as it needs with no model call at all: a monitor.
+
+```text
+last = bash("wc -l < build.log")
+while True:
+    now = bash("wc -l < build.log")
+    if now != last:
+        notify("build.log is now " + now.strip() + " lines")
+        last = now
+    sleep(60)
+```
+
+In a script every tool's function takes the argument as a keyword, so
+`[bash(c, background=True) for c in commands]` starts them all at once. A background script
+starts with the variables your scripts had when it was started, and hands back text, not
+variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
+its tool calls.
+
+**What it does not do.** A job does not start another job. A job cut off by a restart is not
+started again: it stays in the session, and `jobs` shows it as unfinished. Nothing limits how
+many jobs run or for how long.

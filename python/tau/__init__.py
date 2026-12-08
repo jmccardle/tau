@@ -137,6 +137,7 @@ from tau._extensions import (
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._http_edge import HttpEdge
 from tau._images import MAX_INPUT_BYTES, MAX_INPUT_IMAGES, ImageInput, ImageLimits
+from tau._jobs import Jobs
 from tau._lifecycle import START_TIMEOUT, STOP_TIMEOUT
 from tau._markdown import to_markdown
 from tau._markers import UndoMarker
@@ -289,6 +290,7 @@ __all__ = [
     "Item",
     "ItemData",
     "Job",
+    "Jobs",
     "Json",
     "LabelName",
     "Labels",

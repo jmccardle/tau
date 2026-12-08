@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -968,6 +968,103 @@ def tokens(self, width: int, height: int) -> int
 
 What one image of `width` by `height` pixels costs at most (or, where not `bound`, is
 estimated to cost).
+
+## Jobs
+
+```python
+class Jobs
+    name = 'jobs'
+    order: Mapping[str, int] = {'pre_tool': 100}
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer.'}}
+```
+
+Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and
+`notify` tools (the module docstring).
+
+### Jobs.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### Jobs.start
+
+```python
+async def start(self, tree: TreeHandle) -> None
+```
+
+Keep the handle a finished job's cursor is closed through.
+
+### Jobs.stop
+
+```python
+async def stop(self) -> None
+```
+
+Let go of the handle; the driver has cancelled the tasks that close cursors.
+
+### Jobs.pre_tool
+
+```python
+async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+Take `background` out of a call, and start a job for one that asked for it.
+
+### Jobs.pre_sample
+
+```python
+async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Answer a job's sample with its call, so no model is asked; halt any later one.
+
+### Jobs.post_step
+
+```python
+async def post_step(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Report a job that is over to the cursor that asked for it, and close its cursor.
+
+### Jobs.jobs
+
+```python
+async def jobs(self, node: NodeHandle) -> str
+```
+
+List the background jobs that have not finished: each one's id, whether it is
+running, the cursor that started it, and what it runs.
+
+### Jobs.cancel
+
+```python
+async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
+```
+
+End a background job now. Nothing more is sent to you from it.
+
+### Jobs.sleep
+
+```python
+async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600']) -> str
+```
+
+Wait for a number of seconds. For a background script that checks something again
+and again: `sleep(60)` between checks.
+
+### Jobs.notify
+
+```python
+async def notify(
+    self,
+    node: NodeHandle,
+    text: Annotated[str, 'what to tell the cursor that started you'],
+) -> str
+```
+
+Only in a background job: send a message to whoever started the job, now, and keep
+running. For a script that watches something: notify when it changes.
 
 ## LabelName
 

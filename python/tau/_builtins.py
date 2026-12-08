@@ -18,6 +18,7 @@ from tau._command_hooks import CommandHooks, CommandHooksUnavailable
 from tau._command_hooks_file import HookFileError
 from tau._compaction import Compaction
 from tau._fetch import Fetch
+from tau._jobs import Jobs
 from tau._mcp import Mcp, McpConfigError
 from tau._permissions import Permissions
 from tau._prune import Prune
@@ -40,6 +41,7 @@ BUILTINS: Mapping[str, Callable[[LoadedConfig], object]] = {
     Compaction.name: lambda loaded: Compaction(),
     Fetch.name: lambda loaded: Fetch.configured(loaded.catalog.extensions),
     CommandHooks.name: CommandHooks.of,  # a file it cannot use raises `HookFileError`
+    Jobs.name: lambda loaded: Jobs(),
     Mcp.name: lambda loaded: Mcp.of(loaded, Path.cwd()),  # a TAU_MCP_CONFIG file must exist
     Permissions.name: lambda loaded: Permissions(Path.cwd()),
     Prune.name: lambda loaded: Prune(),
@@ -58,6 +60,7 @@ OFF_BY_DEFAULT = frozenset(
         BashGuard.name,
         CodeMode.name,
         CommandHooks.name,
+        Jobs.name,
         Mcp.name,
         Router.name,
         Search.name,
