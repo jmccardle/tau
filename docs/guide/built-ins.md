@@ -1465,7 +1465,7 @@ Background jobs are off until you turn them on (`tau ext enable jobs`). Every to
 more argument, `background`. A call made with it true answers at once:
 
 ```text
-job:0:1 started. Its result will be sent to you when it finishes; go on with other work. ...
+job:0:1 started on cursor 1. Its result will be sent to you when it finishes; go on with other work. ...
 ```
 
 The call runs on a cursor of its own, labelled `job:0:1` (the first job of cursor 0), which a

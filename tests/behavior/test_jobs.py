@@ -233,7 +233,7 @@ async def test_jobs_lists_a_running_job_and_cancel_ends_it_without_a_message(
     await h.send("go")
     await h.settle()
     _, listed, cancelled, after = outcomes(h.bodies())
-    assert listed == Outcome.Ok("job:0:1  running  reports to cursor 0  slow: {}")
+    assert listed == Outcome.Ok("job:0:1  on cursor 1  running  reports to cursor 0  slow: {}")
     assert cancelled == Outcome.Ok("job:0:1 cancelled")
     assert after == Outcome.Ok("no background jobs are running")
     assert users(h) == ["go"]
@@ -573,7 +573,10 @@ async def test_a_bot_waits_for_messages_and_ends_when_its_last_hook_is_removed(
     await h.settle()
     listed = outcomes(h.bodies())[1]
     assert isinstance(listed, Outcome.Ok)
-    assert "job:0:1  waiting for messages (listen)" in listed.value or "running" in listed.value
+    assert (
+        "job:0:1  on cursor 1  waiting for messages (listen)" in listed.value
+        or "running" in listed.value
+    )
     assert users(h)[-1] == "[job:0:1] code finished:\nstopped after 1"
     await h.close()
 

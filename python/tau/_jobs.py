@@ -233,17 +233,18 @@ class Jobs:
         wanted, call.args_raw = flag
         if not wanted or call.outcome is not None:
             return None
-        label = self._started(node, call.tool, call.args_raw)
+        label, cursor = self._started(node, call.tool, call.args_raw)
         call.outcome = Outcome.Ok(
-            f"{label} started. Its result will be sent to you when it finishes; go on with "
-            f'other work. jobs() lists what is running, cancel("{label}") ends it.'
+            f"{label} started on cursor {cursor}. Its result will be sent to you when it "
+            f'finishes; go on with other work. jobs() lists what is running, cancel("{label}") '
+            "ends it."
         )
         return None
 
-    def _started(self, node: NodeHandle, tool: str, args_raw: str) -> str:
+    def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
         """A new job for the call: its node under the prefix (made from the batch's node, so a
         script it runs starts with that branch's variables), a cursor on it labelled
-        `job:P:N`, and the message that makes it step."""
+        `job:P:N`, and the message that makes it step. Returns the label and the cursor."""
         walk = node.walk()
         prefix = walk[prefix_length(walk) - 1].id
         to = reply_to(node)
@@ -256,7 +257,7 @@ class Jobs:
         cursor = node.open(at)
         node.set_label(label, cursor)
         node.send(cursor, f"run {tool} in the background for cursor {to}")
-        return label
+        return label, cursor
 
     @staticmethod
     def _labelled(handle: TreeHandle, label: str) -> bool:
@@ -351,7 +352,7 @@ class Jobs:
         """List the background jobs that have not finished: each one's id, whether it is
         running, the cursor that started it, and what it runs."""
         lines = [
-            f"{job.label}  {self._state(node, cursor)}  "
+            f"{job.label}  on cursor {cursor}  {self._state(node, cursor)}  "
             f"reports to cursor {job.by}  {job.tool}: {job.source()}"
             for cursor, _, job in self._open(node)
         ]
