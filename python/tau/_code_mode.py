@@ -23,6 +23,7 @@ expression.
 Off until turned on (`tau ext enable code`): it runs the model's code in the driver's process.
 """
 
+import ast
 import asyncio
 import contextvars
 import inspect
@@ -67,6 +68,7 @@ CAN_READ = "job_can_read"
 RECEIVED = "code_received"
 """The kind of the `Custom` node that logs a message a script took with `receive()`."""
 _WITHIN: contextvars.ContextVar[bool] = contextvars.ContextVar("code_within", default=False)
+_NOT_IDENTIFIER = "not a Python identifier"
 NOTHING = "(the script printed nothing and its last line has no value)"
 """What a `code` call answers for a script that said nothing."""
 
@@ -343,13 +345,60 @@ def _shadowed(
     out: dict[str, str] = {}
     for name in functions:
         if not name.isidentifier():
-            out[name] = "not a Python identifier"
+            out[name] = _NOT_IDENTIFIER
         elif name != "recall":
             for kind, names in reasons:
                 if name in names:
                     out[name] = f"shadowed by {kind} of that name"
                     break
     return out
+
+
+def _rebound(tree: ast.AST) -> set[str]:
+    """Every name the script binds anywhere (assignment, loop and `with` targets, `def`, `class`,
+    parameters, imports, `except ... as`, `del`, walrus, comprehension variables)."""
+    names: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store | ast.Del):
+            names.add(n.id)
+        elif isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(n.name)
+        elif isinstance(n, ast.arg):
+            names.add(n.arg)
+        elif isinstance(n, ast.alias):
+            names.add((n.asname or n.name).split(".")[0])
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            names.add(n.name)
+    return names
+
+
+def _misuses(source: str, shadowed: dict[str, str]) -> list[str]:
+    """A note for each bare name the script reads that is a helper, module or builtin and also
+    the name of a tool, in the order first read. Reading `tools.walk` or `tools["walk"]` is not a
+    bare name. A name the script binds anywhere is skipped (scopes are not told apart, so a
+    rebinding in one function hides a use in another). A script that does not parse says
+    nothing: running it reports its `SyntaxError`."""
+    ours = {n for n, why in shadowed.items() if n.isidentifier() and why != _NOT_IDENTIFIER}
+    if not ours:
+        return []
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    skip = _rebound(tree)
+    reads = sorted(
+        (n.lineno, n.col_offset, n.id)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in ours - skip
+    )
+    notes: dict[str, str] = {}
+    for _, _, name in reads:
+        kind = shadowed[name].removeprefix("shadowed by a ").removesuffix(" of that name")
+        notes.setdefault(
+            name,
+            f"note: `{name}` here is the script's {kind}; the tool named {name} is tools.{name}",
+        )
+    return list(notes.values())
 
 
 def _notice(shadowed: dict[str, str]) -> str:
@@ -486,7 +535,8 @@ class CodeMode:
         `tools["name"]`, for names that are not identifiers). A tool whose name a script has for
         something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
         `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
-        `job_can_read`) is reachable only that way; the first `code` call says which."""
+        `job_can_read`) is reachable only that way; the first `code` call says which, and each
+        script that reads such a name bare is told it got the script's, not the tool."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
@@ -520,6 +570,7 @@ class CodeMode:
         if session.shadowed and told not in self._told:  # once for a cursor, not on every call
             self._told.add(told)
             notes.append(_notice(session.shadowed))
+        notes.extend(_misuses(source, session.shadowed))
         namespace[CAN_READ] = reads(node.tree, node.id)
         _WITHIN.set(True)  # the thread, and each call it makes, start from this context
         try:

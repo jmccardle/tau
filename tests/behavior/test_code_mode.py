@@ -593,3 +593,70 @@ async def test_an_unknown_tool_attribute_is_an_error_that_lists_the_tools(tmp_pa
     h = await scripted(tmp_path, "tools.nope", tools=(shout,))
     assert "AttributeError: no tool 'nope': `tools` has shout" in said(h)
     await h.close()
+
+
+@scenario
+async def test_a_script_that_reads_a_shadowed_name_bare_is_told_every_time(tmp_path: Path) -> None:
+    h = await scripted(
+        tmp_path,
+        "len(walk()) > 0, [json for _ in range(1)] and walk",
+        "walk()[0]['id'] >= 0",
+        tools=(named("walk"), shout),
+    )
+    first, second = (o for o in outcomes(h) if isinstance(o, Outcome.Ok))
+    note = "[note: `walk` here is the script's helper; the tool named walk is tools.walk]"
+    assert first.value.count(note) == 1, "a line per name, not per read"
+    assert "(True," in first.value, "the script still ran, on the helper"
+    assert note in second.value, "told again on a later call, once the first-call notice is gone"
+    assert "these tools are reachable" not in second.value
+    await h.close()
+
+
+@scenario
+async def test_a_module_and_a_builtin_read_bare_are_told_in_order(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "n = len([1])\njson.dumps(n)", tools=(named("json"), named("len")))
+    value = said(h)
+    lines = [ln for ln in value.splitlines() if ln.startswith("[note:")]
+    assert lines == [
+        "[note: `len` here is the script's builtin; the tool named len is tools.len]",
+        "[note: `json` here is the script's module; the tool named json is tools.json]",
+    ]
+    await h.close()
+
+
+@scenario
+async def test_tools_dot_name_and_a_rebound_name_are_not_told(tmp_path: Path) -> None:
+    h = await scripted(
+        tmp_path,
+        'tools.walk(), tools["walk"]()',
+        "walk = 3\nwalk",
+        "def f(walk):\n    return walk\nf(1)",
+        tools=(named("walk"), shout),
+    )
+    first, second, third = (o for o in outcomes(h) if isinstance(o, Outcome.Ok))
+    assert "[note:" not in first.value
+    assert "[note:" not in second.value
+    assert "[note:" not in third.value
+    await h.close()
+
+
+@scenario
+async def test_a_script_with_no_collisions_in_a_session_that_has_one_is_not_told(
+    tmp_path: Path,
+) -> None:
+    h = await scripted(tmp_path, "1", 'shout("a")', tools=(named("walk"), shout))
+    first, second = (o for o in outcomes(h) if isinstance(o, Outcome.Ok))
+    assert "[note:" not in first.value
+    assert "[note:" not in second.value
+    assert second.value == "A"
+    await h.close()
+
+
+@scenario
+async def test_a_script_that_does_not_parse_says_only_its_syntax_error(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "walk(", tools=(named("walk"), shout))
+    err = said(h)
+    assert err.startswith("ERR")
+    assert "SyntaxError" in err
+    assert "[note: `walk`" not in err
+    await h.close()

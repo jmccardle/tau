@@ -30,8 +30,25 @@ tests/behavior at -n 2: 5302 passed, 18 skipped.
 | | refusal (ae1f061d) | namespace (this) |
 |---|---|---|
 | session survival | one bad name fails every `code` call (0/14 in KX-2) | unaffected; every script runs |
-| discoverability | error names tools and why, at every call, until renamed | one-line notice on the first call per cursor + docstring; can scroll out of context after compaction |
-| risk | none: the wrong function is never called | a model that ignores the notice and calls bare `walk()` gets the helper, silently at that call |
+| discoverability | error names tools and why, at every call, until renamed | first-call notice + docstring, and a per-script note for each bare read of a shadowed name (survives compaction) |
+| risk | none: the wrong function is never called | bare `walk()` runs the helper, but the script's result carries a note on every such script (TAU-k3b); only run-time-built names escape it |
 | model-facing surface | reserved-name list in `code` description | `tools.name` form + reserved list; same length |
 | `tools` | plain dict | dict with attribute access |
 | python/tests lines vs base 8dbe0c44 | +106 / -7 | +151 / -10 |
+
+## TAU-k3b: a warning on every bare use of a shadowed name
+Before a script runs, `_misuses` parses it with `ast` and finds `Name` loads (calls and plain
+references) whose id is a tool name that is shadowed by a helper, module or builtin. Each such name
+gives one line in the result, on every script that does it, in order of first read:
+`[note: \`walk\` here is the script's helper; the tool named walk is tools.walk]` (kind is helper,
+module or builtin). The script runs regardless. Not flagged: `tools.walk`, `tools["walk"]`,
+non-identifier tools (no bare name can mean them), scripts with no such read.
+Limits: scopes are not told apart, so a name bound anywhere in the script (assignment, loop or
+`with` target, `def`, `class`, parameter, import, `except as`, `del`, walrus, comprehension variable)
+is skipped, even if the read is in another scope; a name kept from an earlier script's variables is
+not seen as bound; `globals()`/`getattr`/`eval`-style indirect reads are not examined; a script that
+does not parse adds nothing (running it reports its `SyntaxError`).
+Tests (x4 modes): bare read warns once per name and the helper still runs; the warning repeats on a
+later script while the first-call notice does not; a module and a builtin are noted in read order;
+`tools.walk`, `tools["walk"]`, `walk = 3`, and `def f(walk)` do not warn; a session with a shadowed tool
+but no use of it, and a SyntaxError, do not warn. Three suites: 312 passed; behavior at -n 2: 5322 passed, 18 skipped.

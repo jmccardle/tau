@@ -392,7 +392,8 @@ files or network except through the tools. Every tool is also `tools.name` (or
 `tools["name"]`, for names that are not identifiers). A tool whose name a script has for
 something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
 `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
-`job_can_read`) is reachable only that way; the first `code` call says which.
+`job_can_read`) is reachable only that way; the first `code` call says which, and each
+script that reads such a name bare is told it got the script's, not the tool.
 
 ## CommandHooks
 
