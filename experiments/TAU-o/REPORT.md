@@ -1,6 +1,7 @@
 # TAU-o: a fork of a job's cursor no longer ends the job (D36)
 
 Branch `exp/TAU-o-fork-job`, from `exp/TAU-f-coverage` (8839bec7). Classified as a bug fix, not a design gate.
+The D36 sentence added with it is marked "Proposed, 2026-12-09, pending John": not yet decided.
 
 ## Root cause
 

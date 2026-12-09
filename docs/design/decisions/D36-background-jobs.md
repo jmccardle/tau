@@ -69,7 +69,7 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
 - turns the job's auto-step off and has the cursor closed once it rests.
 
 A job's cursor never reaches a model: any sample of a walk that holds a `job` node is answered or
-halted by the hook. **Decision, 2026-12-09:** the job is the cursor that carries its label. A fork, or `open(at)`, on a
+halted by the hook. **Proposed, 2026-12-09, pending John** (a fork of a job's line must not end the job or re-issue its call): the job is the cursor that carries its label. A fork, or `open(at)`, on a
 node of its line walks the `job` node too but is a copy, and is halted ("takes no message")
 without writing `job_done`, reporting, or re-making the call. Only the labelled cursor ends the
 job. A copy of a finished job is told it is over. This includes a fork of a D37 bot's cursor: it is
