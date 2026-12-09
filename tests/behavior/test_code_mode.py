@@ -520,3 +520,47 @@ async def test_walk_of_a_node_is_the_walk_to_it_and_of_no_node_an_error(tmp_path
     await h.settle()
     assert outcomes(h) == [Outcome.Err("1\nKeyError: 'no node 9999' (line 3: walk(9999))")]
     await h.close()
+
+
+# names a script cannot call
+
+
+def named(name: str) -> FakeTool:
+    return FakeTool(name, "from " + name)
+
+
+@scenario
+async def test_a_tool_named_like_a_helper_is_an_error_that_names_it(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "1 + 1", tools=(named("walk"), shout))
+    err = said(h)
+    assert err.startswith("ERR code mode cannot run"), err
+    assert "'walk': shadowed by a helper" in err
+    await h.close()
+
+
+@scenario
+async def test_a_tool_named_like_a_module_is_an_error_that_names_it(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "1 + 1", tools=(named("json"), shout))
+    assert "'json': shadowed by a module" in said(h)
+    await h.close()
+
+
+@scenario
+async def test_a_tool_that_is_no_identifier_is_reported_with_every_other_collision(
+    tmp_path: Path,
+) -> None:
+    h = await scripted(tmp_path, "1 + 1", tools=(named("my-tool"), named("print"), shout))
+    err = said(h)
+    assert "'my-tool': not a Python identifier" in err
+    assert "'print': shadowed by a helper" in err
+    assert "'shout'" not in err
+    await h.close()
+
+
+@scenario
+async def test_tools_without_collisions_work_by_name_and_in_tools(tmp_path: Path) -> None:
+    h = await scripted(
+        tmp_path, 'shout("a") + tools["shout"]("b") + tools["mark"]()', tools=(shout, named("mark"))
+    )
+    assert said(h) == "ABfrom mark"
+    await h.close()

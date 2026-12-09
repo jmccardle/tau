@@ -73,6 +73,16 @@ change to core, to the wire, or to the handles.
   `import` finds seven modules (`collections`, `functools`, `itertools`, `json`, `math`, `re`,
   `textwrap`).
 
+**Reserved names.** A script's names are the tools' and these: `collections`, `functools`,
+`itertools`, `json`, `math`, `re`, `textwrap`, `print`, `tools`, `store`, `slots`, `walk`,
+`messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent` and `job_can_read`.
+A tool whose name is one of them, or is not a Python identifier (`my-tool`), could not be called by
+name, and silently losing it is worse than refusing: every `code` call is an error that names each
+such tool and why, until it is renamed where it is defined. Two names are not collisions: `recall`
+(the script's `recall` wraps the tool, D38) and `store` (it is `CodeMode`'s own tool, left out of
+`tools`; the script's `store` is that same operation). The set is computed from the namespace the
+call builds, so it cannot drift from it.
+
 `code` is among the functions, for the background only: `code(source, background=True)` (D36)
 starts a job. A script does not run a script within itself; that call is an error saying so.
 
