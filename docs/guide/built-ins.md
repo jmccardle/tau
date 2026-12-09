@@ -1406,22 +1406,52 @@ commands are not given `session_id`, `transcript_path`, `permission_mode`, `effo
 not have on Windows (the `bash` tool is unavailable for the same reason). Turning it on stops the
 start with that said.
 
+## Search the session by keyword
+
+`recall` is off until you turn it on (`tau ext enable recall`). It gives the model one tool,
+`recall(query, scope, limit)`, which finds earlier messages, replies and tool results by their
+words and answers the best matches, one per line:
+
+```text
+node 41 (results): …the build failed in link step: undefined symbol tide_table…
+node 12 (user): why does the tide table build fail on arm?
+```
+
+- `scope` is `history` (the default: this conversation, and what it was compacted or pruned
+  from) or `session` (every branch, sub-agents' included).
+- A word is a run of letters and digits; case does not matter, and there is no stemming:
+  `build` does not find `builds`. The ranking is BM25.
+- Only what was said or answered is searched. Text kept with `store`, and what a script's own
+  calls answered, are read by their node id, not found by their words.
+
+The first search of a session reads all of it (a few milliseconds for a session of hundreds of
+nodes); later ones read only what is new. Nothing is written to disk.
+
+Two options tune the ranking, for a use that is sensitive to it:
+
+```json
+{"extensions": {"recall": {"k1": 1.2, "b": 0.75}}}
+```
+
+`k1` is how much a repeated word adds (0: a node holds the word or it does not). `b` is how much
+a long text is marked down, from 0 (not at all) to 1.
+
+An extension or a frontend searches with `session.tree.search(query, at, limit=5)`, which
+returns node ids: with `at`, in that node's history; without, in the whole session.
+
 ## Let the model write a script over its tools
 
-Code mode is off until you turn it on (`tau ext enable code`). It gives the model three tools.
+Code mode is off until you turn it on (`tau ext enable code`). It gives the model two tools.
 
 - `store` keeps text outside the conversation and answers the id of the node that holds it. The
   text is never sent back to the model; it is read by id.
-- `recall` searches earlier messages, tool results and stored text by keyword. Its `scope` is
-  `history` (this conversation, and what it was compacted or pruned from) or `session` (every
-  branch).
 - `code` runs a Python script. In it every other tool the model has is a function with the same
   name and arguments, so one tool's answer can go to another without passing through the model:
 
 ```text
 listing = store(bash("ls -la"))          # the id of the node that logs that call
 preamble = slots[listing]                # read a node's text by id
-found = recall("context window")         # ids of the nodes that mention it
+found = recall("context window")         # with `recall` on: ids of the nodes that mention it
 [agent(task=preamble + t) for t in ("review a.py", "review b.py")]
 ```
 

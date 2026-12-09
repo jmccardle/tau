@@ -987,6 +987,30 @@ def config_at(self, node: int) -> Config
 
 The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent.
 
+### Tree.search
+
+```python
+def search(
+    self,
+    query: str,
+    at: int | None = None,
+    *,
+    limit: int = 5,
+    k1: float = 1.2,
+    b: float = 0.75,
+) -> list[int]
+```
+
+The `limit` nodes whose text best matches `query`'s words (BM25, D38), best first;
+between equals, the newer node. With `at`, only nodes of its history: every node reached
+from it by a parent, `derived_from` or `copied_from`, a node that was copied forward once,
+as the copy. Without, every node of the session. The text of a node is a `System` or
+`User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; no
+other node is found. A word is a run of letters and digits, longer than one, lowercased.
+`k1` is how much a repeated word adds and `b` how much a long text is marked down. The
+first search reads every node; a later one reads the nodes added since. `NoSuchNode` if
+`at` is not a node.
+
 ### Tree.lca
 
 ```python

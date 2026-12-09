@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use pyo3::prelude::*;
 use tau_core::machine::Machine;
+use tau_core::search::Index;
 use tau_core::step;
 use tau_core::tree::{self, Provenance};
 use tau_store::Store;
@@ -21,6 +22,9 @@ pub(crate) struct Inner {
     /// The session directory whose `images/` holds this session's image bytes (D30): the
     /// store's, or the one a read copy was read from; `None` in memory, where the nodes hold them.
     pub(crate) images: Option<PathBuf>,
+    /// The session's words (D38), read from its nodes when a search asks. Under a lock of its
+    /// own, so a search is a call that only reads the session.
+    pub(crate) index: Mutex<Index>,
 }
 
 impl Inner {
@@ -291,6 +295,7 @@ fn stored(
                 machine: Machine::new(session),
                 store,
                 images: directory.clone(),
+                index: Mutex::default(),
             }
             .save()
         })
@@ -371,6 +376,7 @@ impl Session {
                 machine: Machine::loaded(session),
                 store: None,
                 images: Some(directory),
+                index: Mutex::default(),
             },
         )
     }
@@ -389,6 +395,7 @@ impl Session {
                 machine: Machine::loaded(session),
                 store: Some(store),
                 images: Some(directory),
+                index: Mutex::default(),
             },
         )
     }

@@ -1,26 +1,24 @@
-"""What code mode reads of a session: a node's text, a branch's history, and a keyword search.
+"""What is read of a session by its words: a node's text, a branch's lineage, and `Recall`, the
+built-in extension whose `recall` tool searches (D38).
 
 The **text** of a node is what a person would call its words: a `System` or `User` node's text,
 an `Assistant` node's text parts (not its reasoning, not its calls), a `Results` node's outcomes,
-a slot's text, and the outcome a call log holds. Any other node has none.
+a slot's text, and the outcome a call log holds. Any other node has none. `Tree.search` reads
+the first four: a `Custom` node is read by its id, never found by its words.
 
-The **history** of a node is its walk, then the walks its nodes were made from (`derived_from`,
+The **lineage** of a node is its walk, then the walks its nodes were made from (`derived_from`,
 `copied_from`: what compaction, prune and `/clear` leave behind), followed until nothing new
-turns up, nearest first; with each `Assistant` node, the side nodes code mode hung beside it.
-A node that was copied forward is in it once, as the copy. It never reaches a sub-agent's branch:
-nothing on the walk was made from one.
-
-`search` ranks nodes by BM25 over their text.
+turns up, nearest first. `Tree.search` calls the same nodes the node's history.
 """
 
 import json
-import math
 import re
-from collections import Counter
-from collections.abc import Iterable, Sequence
-from typing import cast
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Annotated, Literal, cast
 
 from tau._core import Author, Body, Node, Outcome, Part, Tree
+from tau._handles import NodeHandle
 from tau._parents import unsigned
 
 SLOT = "slot"
@@ -29,10 +27,10 @@ CODE_CALL = "code_call"
 """The kind of a `Custom` node that logs one call a script made."""
 CODE_STATE = "code_state"
 """The kind of a `Custom` node that holds a script's definitions and variables."""
-_SIDE = (SLOT, CODE_CALL)
 _WORD = re.compile(r"\w+")
-_K1 = 1.5
-_B = 0.75
+_LISTED = re.compile(r"^node (\d+) \(", re.MULTILINE)
+NOTHING_FOUND = "nothing found"
+"""What `recall` answers when no node holds a word of the query."""
 
 
 def call_log(tool: str, args_raw: str, outcome: Outcome) -> Body:
@@ -136,63 +134,8 @@ def lineage(tree: Tree, at: int) -> list[Node]:
     return found
 
 
-def _beside(tree: Tree, node: int) -> list[Node]:
-    """The side nodes hung beside `node`: its slot and call-log children, and theirs."""
-    found: list[Node] = []
-    pending = [node]
-    while pending:
-        for child in tree.children(pending.pop()):
-            made = tree.node(child)
-            if isinstance(made.body, Body.Custom) and made.body.kind in _SIDE:
-                found.append(made)
-                pending.append(child)
-    return found
-
-
-def history(tree: Tree, at: int) -> list[Node]:
-    """The history of `at` (the module docstring), nearest first."""
-    nodes = lineage(tree, at)
-    copied = {n.copied_from for n in nodes}
-    found: list[Node] = []
-    for node in nodes:
-        if isinstance(node.body, Body.Assistant):
-            found.extend(_beside(tree, node.id))
-        if node.id not in copied:
-            found.append(node)
-    return found
-
-
-def everything(tree: Tree) -> list[Node]:
-    """Every node of the session."""
-    return [tree.node(i) for i in range(len(tree))]
-
-
 def _words(text: str) -> list[str]:
     return _WORD.findall(text.lower())
-
-
-def search(nodes: Iterable[Node], query: str, limit: int) -> list[Node]:
-    """The `limit` nodes whose text best matches `query`'s words (BM25), best first; between
-    equals, the newer node. A node that holds none of the words is never returned."""
-    asked = set(_words(query))
-    held = [(n, Counter(_words(text_of(n.body)))) for n in nodes]
-    held = [(n, words) for n, words in held if words]
-    if not asked or not held:
-        return []
-    average = sum(sum(words.values()) for _, words in held) / len(held)
-    holding = {word: sum(1 for _, words in held if word in words) for word in asked}
-    scored: list[tuple[float, int, Node]] = []
-    for node, words in held:
-        length = sum(words.values())
-        score = 0.0
-        for word in asked & words.keys():
-            rarity = math.log(1 + (len(held) - holding[word] + 0.5) / (holding[word] + 0.5))
-            seen = words[word]
-            score += rarity * seen * (_K1 + 1) / (seen + _K1 * (1 - _B + _B * length / average))
-        if score > 0:
-            scored.append((score, node.id, node))
-    scored.sort(key=lambda s: (-s[0], -s[1]))
-    return [node for _, _, node in scored[:limit]]
 
 
 def snippet(text: str, query: str, width: int = 160) -> str:
@@ -210,3 +153,56 @@ def listed(nodes: Sequence[Node], query: str) -> str:
     return "\n".join(
         f"node {n.id} ({kind_of(n.body)}): {snippet(text_of(n.body), query)}" for n in nodes
     )
+
+
+def ids(listing: str) -> list[int]:
+    """The node ids of what `recall` answered (`listed`), in its order."""
+    return [int(i) for i in _LISTED.findall(listing)]
+
+
+@dataclass(frozen=True)
+class Options:
+    """`Recall`'s options (`extensions.recall`; `/config recall`): BM25's two numbers."""
+
+    k1: Annotated[float, "how much a repeated word adds (0: a node holds a word or not)"] = 1.2
+    b: Annotated[float, "how much a long text is marked down, 0 (not at all) to 1"] = 0.75
+
+    def __post_init__(self) -> None:
+        if self.k1 < 0:
+            raise ValueError("recall.k1 cannot be negative")
+        if not 0 <= self.b <= 1:
+            raise ValueError("recall.b is from 0 to 1")
+
+
+class Recall:
+    """Gives the model the `recall` tool: a search of the session by words (the module
+    docstring; `Tree.search`)."""
+
+    name = "recall"
+    options = Options
+
+    def __init__(self) -> None:
+        self.tools = (self.recall,)
+
+    async def recall(
+        self,
+        node: NodeHandle,
+        query: Annotated[str, "words to look for"],
+        scope: Annotated[
+            Literal["history", "session"],
+            "history: this conversation, and what it was compacted from; session: all of it",
+        ] = "history",
+        limit: Annotated[int, "the most nodes to return"] = 5,
+    ) -> str:
+        """Search earlier messages and tool results by keyword. Answers the best matches, one
+        per line, as `node ID (kind): excerpt`."""
+        if scope not in {"history", "session"}:
+            raise ValueError(f'scope is "history" or "session", not {scope!r}')
+        if limit < 1:
+            raise ValueError("limit is 1 or more")
+        tuned: Options = node.options()
+        at = node.id if scope == "history" else None
+        # One more than asked: the reply that makes this call holds the query's words too.
+        found = node.tree.search(query, at, limit=limit + 1, k1=tuned.k1, b=tuned.b)
+        nodes = [node.tree.node(i) for i in found if i != node.id][:limit]
+        return listed(nodes, query) if nodes else NOTHING_FOUND

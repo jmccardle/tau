@@ -1,4 +1,4 @@
-"""Code mode (D35): `store`, `recall` and `code`, the built-in extension `CodeMode`.
+"""Code mode (D35): `store` and `code`, the built-in extension `CodeMode`.
 
 A script calls the step's tools as functions, through their hooks. What it does is logged beside
 the reply that called it; what it leaves (definitions and variables) is saved there too, and the
@@ -22,7 +22,6 @@ from tau import (
     NodeHandle,
     Outcome,
     Part,
-    Prune,
     Stop,
     Tool,
     model_config,
@@ -494,113 +493,7 @@ async def test_a_script_over_its_seconds_is_stopped(tmp_path: Path) -> None:
     await h.close()
 
 
-# recall
-
-
-@scenario
-async def test_recall_finds_nodes_by_their_words_best_first(tmp_path: Path) -> None:
-    provider = FakeProvider(
-        [
-            say("The harbour master keeps the tide tables."),
-            asks(call("store", text="tide tide tide: high water at noon")),
-            say("stored"),
-            asks(call("recall", query="tide tables")),
-            say("done"),
-        ]
-    )
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
-    await h.send("who keeps the tables?")
-    await h.settle()
-    await h.send("keep a note")
-    await h.settle()
-    await h.send("find it")
-    await h.settle()
-    (slot,) = beside(h, "slot")
-    lines = said(h).split("\n")
-    assert lines[0].startswith("node 3 (assistant): The harbour master keeps the tide tables.")
-    assert f"node {slot.id} (slot): tide tide tide: high water at noon" in lines
-    assert said(h).count("\n") < 5
-    await h.close()
-
-
-@scenario
-async def test_recall_with_nothing_to_find_says_so(tmp_path: Path) -> None:
-    provider = FakeProvider([asks(call("recall", query="zeppelin")), say("done")])
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
-    await h.send("go")
-    await h.settle()
-    assert said(h) == "nothing found"
-    await h.close()
-
-
-@scenario
-async def test_a_script_recalls_node_ids_and_reads_them(tmp_path: Path) -> None:
-    provider = FakeProvider(
-        [
-            say("The harbour master keeps the tide tables."),
-            script('found = recall("harbour")\n[slots[n] for n in found], found'),
-            say("done"),
-        ]
-    )
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
-    await h.send("who?")
-    await h.settle()
-    await h.send("find it")
-    await h.settle()
-    assert said(h) == repr((["The harbour master keeps the tide tables."], [3]))
-    await h.close()
-
-
-@scenario
-async def test_history_leaves_out_other_branches_and_session_does_not(tmp_path: Path) -> None:
-    provider = FakeProvider(
-        [
-            say("zeppelin on the side branch"),
-            script('recall("zeppelin"), recall("zeppelin", "session")'),
-            say("done"),
-        ]
-    )
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
-    start = h.session.cursor(h.cursor).at
-    await h.send("side")
-    await h.settle()
-    side = h.session.cursor(h.cursor).at
-    await h.go_to(start)
-    await h.send("main")
-    await h.settle()
-    assert said(h) == repr(([], [side]))
-    await h.close()
-
-
-@scenario
-async def test_history_follows_a_pruned_line_back_to_what_it_was_made_from(tmp_path: Path) -> None:
-    work = FakeTool("work", "the zeppelin manifest lists nine crates of oranges")
-    provider = FakeProvider(
-        [
-            asks(call("store", "s", text="zeppelin berth is seven"), call("work", "w")),
-            say("Done one."),
-            say("Done two."),
-            say("Done three."),
-            script('found = recall("zeppelin", limit=10)\nsorted(slots[n] for n in found)'),
-            say("done"),
-        ]
-    )
-    h = await Harness.create(
-        tmp_path, provider=provider, tools=[work], extensions=[CodeMode(), Prune()]
-    )
-    for text in ("task one", "task two", "task three"):
-        await h.send(text)
-        await h.settle()
-    before = on_walk(h)
-    await h.run("prune")
-    await h.settle()
-    assert not before <= on_walk(h), "the cursor is on a new, shorter line"
-    await h.send("find the zeppelin")
-    await h.settle()
-    text = said(h)
-    assert "zeppelin berth is seven" in text, "the slot beside the old line is still found"
-    assert "the zeppelin manifest lists nine crates of oranges" in text
-    await h.close()
+# walk
 
 
 @scenario

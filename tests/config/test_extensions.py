@@ -60,6 +60,7 @@ KEYS = sorted(
         "hooks",
         "jobs",
         "mcp",
+        "recall",
         "retry",
         "router",
         "search",
@@ -67,7 +68,7 @@ KEYS = sorted(
     ]
 )
 """The keys `load` takes: `retry` is a provider wrapper; `bash_guard`, `code`, `hooks`, `jobs`,
-`mcp`, `router`, `search` and `token_calls` are off by default."""
+`mcp`, `recall`, `router`, `search` and `token_calls` are off by default."""
 MODULE = """
 name = "{name}"
 {extra}
@@ -230,6 +231,7 @@ def test_an_installed_package_comes_after_built_ins_and_before_drop_ins(world: W
         "mcp",
         "permissions",
         "prune",
+        "recall",
         "retry",
         "router",
         "search",
@@ -388,7 +390,7 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
     assert result.code == 0
     pad = " " * 14
     lines = result.out.splitlines()
-    assert lines[:40] == [
+    assert lines[:42] == [
         "tau           always     built-in",
         f"{pad}commands: /model; tools: none",
         "session_name  always     built-in (added by the startup)",
@@ -417,6 +419,8 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
         f"{pad}commands: none; tools: none",
         "prune         on         built-in",
         f"{pad}commands: /prune; tools: none",
+        "recall        off        built-in",
+        f"{pad}off (default); to turn it on: tau ext enable recall",
         "retry         on         built-in (provider wrapper)",
         f"{pad}commands: none; tools: none",
         "router        off        built-in",

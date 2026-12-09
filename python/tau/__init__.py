@@ -169,6 +169,7 @@ from tau._providers.anthropic import AnthropicProvider
 from tau._providers.gemini import GeminiProvider
 from tau._providers.openai import OpenAIProvider
 from tau._prune import Prune
+from tau._recall import Recall
 from tau._remote import RemoteClient
 from tau._retry import RetryProvider
 from tau._serve import Server
@@ -347,6 +348,7 @@ __all__ = [
     "Prune",
     "ReadTool",
     "Reading",
+    "Recall",
     "RemoteClient",
     "Rendered",
     "Replay",

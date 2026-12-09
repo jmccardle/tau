@@ -71,13 +71,6 @@ class CodeMode
     name = 'code'
     options = Options
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
-    async def recall(
-        self,
-        node: NodeHandle,
-        query: Annotated[str, 'words to look for'],
-        scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
-        limit: Annotated[int, 'the most nodes to return'] = 5,
-    ) -> str
     async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
 class CommandHooks
     def hooks(self) -> str
@@ -280,6 +273,17 @@ class Reading
     tool_prompt: int | None = None
     written: int | None
     written_1h: int | None = None
+class Recall
+    def __init__(self) -> None
+    name = 'recall'
+    options = Options
+    async def recall(
+        self,
+        node: NodeHandle,
+        query: Annotated[str, 'words to look for'],
+        scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+        limit: Annotated[int, 'the most nodes to return'] = 5,
+    ) -> str
 @dataclass(frozen=True)
 class RequestCount
     base: Count
@@ -654,6 +658,15 @@ class Tree
     def image_named(self, sha256: str) -> Image
     def lca(self, a: int, b: int) -> int | None
     def node(self, id: int) -> Node
+    def search(
+        self,
+        query: str,
+        at: int | None = None,
+        *,
+        limit: int = 5,
+        k1: float = 1.2,
+        b: float = 0.75,
+    ) -> list[int]
     def walk(self, node: int, *, images: bool = False) -> list[Node]
 
 == clients: Writing a frontend

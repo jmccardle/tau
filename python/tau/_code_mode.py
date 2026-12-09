@@ -1,17 +1,16 @@
 """`CodeMode`: the built-in extension that lets the model write a script over its tools (D35).
 
-Three tools:
+Two tools:
 
 - `store(text)` keeps text in a **slot**, a `Custom` node beside the reply that made the call,
   and answers its node id. A slot is never sent to the model; it is read back by id.
-- `recall(query, scope, limit)` finds nodes by their words (`tau._recall`): in the cursor's
-  **history** (its walk and what that was compacted or pruned from), or the whole **session**.
 - `code(source)` runs a Python script (`tau._code_run`). In it every other tool the step was
   offered is a function of the same name and arguments, called through that tool's hooks
   (`ToolCaller`), so `permissions` and every other guard judge a script's calls as they judge
-  the model's. `store`, `recall` and `slots` are Python's own there: `store(value)` answers an
-  `int`, `recall(...)` a list of them, `slots[id]` a node's text, `walk()` the conversation as a
-  list of nodes. `parent` is the number of the cursor that started this one (`tau._parents`),
+  the model's. `store` and `slots` are Python's own there: `store(value)` answers an `int`,
+  `slots[id]` a node's text, `walk()` the conversation as a list of nodes. Where the `recall`
+  tool is offered (`tau._recall.Recall`), `recall(...)` answers a list of node ids, not the
+  tool's text. `parent` is the number of the cursor that started this one (`tau._parents`),
   `None` if none did. `code` is among the functions, for the background only
   (`code(source, background=True)`, with `Jobs`): a script does not run a script within itself.
 
@@ -31,7 +30,7 @@ import json
 import types
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from tau._code_hooks import hook_source, hooks_body, hooks_on, new_messages
 from tau._code_run import (
@@ -53,10 +52,7 @@ from tau._recall import (
     SLOT,
     author_name,
     call_log,
-    everything,
-    history,
-    listed,
-    search,
+    ids,
     seen,
     text_of,
 )
@@ -65,7 +61,7 @@ from tau._tools import ToolError
 
 MAX_OUTPUT = 10_000
 """The most characters a `code` call answers; the rest is said to be left out."""
-_OWN = ("store", "recall")
+_OWN = ("store",)
 CAN_READ = "job_can_read"
 """The script variable that says whether what this job starts reports to it."""
 RECEIVED = "code_received"
@@ -89,13 +85,6 @@ class Options:
             raise ValueError("code.seconds must be over 0")
         if self.state_bytes < 0:
             raise ValueError("code.state_bytes cannot be negative")
-
-
-def _found(node: NodeHandle, query: str, scope: str, limit: int) -> list[Any]:
-    if scope not in {"history", "session"}:
-        raise ValueError(f'scope is "history" or "session", not {scope!r}')
-    nodes = history(node.tree, node.id) if scope == "history" else everything(node.tree)
-    return search((n for n in nodes if n.id != node.id), query, limit)
 
 
 class _Slots:
@@ -206,15 +195,6 @@ class _Session:
 
         return self._on_loop(stored())
 
-    def recall(self, query: str, scope: str = "history", limit: int = 5) -> list[int]:
-        """The ids of the nodes whose text best matches `query`, best first, from the `"history"`
-        of this branch or the whole `"session"`."""
-
-        async def found() -> list[int]:
-            return [n.id for n in _found(self._node, query, scope, limit)]
-
-        return self._on_loop(found())
-
     def walk(self, at: object = None) -> list[dict[str, object]]:
         """The conversation as nodes, oldest first: each a dict with `id`, `kind` ("system",
         "user", "assistant", "results", "config", or a custom node's kind), `by` (who wrote it:
@@ -302,10 +282,11 @@ class _Session:
             self._early = [{k: m[k] for k in ("text", "sender", "by")} for m in told]
         given: dict[str, object] = {n: f for n, f in functions.items() if n.isidentifier()}
         given.update(modules())
+        if (found := functions.get("recall")) is not None:
+            given["recall"] = _recalls(found)
         given.update(
             tools=functions,
             store=self.store,
-            recall=self.recall,
             slots=_Slots(self.read),
             walk=self.walk,
             messages=arrived,
@@ -378,14 +359,25 @@ def _answer(said: str, notes: Sequence[str], error: str | None) -> str:
     return text or NOTHING
 
 
+def _recalls(tool: Callable[..., str]) -> Callable[..., list[int]]:
+    """A script's `recall`: the `recall` tool's call, answering the ids of what it found."""
+
+    def recall(query: str, scope: str = "history", limit: int = 5) -> list[int]:
+        """The ids of the nodes whose text best matches `query`, best first, from the `"history"`
+        of this branch or the whole `"session"`; read one with `slots[id]`."""
+        return ids(tool(query=query, scope=scope, limit=limit))
+
+    return recall
+
+
 class CodeMode:
-    """Gives the model the `store`, `recall` and `code` tools (the module docstring)."""
+    """Gives the model the `store` and `code` tools (the module docstring)."""
 
     name = "code"
     options = Options
 
     def __init__(self) -> None:
-        self.tools = (self.store, self.recall, self.code)
+        self.tools = (self.store, self.code)
         self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
@@ -406,25 +398,8 @@ class CodeMode:
 
     async def store(self, node: NodeHandle, text: Annotated[str, "the text to keep"]) -> str:
         """Keep text outside the conversation and get the id of the node that holds it. It is
-        not shown to you again; read it back in `code` with `slots[id]`, or find it with
-        `recall`."""
+        not shown to you again; read it back in `code` with `slots[id]`."""
         return f"node {node.append(node.id, Body.Custom(SLOT, text))}"
-
-    async def recall(
-        self,
-        node: NodeHandle,
-        query: Annotated[str, "words to look for"],
-        scope: Annotated[
-            Literal["history", "session"],
-            "history: this conversation, and what it was compacted from; session: all of it",
-        ] = "history",
-        limit: Annotated[int, "the most nodes to return"] = 5,
-    ) -> str:
-        """Search earlier messages, tool results and stored text by keyword. Answers the best
-        matches, one per line, as `node ID (kind): excerpt`; read one in full in `code` with
-        `slots[ID]`."""
-        found = _found(node, query, scope, limit)
-        return listed(found, query) if found else "nothing found"
 
     async def code(
         self,
@@ -436,8 +411,9 @@ class CodeMode:
         """Run a Python script that calls your tools, and get back what it prints and the value
         of its last expression. Every other tool you have is a function with the same name and
         arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
-        `store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
-        `recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
+        `store(text)` keeps text and returns its node id, and `slots[id]` reads a node's text.
+        If you have the `recall` tool, `recall(query)` returns the ids of matching nodes, not
+        text. `walk()` is the conversation so far,
         a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
         `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
         place of the model. In a background script, `receive()` returns the messages sent to

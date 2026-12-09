@@ -22,6 +22,7 @@ from tau._jobs import Jobs
 from tau._mcp import Mcp, McpConfigError
 from tau._permissions import Permissions
 from tau._prune import Prune
+from tau._recall import Recall
 from tau._router import Router
 from tau._search import Search
 from tau._session_commands import SessionCommands
@@ -45,6 +46,7 @@ BUILTINS: Mapping[str, Callable[[LoadedConfig], object]] = {
     Mcp.name: lambda loaded: Mcp.of(loaded, Path.cwd()),  # a TAU_MCP_CONFIG file must exist
     Permissions.name: lambda loaded: Permissions(Path.cwd()),
     Prune.name: lambda loaded: Prune(),
+    Recall.name: lambda loaded: Recall(),
     Router.name: lambda loaded: Router(),
     Search.name: lambda loaded: Search.configured(loaded.catalog.extensions, loaded.environ),
     SessionCommands.name: lambda loaded: SessionCommands(Path.cwd()),
@@ -62,6 +64,7 @@ OFF_BY_DEFAULT = frozenset(
         CommandHooks.name,
         Jobs.name,
         Mcp.name,
+        Recall.name,
         Router.name,
         Search.name,
         TokenCalls.name,

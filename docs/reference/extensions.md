@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `Recall`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -336,7 +336,7 @@ class CodeMode
     options = Options
 ```
 
-Gives the model the `store`, `recall` and `code` tools (the module docstring).
+Gives the model the `store` and `code` tools (the module docstring).
 
 ### CodeMode.__init__
 
@@ -360,24 +360,7 @@ async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']
 ```
 
 Keep text outside the conversation and get the id of the node that holds it. It is
-not shown to you again; read it back in `code` with `slots[id]`, or find it with
-`recall`.
-
-### CodeMode.recall
-
-```python
-async def recall(
-    self,
-    node: NodeHandle,
-    query: Annotated[str, 'words to look for'],
-    scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
-    limit: Annotated[int, 'the most nodes to return'] = 5,
-) -> str
-```
-
-Search earlier messages, tool results and stored text by keyword. Answers the best
-matches, one per line, as `node ID (kind): excerpt`; read one in full in `code` with
-`slots[ID]`.
+not shown to you again; read it back in `code` with `slots[id]`.
 
 ### CodeMode.code
 
@@ -394,8 +377,9 @@ async def code(
 Run a Python script that calls your tools, and get back what it prints and the value
 of its last expression. Every other tool you have is a function with the same name and
 arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
-`store(text)` keeps text and returns its node id, `slots[id]` reads a node's text, and
-`recall(query)` returns the ids of matching nodes. `walk()` is the conversation so far,
+`store(text)` keeps text and returns its node id, and `slots[id]` reads a node's text.
+If you have the `recall` tool, `recall(query)` returns the ids of matching nodes, not
+text. `walk()` is the conversation so far,
 a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
 `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
 place of the model. In a background script, `receive()` returns the messages sent to
@@ -1437,6 +1421,38 @@ property said: Count
 What the reply's words cost without its thinking: `output` less `reasoning`, a
 `reported` count. Where thinking is taken out the bound is `REASONING_BOUND`, since a
 server's thinking count "may differ by a small number" (D26 section 3.2).
+
+## Recall
+
+```python
+class Recall
+    name = 'recall'
+    options = Options
+```
+
+Gives the model the `recall` tool: a search of the session by words (the module
+docstring; `Tree.search`).
+
+### Recall.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### Recall.recall
+
+```python
+async def recall(
+    self,
+    node: NodeHandle,
+    query: Annotated[str, 'words to look for'],
+    scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+    limit: Annotated[int, 'the most nodes to return'] = 5,
+) -> str
+```
+
+Search earlier messages and tool results by keyword. Answers the best matches, one
+per line, as `node ID (kind): excerpt`.
 
 ## RequestCount
 

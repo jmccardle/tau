@@ -62,8 +62,8 @@ change to core, to the wire, or to the handles.
 - each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
   tool's, by keyword or in the order its schema lists them; it returns the tool's text and raises
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
-- `store(value)` returns an `int`, `recall(query, scope, limit)` a list of them, `slots[id]` a
-  node's text;
+- `store(value)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
+  is offered, `recall(query, scope, limit)` returns a list of node ids;
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
   to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a
   script can keep them;
@@ -143,11 +143,8 @@ first left.
 
 ### 5. `recall`: search by words
 
-`recall(query, scope, limit)` ranks nodes by BM25 over their text: a `System` or `User` node's
-text, an `Assistant` node's text parts, a `Results` node's outcomes, a slot, a logged call. Scope
-`history` (the default) is section 4's history with the side nodes of each `Assistant` node in
-it, and a node copied forward counted once; it never reaches a sub-agent's branch. Scope
-`session` is every node.
+Replaced by D38 (2026-12-08): the search is `Tree.search` in core, the tool is the built-in
+`Recall`, and a slot or a logged call is read by its id and no longer found by its words.
 
 ## Consequences
 

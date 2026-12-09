@@ -1531,13 +1531,13 @@ call's, `/`, and a count from 1. Aborted with the running call; its progress is 
 running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
 
 ### CodeMode (extension), code mode, script
-`tau.CodeMode` (`_code_mode.py`, `_code_run.py`), key `code`, tools `store`, `recall`, `code`,
+`tau.CodeMode` (`_code_mode.py`, `_code_run.py`), key `code`, tools `store`, `code`,
 options `seconds`, `state_bytes` · D35 · new · off by default
 
 The built-in extension that lets the model write a **script**: Python source the `code` tool runs
 with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function of the
 same name (arguments by keyword or in schema order; a `Result` back; `ToolError` for an error),
-and `store`, `recall` and `slots` are Python's own. The builtins are reduced and `import` finds
+and `store` and `slots` are Python's own (`recall`, where that tool is offered, answers node ids: D38). The builtins are reduced and `import` finds
 `MODULES`; this is not a security boundary. The call answers what was printed, then the last
 expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
 `seconds` of its own time.
@@ -1571,16 +1571,31 @@ directly under the `Assistant` node that called `code`. The next `code` call sta
 nearest one in its history. What does not pickle is not kept and the call says so; reading one
 allows only the classes a script's values are made of.
 
-### recall, history (of a node), text (of a node)
-`tau._recall` (`text_of`, `lineage`, `history`, `everything`, `search`); the `recall` tool and a
-script's `recall` · D35 §4, §5 · new
+### search (of a session), Index, Tuning, word, text (of a node), history (of a node)
+`tau_core::search` (`Index`, `Tuning`, `words`, `text`); `Tree.search(query, at, limit, k1, b)` ·
+D38 · new
 
-The **text** of a node is a `System` or `User` node's text, an `Assistant` node's text parts, a
-`Results` node's outcomes, a slot's text or a logged call's outcome; other nodes have none. The
-**history** of a node is its walk, then the walks its nodes were made from (`derived_from`,
-`copied_from`), nearest first, each node once, with the slot and `code_call` nodes beside each
-`Assistant` node, and a node copied forward counted as its copy. **`recall`** ranks the nodes of a
-history or of the whole session by BM25 over their text.
+`Tree.search` returns the ids of the nodes whose text best matches a query's words (BM25), best
+first, the newer of two equals first. The **text** of a node, for a search, is a `System` or
+`User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; a `Config`
+or `Custom` node has none. A **word** is a run of letters and digits, lowercased, longer than
+one character. The **history** of a node is every node reached from it by a parent,
+`derived_from` or `copied_from`, a node that was copied forward once, as the copy; with `at`, a
+search finds only nodes of its history. An **`Index`** is one tree's words and counts, built
+from the tree when a search asks (the nodes added since the last search are read first), kept
+beside an open session and saved nowhere. **`Tuning`** is `k1` (1.2) and `b` (0.75), given per
+search. Counts are over the whole session whatever part is searched.
+
+### Recall (extension), recall
+`tau.Recall` (`_recall.py`: `Recall`, `Options`, `listed`, `ids`, `snippet`), key `recall`, tool
+`recall`, options `k1`, `b` · D38 · new · off by default
+
+The built-in extension whose `recall(query, scope, limit)` tool searches (`Tree.search`) the
+`history` of the reply that calls it or the whole `session`, and answers one line per node,
+`node ID (kind): excerpt`, without the calling reply. In a script (code mode) `recall(...)`
+makes the same call and answers the ids. `tau._recall` also holds what code mode reads of a
+node: `text_of` (a slot's and a logged call's text too), `seen`, and `lineage` (a node's walk
+and the walks it was made from, nearest first: the order code mode looks for a script's state).
 
 ### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node)
 `tau._code_hooks` (`CODE_HOOKS`, `hooks_on`, `hooks_body`, `new_messages`, `hook_source`);
@@ -2252,7 +2267,7 @@ driver did not sample (loaded with a batch pending, or gone back to) is not chec
 
 A built-in that `load` must turn on: its row in `tau ext list` is `off` with `off (default); to turn
 it on: tau ext enable KEY`. `load: {KEY: true}`, `tau ext enable KEY` and `-e KEY` turn it on;
-`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `jobs`, `mcp`, `router`, `search` and
+`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `jobs`, `mcp`, `recall`, `router`, `search` and
 `token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
 cannot use (`SkillFileError`, `McpConfigError`): the start stops with the message alone, as an
 `ExtensionLoadError`.
@@ -2277,7 +2292,7 @@ module `tau._extensions` (private; the names below are exported from `tau`) · D
 A **source** is one place extension code comes from; its **key** is the name `load` and `-e` use
 for it, and it obeys the extension-name rule (letters, digits, `_`, `-`). There are five kinds, in
 **load order** (which is no longer hook order: each point sorts by *hook order*, D28): a **built-in** (a class in `tau`, built at each load from the `LoadedConfig`: `agents`, `attachments`,
-`bash_guard` (off by default), `base_tools`, `code` (off by default), `compaction`, `fetch`, `hooks` (off by default), `jobs` (off by default), `mcp` (off by default), `permissions`, `prune`, `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
+`bash_guard` (off by default), `base_tools`, `code` (off by default), `compaction`, `fetch`, `hooks` (off by default), `jobs` (off by default), `mcp` (off by default), `permissions`, `prune`, `recall` (off by default), `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
 name; it must name a module, not `module:attr`); a user **drop-in** (`$TAU_HOME/extensions/NAME.py`
 or `NAME/`); a project drop-in (`.tau/extensions/NAME.py` or `NAME/`, imported from the bytes trust
 approved); and `-e`. Within a row, sorted by key; names starting with `.` or `_` and anything that
