@@ -522,7 +522,7 @@ async def test_walk_of_a_node_is_the_walk_to_it_and_of_no_node_an_error(tmp_path
     await h.close()
 
 
-# names a script cannot call
+# tools a script cannot call by bare name
 
 
 def named(name: str) -> FakeTool:
@@ -530,47 +530,66 @@ def named(name: str) -> FakeTool:
 
 
 @scenario
-async def test_a_tool_named_like_a_helper_is_an_error_that_names_it(tmp_path: Path) -> None:
-    h = await scripted(tmp_path, "1 + 1", tools=(named("walk"), shout))
-    err = said(h)
-    assert err.startswith("ERR code mode cannot run"), err
-    assert "'walk': shadowed by a helper" in err
+async def test_a_tool_named_like_a_helper_is_reached_as_tools_dot_name(tmp_path: Path) -> None:
+    h = await scripted(
+        tmp_path,
+        'kind = type(walk()).__name__\nprint(kind, tools.walk(), tools["walk"]())',
+        "shout('fine')",
+        tools=(named("walk"), shout),
+    )
+    first, second = outcomes(h)
+    assert isinstance(first, Outcome.Ok)
+    assert first.value.startswith("list from walk from walk")
+    assert second == Outcome.Ok("FINE")
     await h.close()
 
 
 @scenario
-async def test_a_tool_named_like_a_module_is_an_error_that_names_it(tmp_path: Path) -> None:
-    h = await scripted(tmp_path, "1 + 1", tools=(named("json"), shout))
-    assert "'json': shadowed by a module" in said(h)
-    await h.close()
-
-
-@scenario
-async def test_a_tool_that_is_no_identifier_is_reported_with_every_other_collision(
+async def test_a_tool_named_like_a_module_or_builtin_leaves_the_bare_name_alone(
     tmp_path: Path,
 ) -> None:
-    h = await scripted(tmp_path, "1 + 1", tools=(named("my-tool"), named("print"), shout))
-    err = said(h)
-    assert "'my-tool': not a Python identifier" in err
-    assert "'print': shadowed by a builtin" in err
-    assert "'shout'" not in err
+    source = 'json.dumps([1]), len("ab"), tools.json(), tools.len(), tools["len"]()'
+    h = await scripted(tmp_path, source, tools=(named("json"), named("len"), shout))
+    assert said(h).startswith(repr(("[1]", 2, "from json", "from len", "from len")))
     await h.close()
 
 
 @scenario
-async def test_tools_without_collisions_work_by_name_and_in_tools(tmp_path: Path) -> None:
+async def test_a_tool_that_is_no_identifier_is_reached_as_tools_item(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, 'tools["my-tool"]()', tools=(named("my-tool"), shout))
+    assert said(h).startswith("from my-tool")
+    await h.close()
+
+
+@scenario
+async def test_the_first_call_says_which_tools_are_reached_only_through_tools(
+    tmp_path: Path,
+) -> None:
     h = await scripted(
-        tmp_path, 'shout("a") + tools["shout"]("b") + tools["mark"]()', tools=(shout, named("mark"))
+        tmp_path, "1", "2", tools=(named("walk"), named("my-tool"), named("len"), shout)
     )
+    first, second = (o for o in outcomes(h) if isinstance(o, Outcome.Ok))
+    for found in ("'walk' (shadowed by a helper", "'my-tool' (not a Python identifier)"):
+        assert found in first.value
+    assert "'len' (shadowed by a builtin" in first.value
+    assert "'shout'" not in first.value
+    assert first.value.startswith("1\n[these tools are reachable only as tools[name]")
+    assert second.value == "2", "said once, not on every call"
+    await h.close()
+
+
+@scenario
+async def test_a_session_without_collisions_says_nothing_and_tools_work_both_ways(
+    tmp_path: Path,
+) -> None:
+    source = 'shout("a") + tools.shout("b") + tools["mark"]()'
+    h = await scripted(tmp_path, source, tools=(shout, named("mark")))
     assert said(h) == "ABfrom mark"
     await h.close()
 
 
 @scenario
-async def test_a_tool_named_like_a_builtin_is_refused_with_that_reason(tmp_path: Path) -> None:
-    h = await scripted(tmp_path, "1 + 1", tools=(named("len"), named("sorted"), shout))
-    err = said(h)
-    assert "'len': shadowed by a builtin" in err
-    assert "'sorted': shadowed by a builtin" in err
-    assert "'shout'" not in err
+async def test_an_unknown_tool_attribute_is_an_error_that_lists_the_tools(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "tools.nope", tools=(shout,))
+    assert "AttributeError: no tool 'nope': `tools` has shout" in said(h)
     await h.close()

@@ -108,6 +108,21 @@ class _Slots:
         return "slots[id]: the text of node id"
 
 
+class _Tools(dict[str, Callable[..., object]]):
+    """`tools` in a script: every tool as a function, by `tools["name"]` for any name and by
+    `tools.name` for an identifier. A tool whose name a script already has for something else
+    (a helper, a module, a builtin) is reachable only here."""
+
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(f"no tool {name!r}: `tools` has {', '.join(self)}") from None
+
+    def __repr__(self) -> str:
+        return f"tools: {', '.join(self)}"
+
+
 class _Session:
     """One `code` call's side of the script: everything the worker thread asks of the loop."""
 
@@ -123,6 +138,8 @@ class _Session:
         self._hooks = list(hooks_on(node.tree, node.id))
         self._reads = reads(node.tree, node.id)
         self._early: list[dict[str, object]] = []
+        self.shadowed: dict[str, str] = {}
+        """The tools a script cannot call by bare name, each with why (set by `namespace()`)."""
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
         self._run.check()
@@ -273,9 +290,9 @@ class _Session:
 
     def namespace(self) -> dict[str, object]:
         """What a script starts with, before the last script's state is put back."""
-        functions = {
-            t.name: tool_function(t, self.tool) for t in self._call.tools if t.name not in _OWN
-        }
+        functions = _Tools(
+            (t.name, tool_function(t, self.tool)) for t in self._call.tools if t.name not in _OWN
+        )
         arrived = new_messages(self._node.tree.walk(self._node.id)[:-1])
         told = [m for m in arrived if m["sender"] is not None or m["by"] != "extension:jobs"]
         if len(told) < len(arrived):  # a job's own script: the rest is what makes it start
@@ -295,8 +312,8 @@ class _Session:
         )
         found = modules()
         shown = {**safe_builtins(), "print": self.print}
-        _refuse_collisions(functions, found, helpers, shown)
-        given: dict[str, object] = dict(functions)
+        self.shadowed = _shadowed(functions, found, helpers, shown)
+        given: dict[str, object] = {n: f for n, f in functions.items() if n not in self.shadowed}
         given.update(found)
         if (recall := functions.get("recall")) is not None:
             given["recall"] = _recalls(recall)
@@ -306,41 +323,42 @@ class _Session:
         return given
 
 
-def _refuse_collisions(
+def _shadowed(
     functions: dict[str, Callable[..., object]],
     found: dict[str, object],
     helpers: dict[str, object],
     shown: dict[str, object],
-) -> None:
-    """Raise `ToolError` naming every tool a script could not call by name. The reasons are the
+) -> dict[str, str]:
+    """The tools a script cannot call by bare name, each with the reason. The reasons are the
     dicts the namespace is built from (modules, helpers, and the script's `__builtins__`), so
-    this cannot drift from it. `recall` is not a collision (the script's `recall` wraps the
-    tool, D38) and nor is `store` (CodeMode's own tool, left out of `tools`: the script's
-    `store` is that same operation)."""
+    this cannot drift from it. `recall` is not one (the script's `recall` wraps the tool, D38)
+    and nor is `store` (CodeMode's own tool, left out of `tools`: the script's `store` is that
+    same operation)."""
     reasons = (
         ("a module", found),
         ("a helper", helpers),
         ("a builtin", shown),
         ("a helper", dict.fromkeys((CAN_READ, "__name__"))),
     )
-    reserved = sorted({n for _, d in reasons for n in d} - {"recall"})
-    lines = []
+    out: dict[str, str] = {}
     for name in functions:
         if not name.isidentifier():
-            lines.append(f"  {name!r}: not a Python identifier")
+            out[name] = "not a Python identifier"
         elif name != "recall":
             for kind, names in reasons:
                 if name in names:
-                    lines.append(f"  {name!r}: shadowed by {kind} of that name in a script")
+                    out[name] = f"shadowed by {kind} of that name"
                     break
-    if lines:
-        raise ToolError(
-            "code mode cannot run: these tools have names a script cannot call. Rename them "
-            "where they are defined (a name that is an identifier and not one of "
-            + ", ".join(n for n in reserved if not n.startswith("__"))
-            + "):\n"
-            + "\n".join(lines)
-        )
+    return out
+
+
+def _notice(shadowed: dict[str, str]) -> str:
+    """What the first `code` call of a cursor says about the tools it cannot call by name."""
+    listed = "; ".join(f"{n!r} ({why})" for n, why in shadowed.items())
+    return (
+        "these tools are reachable only as tools[name] (tools.name for an identifier), because "
+        f"the bare name is something else in a script: {listed}"
+    )
 
 
 def _said(script: Script, ran: Ran, printed: str) -> tuple[str, str | None]:
@@ -420,6 +438,7 @@ class CodeMode:
     def __init__(self) -> None:
         self.tools = (self.store, self.code)
         self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
+        self._told: set[tuple[int, tuple[str, ...]]] = set()
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
         """Answer a sample on a cursor with hooks (`tau._code_hooks`): new input with a `code`
@@ -463,11 +482,11 @@ class CodeMode:
         `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
-        files or network except through the tools. Those seven, the builtins (`print`, `len`,
-        `sorted`, the exceptions, ...), `job_can_read` and the names above (`tools`, `store`,
-        `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
-        `parent`) are reserved: a tool named one of them, or not a Python identifier, makes
-        every `code` call an error that names it."""
+        files or network except through the tools. Every tool is also `tools.name` (or
+        `tools["name"]`, for names that are not identifiers). A tool whose name a script has for
+        something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
+        `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
+        `job_can_read`) is reachable only that way; the first `code` call says which."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
@@ -497,6 +516,10 @@ class CodeMode:
         defined: dict[str, tuple[str, object]] = {}
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, defined)
+        told = (node.cursor_id, tuple(session.shadowed))
+        if session.shadowed and told not in self._told:  # once for a cursor, not on every call
+            self._told.add(told)
+            notes.append(_notice(session.shadowed))
         namespace[CAN_READ] = reads(node.tree, node.id)
         _WITHIN.set(True)  # the thread, and each call it makes, start from this context
         try:
