@@ -74,7 +74,9 @@ change to core, to the wire, or to the handles.
   `textwrap`).
 
 **Reserved names.** A script's names are the tools' and these: `collections`, `functools`,
-`itertools`, `json`, `math`, `re`, `textwrap`, `print`, `tools`, `store`, `slots`, `walk`,
+`itertools`, `json`, `math`, `re`, `textwrap`, every builtin a script has (`print`, `len`, `sorted`, `min`, `max`, `filter`, `format`,
+the exception classes, and the rest of the reduced set; read from the namespace's `__builtins__`),
+`tools`, `store`, `slots`, `walk`,
 `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent` and `job_can_read`.
 A tool whose name is one of them, or is not a Python identifier (`my-tool`), could not be called by
 name, and silently losing it is worse than refusing: every `code` call is an error that names each

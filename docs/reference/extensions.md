@@ -388,10 +388,11 @@ it, and `job_can_read = True` makes what it starts report to it, not to your par
 `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
-files or network except through the tools. Those seven, `print`, `job_can_read` and the
-names above (`tools`, `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
-`unhook`, `help`, `ToolError`, `parent`) are reserved: a tool named one of them, or not a
-Python identifier, makes every `code` call an error that names it.
+files or network except through the tools. Those seven, the builtins (`print`, `len`,
+`sorted`, the exceptions, ...), `job_can_read` and the names above (`tools`, `store`,
+`slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
+`parent`) are reserved: a tool named one of them, or not a Python identifier, makes
+every `code` call an error that names it.
 
 ## CommandHooks
 

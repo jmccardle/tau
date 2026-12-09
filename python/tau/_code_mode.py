@@ -34,7 +34,6 @@ from typing import Annotated, Any
 
 from tau._code_hooks import hook_source, hooks_body, hooks_on, new_messages
 from tau._code_run import (
-    MODULES,
     Ran,
     Run,
     Script,
@@ -295,37 +294,50 @@ class _Session:
             parent=parent(self._node.cursor(self._node.cursor_id).labels),
         )
         found = modules()
-        _refuse_collisions(functions, {**found, **helpers})
+        shown = {**safe_builtins(), "print": self.print}
+        _refuse_collisions(functions, found, helpers, shown)
         given: dict[str, object] = dict(functions)
         given.update(found)
         if (recall := functions.get("recall")) is not None:
             given["recall"] = _recalls(recall)
         given.update(helpers)
-        given["__builtins__"] = {**safe_builtins(), "print": self.print}
+        given["__builtins__"] = shown
         given["__name__"] = NAMESPACE
         return given
 
 
 def _refuse_collisions(
-    functions: dict[str, Callable[..., object]], taken: dict[str, object]
+    functions: dict[str, Callable[..., object]],
+    found: dict[str, object],
+    helpers: dict[str, object],
+    shown: dict[str, object],
 ) -> None:
-    """Raise `ToolError` naming every tool a script could not call by name. `taken` is the
-    helpers and modules the namespace is built from, so this cannot drift from it. `recall` is
-    not a collision (the script's `recall` wraps the tool, D38) and nor is `store` (CodeMode's
-    own tool, left out of `tools`: the script's `store` is that same operation)."""
-    reserved = {*taken, "print", CAN_READ, "__builtins__", "__name__"} - {"recall"}
+    """Raise `ToolError` naming every tool a script could not call by name. The reasons are the
+    dicts the namespace is built from (modules, helpers, and the script's `__builtins__`), so
+    this cannot drift from it. `recall` is not a collision (the script's `recall` wraps the
+    tool, D38) and nor is `store` (CodeMode's own tool, left out of `tools`: the script's
+    `store` is that same operation)."""
+    reasons = (
+        ("a module", found),
+        ("a helper", helpers),
+        ("a builtin", shown),
+        ("a helper", dict.fromkeys((CAN_READ, "__name__"))),
+    )
+    reserved = sorted({n for _, d in reasons for n in d} - {"recall"})
     lines = []
     for name in functions:
         if not name.isidentifier():
             lines.append(f"  {name!r}: not a Python identifier")
-        elif name in reserved:
-            kind = "a module" if name in MODULES else "a helper"
-            lines.append(f"  {name!r}: shadowed by {kind} of that name in a script")
+        elif name != "recall":
+            for kind, names in reasons:
+                if name in names:
+                    lines.append(f"  {name!r}: shadowed by {kind} of that name in a script")
+                    break
     if lines:
         raise ToolError(
             "code mode cannot run: these tools have names a script cannot call. Rename them "
             "where they are defined (a name that is an identifier and not one of "
-            + ", ".join(sorted(reserved - {"__builtins__", "__name__"}))
+            + ", ".join(n for n in reserved if not n.startswith("__"))
             + "):\n"
             + "\n".join(lines)
         )
@@ -451,10 +463,11 @@ class CodeMode:
         `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
-        files or network except through the tools. Those seven, `print`, `job_can_read` and the
-        names above (`tools`, `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
-        `unhook`, `help`, `ToolError`, `parent`) are reserved: a tool named one of them, or not a
-        Python identifier, makes every `code` call an error that names it."""
+        files or network except through the tools. Those seven, the builtins (`print`, `len`,
+        `sorted`, the exceptions, ...), `job_can_read` and the names above (`tools`, `store`,
+        `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
+        `parent`) are reserved: a tool named one of them, or not a Python identifier, makes
+        every `code` call an error that names it."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"

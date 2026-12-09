@@ -37,3 +37,25 @@ Cloned to /home/john/Development/wk-worktrees/kevin-backpack-KX2. `robot_eyes` e
 at that commit. The collision from midlife must therefore come from other tools in the full
 Kevin stack (or a later kevin-backpack change); the new error would name them. Not
 reproduced from this repo alone (the bench tau venv /fast/john/wk/KX-9 does not exist here).
+
+## TAU-k2: builtin names
+- A script's `__builtins__` is a curated dict, not the module: `safe_builtins()` (a fixed list
+  of functions and types, every exception class, `__build_class__`, `__import__`) plus the
+  script's own `print`. Notably: abs all any ascii bin bool bytearray bytes callable chr
+  classmethod complex dict dir divmod enumerate filter float format frozenset getattr hasattr
+  hash hex id int isinstance issubclass iter len list map max min next object oct ord pow
+  property range repr reversed round set setattr slice sorted staticmethod str sum super tuple
+  type zip, and `print`. No `open`, `input`, `eval`, `exec`, `compile`, `globals`, `vars`.
+- Implementation: `namespace()` builds that dict once (`shown`), passes it to
+  `_refuse_collisions` and installs the same object as `__builtins__`, so the set cannot drift.
+  Reason text: "shadowed by a builtin of that name in a script". A tool named `len` or `sorted`
+  is refused (tests added). Module and helper reasons take precedence over builtin.
+- Risky names: a tool's global would shadow the builtin for every script (and for the helpers'
+  callers). Names from the reduced set that real extensions plausibly use: `format`, `filter`,
+  `map`, `min`, `max`, `hash`, `id`, `iter`, `next`, `dir`, `type`, `set`, `sum`, `round`,
+  `property`. Not affected (not in the set, so still allowed): `open`, `input`, `eval`, `exec`,
+  `compile`. No tau built-in tool (read write edit grep find bash fetch search recall store
+  code) or test fixture uses any reserved builtin name (checked FakeTool names in tests/). John may
+  prefer a namespace (e.g. only `tools[...]`) over refusal for the plausible ones; the refusal is
+  implemented as asked, nothing is silently allowed.
+- Tests: the three named suites 288 passed; full tests/behavior at -n 2: 5298 passed, 18 skipped.

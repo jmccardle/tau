@@ -552,7 +552,7 @@ async def test_a_tool_that_is_no_identifier_is_reported_with_every_other_collisi
     h = await scripted(tmp_path, "1 + 1", tools=(named("my-tool"), named("print"), shout))
     err = said(h)
     assert "'my-tool': not a Python identifier" in err
-    assert "'print': shadowed by a helper" in err
+    assert "'print': shadowed by a builtin" in err
     assert "'shout'" not in err
     await h.close()
 
@@ -563,4 +563,14 @@ async def test_tools_without_collisions_work_by_name_and_in_tools(tmp_path: Path
         tmp_path, 'shout("a") + tools["shout"]("b") + tools["mark"]()', tools=(shout, named("mark"))
     )
     assert said(h) == "ABfrom mark"
+    await h.close()
+
+
+@scenario
+async def test_a_tool_named_like_a_builtin_is_refused_with_that_reason(tmp_path: Path) -> None:
+    h = await scripted(tmp_path, "1 + 1", tools=(named("len"), named("sorted"), shout))
+    err = said(h)
+    assert "'len': shadowed by a builtin" in err
+    assert "'sorted': shadowed by a builtin" in err
+    assert "'shout'" not in err
     await h.close()
