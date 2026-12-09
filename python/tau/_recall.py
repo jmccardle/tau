@@ -180,13 +180,13 @@ def search(nodes: Iterable[Node], query: str, limit: int) -> list[Node]:
     if not asked or not held:
         return []
     average = sum(sum(words.values()) for _, words in held) / len(held)
+    holding = {word: sum(1 for _, words in held if word in words) for word in asked}
     scored: list[tuple[float, int, Node]] = []
     for node, words in held:
         length = sum(words.values())
         score = 0.0
         for word in asked & words.keys():
-            holding = sum(1 for _, other in held if word in other)
-            rarity = math.log(1 + (len(held) - holding + 0.5) / (holding + 0.5))
+            rarity = math.log(1 + (len(held) - holding[word] + 0.5) / (holding[word] + 0.5))
             seen = words[word]
             score += rarity * seen * (_K1 + 1) / (seen + _K1 * (1 - _B + _B * length / average))
         if score > 0:
