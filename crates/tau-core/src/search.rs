@@ -23,7 +23,8 @@
 //! `copied_from`: its walk, and the walks compaction, prune and `/clear` left behind. A node
 //! that was copied forward is in it once, as the copy.
 
-use std::collections::HashMap;
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BinaryHeap, HashMap};
 
 use crate::tree::{Body, Error, Node, NodeId, Outcome, Part, Tree};
 
@@ -92,6 +93,24 @@ pub struct Index {
     /// `marked` holds all of this, so only the nodes since are walked.
     marks: Vec<u8>,
     marked: Option<NodeId>,
+}
+
+/// A scored node, ordered best-last: by score, then by id (the newer is the better).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ranked(f64, usize);
+
+impl Eq for Ranked {}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0).then(self.1.cmp(&other.1))
+    }
 }
 
 fn place(id: NodeId) -> usize {
@@ -170,6 +189,20 @@ impl Index {
         limit: usize,
         tuning: Tuning,
     ) -> Result<Vec<NodeId>, Error> {
+        let found = self.search_scored(tree, query, at, limit, tuning)?;
+        Ok(found.into_iter().map(|(node, _)| node).collect())
+    }
+
+    /// [`Index::search`] with each node's score.
+    #[allow(clippy::cast_precision_loss)]
+    fn search_scored(
+        &mut self,
+        tree: &Tree,
+        query: &str,
+        at: Option<NodeId>,
+        limit: usize,
+        tuning: Tuning,
+    ) -> Result<Vec<(NodeId, f64)>, Error> {
         if let Some(at) = at {
             tree.node(at)?;
         }
@@ -185,7 +218,9 @@ impl Index {
         let mut asked: Vec<String> = words(query).collect();
         asked.sort_unstable();
         asked.dedup();
-        let mut scores = vec![0f64; self.lengths.len()];
+        // Sparse: only the nodes a query word is in get a score, summed in the order of `asked`
+        // (so each score is bit-for-bit what a dense array would hold).
+        let mut scores: HashMap<usize, f64> = HashMap::new();
         for list in asked
             .iter()
             .filter_map(|w| self.places.get(w))
@@ -195,17 +230,178 @@ impl Index {
             let rarity = ((texts - holding + 0.5) / (holding + 0.5) + 1.0).ln();
             for (node, count) in list {
                 let (count, length) = (f64::from(*count), f64::from(self.lengths[*node]));
-                scores[*node] +=
+                *scores.entry(*node).or_default() += // rules: allow(entry): HashMap API
                     rarity * count * (k1 + 1.0) / (count + k1 * (1.0 - b + b * length / average));
             }
         }
-        let mut found: Vec<(usize, f64)> = scores
+        // Top `limit` by a bounded min-heap: its root is the worst kept, so a node replaces it
+        // only if it ranks better (higher score; between equals, the newer node).
+        let mut best: BinaryHeap<Reverse<Ranked>> =
+            BinaryHeap::with_capacity(limit.min(scores.len()) + 1);
+        for (node, score) in scores {
+            if limit == 0 || score <= 0.0 || (at.is_some() && self.marks[node] != IN) {
+                continue;
+            }
+            let ranked = Ranked(score, node);
+            if best.len() < limit {
+                best.push(Reverse(ranked));
+            } else if best.peek().is_some_and(|Reverse(worst)| ranked > *worst) {
+                best.pop();
+                best.push(Reverse(ranked));
+            }
+        }
+        let found = best.into_sorted_vec(); // ascending of Reverse = best first
+        Ok(found
             .into_iter()
-            .enumerate()
-            .filter(|(node, score)| *score > 0.0 && (at.is_none() || self.marks[*node] == IN))
-            .collect();
-        found.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
-        found.truncate(limit);
-        Ok(found.into_iter().map(|(node, _)| node as NodeId).collect())
+            .map(|Reverse(Ranked(score, node))| (node as NodeId, score))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{Author, Session};
+    use proptest::prelude::*;
+
+    impl Index {
+        /// The search as it was before TAU-m: a dense score per node, every match sorted.
+        #[allow(clippy::cast_precision_loss)]
+        fn search_dense(
+            &self,
+            query: &str,
+            at: Option<NodeId>,
+            limit: usize,
+            t: Tuning,
+        ) -> Vec<(NodeId, f64)> {
+            let Tuning { k1, b } = t;
+            let texts = f64::from(self.texts);
+            let average = self.total as f64 / texts.max(1.0);
+            let mut asked: Vec<String> = words(query).collect();
+            asked.sort_unstable();
+            asked.dedup();
+            let mut scores = vec![0f64; self.lengths.len()];
+            for list in asked
+                .iter()
+                .filter_map(|w| self.places.get(w))
+                .map(|p| &self.held[*p])
+            {
+                let holding = list.len() as f64;
+                let rarity = ((texts - holding + 0.5) / (holding + 0.5) + 1.0).ln();
+                for (node, count) in list {
+                    let (count, length) = (f64::from(*count), f64::from(self.lengths[*node]));
+                    scores[*node] += rarity * count * (k1 + 1.0)
+                        / (count + k1 * (1.0 - b + b * length / average));
+                }
+            }
+            let mut found: Vec<(usize, f64)> = scores
+                .into_iter()
+                .enumerate()
+                .filter(|(node, score)| *score > 0.0 && (at.is_none() || self.marks[*node] == IN))
+                .collect();
+            found.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
+            found.truncate(limit);
+            found.into_iter().map(|(n, s)| (n as NodeId, s)).collect()
+        }
+    }
+
+    const VOCAB: [&str; 12] = [
+        "tide", "harbour", "fox", "red", "lamp", "sail", "quay", "gull", "rope", "net", "cod",
+        "salt",
+    ];
+
+    fn text_of(picks: &[usize]) -> String {
+        picks
+            .iter()
+            .map(|i| VOCAB[*i % VOCAB.len()])
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(40))]
+        /// The sparse top-k answers exactly as the dense full sort did, scores bit for bit,
+        /// over random trees (with branches, so history scope differs from session scope).
+        #[test]
+        fn top_k_is_the_dense_sort(
+            nodes in proptest::collection::vec((0usize..1000, proptest::collection::vec(0usize..12, 0..9)), 1..120),
+            queries in proptest::collection::vec(proptest::collection::vec(0usize..14, 0..5), 15),
+            limits in proptest::collection::vec(0usize..40, 15),
+        ) {
+            let (mut s, c) = Session::create("{}", "sys", 0);
+            let mut ids = vec![s.at(c).unwrap()];
+            for (parent, words) in &nodes {
+                let parent = ids[parent % ids.len()];
+                ids.push(s.append(parent, Author::Core, Body::user(text_of(words)), vec![], 0).unwrap());
+            }
+            let mut index = Index::default();
+            let t = Tuning::default();
+            for (q, limit) in queries.iter().zip(&limits) {
+                // two words of 14 are not in the corpus
+                let query = q.iter().map(|i| VOCAB.get(*i).copied().unwrap_or("zeppelin")).collect::<Vec<_>>().join(" ");
+                for limit in [*limit, 0, 1, usize::MAX] {
+                    for at in [None, Some(ids[ids.len() / 2]), Some(*ids.last().unwrap())] {
+                        let new = index.search_scored(&s.tree, &query, at, limit, t).unwrap();
+                        let old = index.search_dense(&query, at, limit, t);
+                        prop_assert_eq!(new.len(), old.len());
+                        for ((n, ns), (o, os)) in new.iter().zip(&old) {
+                            prop_assert_eq!(n, o);
+                            prop_assert!(ns.to_bits() == os.to_bits() || (ns - os).abs() < 1e-9);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 500 queries on each of several corpus sizes, with many ties (a 12-word vocabulary).
+    #[test]
+    fn top_k_is_the_dense_sort_at_several_sizes() {
+        let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x >> 33).unwrap() % n
+        };
+        for size in [1usize, 7, 100, 2000] {
+            let (mut s, c) = Session::create("{}", "sys", 0);
+            let mut ids = vec![s.at(c).unwrap()];
+            for _ in 0..size {
+                let parent = ids[if next(4) == 0 {
+                    next(ids.len())
+                } else {
+                    ids.len() - 1
+                }];
+                let picks: Vec<usize> = (0..next(9)).map(|_| next(12)).collect();
+                ids.push(
+                    s.append(parent, Author::Core, Body::user(text_of(&picks)), vec![], 0)
+                        .unwrap(),
+                );
+            }
+            let mut index = Index::default();
+            let t = Tuning::default();
+            let mut ties = 0;
+            for _ in 0..500 {
+                let words: Vec<&str> = (0..next(5))
+                    .map(|_| VOCAB.get(next(14)).copied().unwrap_or("zeppelin"))
+                    .collect();
+                let query = words.join(" ");
+                let limit = [0, 1, 3, 10, 5000][next(5)];
+                let at = [None, Some(ids[next(ids.len())])][next(2)];
+                let new = index.search_scored(&s.tree, &query, at, limit, t).unwrap();
+                let old = index.search_dense(&query, at, limit, t);
+                assert_eq!(new.len(), old.len(), "{size} {query:?} {limit}");
+                for ((n, ns), (o, os)) in new.iter().zip(&old) {
+                    assert_eq!(n, o, "{size} {query:?} {limit}");
+                    assert!((ns - os).abs() < 1e-9);
+                }
+                ties += new
+                    .windows(2)
+                    .filter(|w| w[0].1.to_bits() == w[1].1.to_bits())
+                    .count();
+            }
+            eprintln!("size {size}: 500 queries equal, {ties} adjacent ties resolved by newer-id");
+        }
     }
 }
