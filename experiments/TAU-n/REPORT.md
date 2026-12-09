@@ -63,7 +63,7 @@ same wording.
 Run: `cargo test -p tau-core --test search` (11 pass); full `tests/behavior` at `-n 2`:
 5286 passed, 18 skipped. clippy and ruff clean.
 
-Not run: `scripts/api_docs.py` / `stub_docs.py` (they import the separate `tau_tokens` wheel, not
-built here). `python/tau/_core.pyi` and `docs/reference/records.md` were edited by hand to the
-built `Tree.search.__doc__` text; `docs/api/surface.txt` is unaffected (signature unchanged). Worth
-one `scripts/api_docs.py --check` in a full environment.
+Docs checks (follow-up): built `tokens/` in-tree (`maturin develop --release --locked`, wheel
+`ffwf-tau-tokens` 0.18.2, installed in the worktree venv), then `scripts/stub_docs.py --check` and
+`scripts/api_docs.py --check` both pass ("up to date"). No drift: the hand edits to `_core.pyi`
+and `docs/reference/records.md` matched what the generator wants, so nothing was regenerated.
