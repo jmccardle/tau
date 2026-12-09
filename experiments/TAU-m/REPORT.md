@@ -33,22 +33,30 @@ The old algorithm is kept as a `#[cfg(test)]` oracle (`search_dense`); both run 
 - `cargo test -p tau-core`: all pass (incl. existing `tests/search.rs`, 7 tests); `cargo clippy
   -p tau-core --all-targets` clean.
 
-## Bench (before/after), one command
+## Third arm: dense scratch + touched list
+`Index` now also holds `scratch: Vec<f64>` (node count long, all 0.0 between searches, grown only)
+and `touched: Vec<u32>`. The dense arm adds into `scratch`, pushes an id the first time its slot is
+written (slot was 0.0; a term is always > 0), builds the same top-k heap over the touched ids only,
+then zeroes just those slots; the array is never cleared. Select an arm with the environment variable
+`TAU_SEARCH_ARM=hash|dense` (read once per process; default `hash`; any other value panics). Both arms
+sum each node's terms in the same word order, so scores are bit-identical to the oracle's.
+Equivalence tests now run every case through both arms (`search_arm`), assert exact id order and
+`to_bits()` equality of scores (stricter than 1e-9), and assert the scratch is all 0.0 and `touched`
+empty after each search. Result: 0 differences, 0 tie reorders, both arms.
+
+## Bench: three arms, one command
 ```sh
 experiments/TAU-m/ab.sh                      # N = 10000 50000 200000
-SIZES="1000 10000" experiments/TAU-m/ab.sh   # smoke
+SIZES="1000" experiments/TAU-m/ab.sh         # smoke
 ```
-Adds a detached worktree of 80e66bd8 (`BASE_DIR`, default `../<repo>-ab-base`), copies the TAU-a
-`search_scale.rs` harness (brought in unchanged at `crates/tau-core/examples/search_scale.rs`) into
-it, builds both with 2 jobs, runs each pinned to cores 0,1, writes `before.jsonl`/`after.jsonl`
-and prints a p50/p99 table. Check `uptime` first.
+Arms: `base` = 80e66bd8 in a detached worktree (`BASE_DIR`, default `../<repo>-ab-base`) with the
+TAU-a `search_scale.rs` harness copied in unchanged; `hash` and `dense` = this checkout, one build,
+`TAU_SEARCH_ARM` set per run. Each runs pinned to cores `CPUS` (default 0,1), 2 build jobs. Writes
+`base.jsonl`, `hash.jsonl`, `dense.jsonl` and prints one table of p50/p99 ms (base | hash | dense),
+flagging any row whose mean hits differ between arms. Check `uptime` first.
 
-## Smoke result: NOISY (loadavg ~6-7 on 8 cores; N = 1k and 10k only; 1 run)
-Do not read these as a verdict. The 200k point, where the O(N) term mattered, was not run.
-At 10k the typical queries are within noise or slightly SLOWER after (3w p50 0.082 -> 0.103 ms, 6w
-0.155 -> 0.215 ms); 1w and common-word are equal. Idle search 0.014 -> ~0.000 ms (no N-long zero
-fill). Plausible reading, untested: at N <= 10k with 1.8 kB/node a multi-word query already touches a
-large share of nodes, so SipHash `HashMap` inserts cost more than the dense array they replace;
-the win should appear only where matches << N (200k, rare words). If the quiet run shows a loss,
-candidates are a faster hasher or a reusable dense scratch plus a touched-list (same big-O, no
-hashing); neither was done here. Raw: `before.jsonl`, `after.jsonl`.
+## Smoke result: NOISY (loadavg ~6 on 8 cores, N = 1k only, 1 run)
+Proves the script runs and the arms return the same hit counts. At 1k, typical 1w/3w/6w p50 ms:
+base 0.003/0.010/0.019, hash 0.002/0.013/0.024, dense 0.002/0.007/0.011; idle 0.003 / ~0 / ~0.
+Not a verdict; the 10k/50k/200k timing belongs to the quiet block. Earlier hash-arm smoke at 10k
+(also noisy) showed it slightly slower than base on 3w/6w; the dense arm is the candidate fix.
