@@ -345,11 +345,6 @@ async def test_a_cursor_forked_while_a_job_runs_starts_jobs_of_its_own(tmp_path:
     await h.close()
 
 
-@pytest.mark.xfail(
-    reason="TAU-f bug 1: a step on a copy of a running job's cursor halts, and the halt writes "
-    "`job_done` for the job that is still running (experiments/TAU-f/REPORT.md)",
-    strict=True,
-)
 @scenario
 async def test_a_fork_of_a_running_jobs_cursor_does_not_end_the_job_early(tmp_path: Path) -> None:
     slow = FakeTool("slow", "slow done", gate=Gate())
@@ -368,11 +363,6 @@ async def test_a_fork_of_a_running_jobs_cursor_does_not_end_the_job_early(tmp_pa
     await h.close()
 
 
-@pytest.mark.xfail(
-    reason="TAU-f bug 1: a copy of a job's cursor made before its call is answered by `Jobs` "
-    "too: the call runs a second time, and the copy's end is reported as the job's",
-    strict=True,
-)
 @scenario
 async def test_a_fork_made_before_a_jobs_call_does_not_run_the_call_again(tmp_path: Path) -> None:
     slow = FakeTool("slow", "slow done", gate=Gate())
@@ -536,4 +526,44 @@ async def test_two_hundred_starts_and_cancels_leak_no_task_thread_or_descriptor(
     jobs = [n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "job"]
     done = [n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "job_done"]
     assert (len(jobs), len(done)) == (205, 205), "each is cancelled, and once"
+    await h.close()
+
+
+@scenario
+async def test_a_fork_at_the_first_message_never_makes_the_call_again(tmp_path: Path) -> None:
+    slow = FakeTool("slow", "slow done", gate=Gate())
+    provider = FakeProvider([asks(call("slow", background=True)), say("started"), *pool(4)])
+    h = await Harness.create(tmp_path, provider=provider, tools=[slow], extensions=[Jobs()])
+    await h.send("go")
+    await h.until(lambda: len(slow.calls) == 1)
+    job = h.session.label("job:0:1")
+    asked = h.session.tree.walk(h.session.cursor(job).at)[-2].id
+    for _ in range(3):
+        fork = await h.client.open(asked)
+        await h.send("again", cursor=fork)
+        await h.settle()
+    assert len(slow.calls) == 1, "forks never re-issue the call"
+    let_go(slow)
+    await h.settle()
+    assert len(slow.calls) == 1
+    await h.close()
+
+
+@scenario
+async def test_halting_a_fork_leaves_the_job_running_and_its_result_delivered(
+    tmp_path: Path,
+) -> None:
+    slow = FakeTool("slow", "slow done", gate=Gate())
+    provider = FakeProvider([asks(call("slow", background=True)), say("started"), *pool(4)])
+    h = await Harness.create(tmp_path, provider=provider, tools=[slow], extensions=[Jobs()])
+    await h.send("go")
+    await h.until(lambda: len(slow.calls) == 1)
+    job = h.session.label("job:0:1")
+    fork = await h.client.open(h.session.cursor(job).at)
+    await h.send("hello?", cursor=fork)
+    await h.settle()
+    assert h.session.cursor(job).busy, "the job's cursor is still running its call"
+    let_go(slow)
+    await h.settle()
+    assert users(h) == ["go", "[job:0:1] slow finished:\nslow done"], users(h)
     await h.close()

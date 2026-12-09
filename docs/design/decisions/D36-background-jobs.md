@@ -67,7 +67,9 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
 - turns the job's auto-step off and has the cursor closed once it rests.
 
 A job's cursor never reaches a model: any sample of a walk that holds a `job` node is answered or
-halted by the hook.
+halted by the hook. The job is the cursor that carries its label: a fork, or `open(at)`, on a node of
+its line walks the `job` node too but is a copy, and is halted ("takes no message") without writing
+`job_done`, reporting, or re-making the call. Only the labelled cursor ends the job.
 
 - **What a job starts reports past it.** A job's label is `job:P:N` for the cursor `P` it
   reports to, which is `reply_to` of the call that started it (`tau._parents`): the calling

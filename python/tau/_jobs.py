@@ -125,6 +125,12 @@ def _on(walk: Sequence[Node]) -> tuple[Node, Job] | None:
     return None
 
 
+def _is(cursor: Cursor, job: Job) -> bool:
+    """Whether `cursor` is the job's own: it carries the job's label. A fork or a reopened copy
+    of a node on the job's line walks the `job` node too, but is not the job."""
+    return job.label in cursor.cursor(cursor.id).labels
+
+
 def _over(tree: Tree, node: int) -> bool:
     """Whether the job of the `job` node `node` is over."""
     bodies = (tree.node(child).body for child in tree.children(node))
@@ -277,6 +283,8 @@ class Jobs:
         if found is None:
             return None
         node, job = found
+        if not _is(cursor, job):
+            return f"{job.label} runs on its own cursor: a copy of its line takes no message"
         own = Author.Extension(self.name)
         after = walk[[n.id for n in walk].index(node.id) + 1 :]
         if _over(cursor.tree, node.id):
@@ -299,6 +307,8 @@ class Jobs:
         if found is None or _over(cursor.tree, found[0].id):
             return None
         node, job = found
+        if not _is(cursor, job):
+            return None  # a copy of the job's line: it ends nothing of the job's
         last = walk[-1].body
         message = _ended(job, subject.ending, last)
         if message is None:
@@ -343,8 +353,9 @@ class Jobs:
         """Each open cursor that is a job not yet over: the cursor, the `job` node, the job."""
         found: list[tuple[int, Node, Job]] = []
         for cursor in node.cursors():
-            on = _on(node.tree.walk(node.cursor(cursor).at))
-            if on is not None and not _over(node.tree, on[0].id):
+            state = node.cursor(cursor)
+            on = _on(node.tree.walk(state.at))
+            if on is not None and on[1].label in state.labels and not _over(node.tree, on[0].id):
                 found.append((cursor, *on))
         return found
 
