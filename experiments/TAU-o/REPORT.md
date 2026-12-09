@@ -33,5 +33,5 @@ User-visible change: a fork of a job's line is halted at once instead of ending 
 - TAU-f's two strict xfails are now plain passes.
 - New: `test_a_fork_at_the_first_message_never_makes_the_call_again` (three forks, tool invoked once).
 - New: `test_halting_a_fork_leaves_the_job_running_and_its_result_delivered`.
-- `tests/behavior` + `tests/core` at `-n 2`: 5546 passed, 19 skipped.
+- `tests/behavior` + `tests/core` at `-n 2`: 5554 passed, 19 skipped (after review follow-ups: P1, P3 and call-count tests added; `_over` checked before `_is`).
 - `test_jobs_stress.py` + `test_jobs_edges.py`, 5 runs, random order: 128 passed each time.

@@ -42,8 +42,10 @@ This is in the tool assembly (`tau._tools`), not in core and not on the wire.
 `pre_sample` could already answer a sample with a reply, a tool batch included, with no model
 call (model.md §7). A **programmed cursor** is a cursor for which an extension always does. It
 is not a new kind of cursor: every hook, guard, client view and command treats it as any other.
-The extension recognises its own by a node on the walk, so the program is in the tree and a
-reload changes nothing (I7).
+The extension recognises its own by a node on the walk plus the label the cursor carries
+(`job:P:N`), so the program is in the tree, the label is saved as a `Record::Label`, and a reload
+changes nothing (I7). A copy of the line (a fork, `open(at)`) has the node but not the label: it is
+not the job.
 
 ### 3. A job
 
@@ -67,9 +69,12 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
 - turns the job's auto-step off and has the cursor closed once it rests.
 
 A job's cursor never reaches a model: any sample of a walk that holds a `job` node is answered or
-halted by the hook. The job is the cursor that carries its label: a fork, or `open(at)`, on a node of
-its line walks the `job` node too but is a copy, and is halted ("takes no message") without writing
-`job_done`, reporting, or re-making the call. Only the labelled cursor ends the job.
+halted by the hook. **Decision, 2026-12-09:** the job is the cursor that carries its label. A fork, or `open(at)`, on a
+node of its line walks the `job` node too but is a copy, and is halted ("takes no message")
+without writing `job_done`, reporting, or re-making the call. Only the labelled cursor ends the
+job. A copy of a finished job is told it is over. This includes a fork of a D37 bot's cursor: it is
+halted, where it used to fail in `send()`. A user who moves the label with `set_label` onto another
+cursor makes that cursor the job: the call can then run twice, and the old cursor is left open.
 
 - **What a job starts reports past it.** A job's label is `job:P:N` for the cursor `P` it
   reports to, which is `reply_to` of the call that started it (`tau._parents`): the calling

@@ -8,7 +8,9 @@ A job is a **programmed cursor**: a cursor whose samples this extension answers 
 so no model is ever asked. Its program is one step long: make the call, and report. The cursor
 is opened on a `job` node (a `Custom` node hung under the session's prefix, holding the tool, its
 arguments and the cursor that asked), labelled `job:P:N` as a sub-agent is labelled `agent:P:N`,
-and sent one message. Its sample is answered with a batch of that one call, which runs as a
+and sent one message. The job is that cursor: its identity is the `job` node on its walk and the label
+it carries (saved as a `Record::Label`, so a reload changes nothing); a fork or reopened copy of a
+node on its line walks the `job` node too but has no label, is halted, and ends nothing. Its sample is answered with a batch of that one call, which runs as a
 model's call does: through `pre_tool` and `pre_result` (so permissions and the other guards judge
 it, and ask on the job's cursor), with its progress shown and its `Results` node on the job's
 walk. When the step ends, `post_step` sends what the call answered to the cursor that asked, as a
@@ -283,12 +285,12 @@ class Jobs:
         if found is None:
             return None
         node, job = found
+        if _over(cursor.tree, node.id):
+            return f"{job.label} is over: it takes no message"
         if not _is(cursor, job):
             return f"{job.label} runs on its own cursor: a copy of its line takes no message"
         own = Author.Extension(self.name)
         after = walk[[n.id for n in walk].index(node.id) + 1 :]
-        if _over(cursor.tree, node.id):
-            return f"{job.label} is over: it takes no message"
         if not any(isinstance(n.body, Body.Assistant) for n in after):
             call = Part.Call(f"job{node.id}", job.tool, job.args_raw)
             subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
