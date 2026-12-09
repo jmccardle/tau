@@ -93,7 +93,7 @@ pub struct Index {
     /// `marked` holds all of this, so only the nodes since are walked.
     marks: Vec<u8>,
     marked: Option<NodeId>,
-    /// The dense arm's scores (all 0.0 between searches) and the slots it wrote.
+    /// The search's scores (all 0.0 between searches) and the slots it wrote.
     scratch: Vec<f64>,
     touched: Vec<u32>,
 }
@@ -196,22 +196,11 @@ impl Index {
         Ok(found.into_iter().map(|(node, _)| node).collect())
     }
 
-    /// [`Index::search`] with each node's score, by the arm [`Arm::selected`] names.
+    /// [`Index::search`] with each node's score. Scores are summed into a dense scratch kept
+    /// between searches (all 0.0 between them), and only the slots a search touched are zeroed.
+    #[allow(clippy::cast_precision_loss)]
     fn search_scored(
         &mut self,
-        tree: &Tree,
-        query: &str,
-        at: Option<NodeId>,
-        limit: usize,
-        tuning: Tuning,
-    ) -> Result<Vec<(NodeId, f64)>, Error> {
-        self.search_arm(Arm::selected(), tree, query, at, limit, tuning)
-    }
-
-    #[allow(clippy::cast_precision_loss)]
-    fn search_arm(
-        &mut self,
-        arm: Arm,
         tree: &Tree,
         query: &str,
         at: Option<NodeId>,
@@ -234,7 +223,7 @@ impl Index {
         asked.sort_unstable();
         asked.dedup();
         // Each node's score is summed in the order of `asked`, so it is bit-for-bit what a dense
-        // array of all N would hold, whichever arm keeps it.
+        // array of all N would hold.
         let lists = asked
             .iter()
             .filter_map(|w| self.places.get(w))
@@ -247,44 +236,28 @@ impl Index {
             let (count, length) = (f64::from(*count), f64::from(self.lengths[*node]));
             rarity * count * (k1 + 1.0) / (count + k1 * (1.0 - b + b * length / average))
         };
-        let found = match arm {
-            Arm::Hash => {
-                let mut scores: HashMap<usize, f64> = HashMap::new();
-                for list in lists {
-                    for entry in list {
-                        *scores.entry(entry.0).or_default() += term(list, entry); // rules: allow(entry): HashMap API
-                    }
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.resize(self.lengths.len(), 0.0);
+        let mut touched = std::mem::take(&mut self.touched);
+        for list in lists {
+            for entry in list {
+                let slot = &mut scratch[entry.0];
+                if *slot == 0.0 {
+                    touched.push(u32::try_from(entry.0).expect("a node id"));
                 }
-                self.top(limit, at, scores)
+                *slot += term(list, entry);
             }
-            Arm::Dense => {
-                // A scratch kept between searches, all 0.0 between them: only the slots a
-                // search touched are written, and only those are zeroed again.
-                let mut scratch = std::mem::take(&mut self.scratch);
-                scratch.resize(self.lengths.len(), 0.0);
-                let mut touched = std::mem::take(&mut self.touched);
-                for list in lists {
-                    for entry in list {
-                        let slot = &mut scratch[entry.0];
-                        if *slot == 0.0 {
-                            touched.push(u32::try_from(entry.0).expect("a node id"));
-                        }
-                        *slot += term(list, entry);
-                    }
-                }
-                let found = self.top(
-                    limit,
-                    at,
-                    touched.iter().map(|n| (*n as usize, scratch[*n as usize])),
-                );
-                for n in touched.drain(..) {
-                    scratch[n as usize] = 0.0;
-                }
-                self.scratch = scratch;
-                self.touched = touched;
-                found
-            }
-        };
+        }
+        let found = self.top(
+            limit,
+            at,
+            touched.iter().map(|n| (*n as usize, scratch[*n as usize])),
+        );
+        for n in touched.drain(..) {
+            scratch[n as usize] = 0.0;
+        }
+        self.scratch = scratch;
+        self.touched = touched;
         Ok(found)
     }
 
@@ -314,28 +287,6 @@ impl Index {
             .into_iter()
             .map(|Reverse(Ranked(score, node))| (node as NodeId, score))
             .collect()
-    }
-}
-
-/// How a search keeps the scores of the nodes it touches; the answer is the same for both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Arm {
-    /// A `HashMap` of node to score.
-    Hash,
-    /// A dense `Vec<f64>` kept on the index, with a list of the slots written.
-    Dense,
-}
-
-impl Arm {
-    /// For timing one build both ways: `TAU_SEARCH_ARM=hash` or `dense` (read once; default
-    /// `hash`; anything else panics rather than time the wrong arm).
-    fn selected() -> Self {
-        static ARM: std::sync::OnceLock<Arm> = std::sync::OnceLock::new();
-        *ARM.get_or_init(|| match std::env::var("TAU_SEARCH_ARM").as_deref() {
-            Err(_) | Ok("" | "hash") => Arm::Hash,
-            Ok("dense") => Arm::Dense,
-            Ok(other) => panic!("TAU_SEARCH_ARM is `hash` or `dense`, not {other:?}"),
-        })
     }
 }
 
@@ -400,43 +351,43 @@ mod tests {
     }
 
     proptest! {
-            #![proptest_config(ProptestConfig::with_cases(40))]
-            /// The sparse top-k answers exactly as the dense full sort did, scores bit for bit,
-            /// over random trees (with branches, so history scope differs from session scope).
-            #[test]
-            fn top_k_is_the_dense_sort(
-                nodes in proptest::collection::vec((0usize..1000, proptest::collection::vec(0usize..12, 0..9)), 1..120),
-                queries in proptest::collection::vec(proptest::collection::vec(0usize..14, 0..5), 15),
-                limits in proptest::collection::vec(0usize..40, 15),
-            ) {
-                let (mut s, c) = Session::create("{}", "sys", 0);
-                let mut ids = vec![s.at(c).unwrap()];
-                for (parent, words) in &nodes {
-                    let parent = ids[parent % ids.len()];
-                    ids.push(s.append(parent, Author::Core, Body::user(text_of(words)), vec![], 0).unwrap());
-                }
-                let mut index = Index::default();
-                let t = Tuning::default();
-                for (q, limit) in queries.iter().zip(&limits) {
-                    // two words of 14 are not in the corpus
-                    let query = q.iter().map(|i| VOCAB.get(*i).copied().unwrap_or("zeppelin")).collect::<Vec<_>>().join(" ");
-                    for limit in [*limit, 0, 1, usize::MAX] {
-                        for at in [None, Some(ids[ids.len() / 2]), Some(*ids.last().unwrap())] {
-                            for arm in [Arm::Hash, Arm::Dense] {
-    let new = index.search_arm(arm, &s.tree, &query, at, limit, t).unwrap();
-    assert!(index.scratch.iter().all(|x| *x == 0.0) && index.touched.is_empty());
-                            let old = index.search_dense(&query, at, limit, t);
-                            prop_assert_eq!(new.len(), old.len());
-                            for ((n, ns), (o, os)) in new.iter().zip(&old) {
-                                prop_assert_eq!(n, o);
-                                prop_assert_eq!(ns.to_bits(), os.to_bits());
-                            }
-                            }
+        #![proptest_config(ProptestConfig::with_cases(40))]
+        /// The sparse top-k answers exactly as the dense full sort did, scores bit for bit,
+        /// over random trees (with branches, so history scope differs from session scope).
+        #[test]
+        fn top_k_is_the_dense_sort(
+            nodes in proptest::collection::vec((0usize..1000, proptest::collection::vec(0usize..12, 0..9)), 1..120),
+            queries in proptest::collection::vec(proptest::collection::vec(0usize..14, 0..5), 15),
+            limits in proptest::collection::vec(0usize..40, 15),
+        ) {
+            let (mut s, c) = Session::create("{}", "sys", 0);
+            let mut ids = vec![s.at(c).unwrap()];
+            for (parent, words) in &nodes {
+                let parent = ids[parent % ids.len()];
+                ids.push(s.append(parent, Author::Core, Body::user(text_of(words)), vec![], 0).unwrap());
+            }
+            let mut index = Index::default();
+            let t = Tuning::default();
+            for (q, limit) in queries.iter().zip(&limits) {
+                // two words of 14 are not in the corpus
+                let query = q.iter().map(|i| VOCAB.get(*i).copied().unwrap_or("zeppelin")).collect::<Vec<_>>().join(" ");
+                for limit in [*limit, 0, 1, usize::MAX] {
+                    for at in [None, Some(ids[ids.len() / 2]), Some(*ids.last().unwrap())] {
+                        {
+                        let new = index.search_scored(&s.tree, &query, at, limit, t).unwrap();
+                        prop_assert!(index.scratch.iter().all(|x| *x == 0.0) && index.touched.is_empty());
+                        let old = index.search_dense(&query, at, limit, t);
+                        prop_assert_eq!(new.len(), old.len());
+                        for ((n, ns), (o, os)) in new.iter().zip(&old) {
+                            prop_assert_eq!(n, o);
+                            prop_assert_eq!(ns.to_bits(), os.to_bits());
+                        }
                         }
                     }
                 }
             }
         }
+    }
 
     /// 500 queries on each of several corpus sizes, with many ties (a 12-word vocabulary).
     #[test]
@@ -473,20 +424,14 @@ mod tests {
                 let query = words.join(" ");
                 let limit = [0, 1, 3, 10, 5000][next(5)];
                 let at = [None, Some(ids[next(ids.len())])][next(2)];
-                for arm in [Arm::Hash, Arm::Dense] {
-                    let new = index
-                        .search_arm(arm, &s.tree, &query, at, limit, t)
-                        .unwrap();
+                {
+                    let new = index.search_scored(&s.tree, &query, at, limit, t).unwrap();
                     assert!(index.scratch.iter().all(|x| *x == 0.0) && index.touched.is_empty());
                     let old = index.search_dense(&query, at, limit, t);
-                    assert_eq!(new.len(), old.len(), "{size} {query:?} {limit} {arm:?}");
+                    assert_eq!(new.len(), old.len(), "{size} {query:?} {limit}");
                     for ((n, ns), (o, os)) in new.iter().zip(&old) {
-                        assert_eq!(n, o, "{size} {query:?} {limit} {arm:?}");
-                        assert_eq!(
-                            ns.to_bits(),
-                            os.to_bits(),
-                            "{size} {query:?} {limit} {arm:?}"
-                        );
+                        assert_eq!(n, o, "{size} {query:?} {limit}");
+                        assert_eq!(ns.to_bits(), os.to_bits(), "{size} {query:?} {limit}");
                     }
                     ties += new
                         .windows(2)

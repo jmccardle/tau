@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Three arms for TAU-m: baseline (80e66bd8: dense scores + full sort), hash (HashMap + top-k heap),
-# dense (reusable dense scratch + touched list + top-k heap). The last two are one build of this
-# checkout, selected at run time by TAU_SEARCH_ARM=hash|dense.
+# Two arms for TAU-m: base (80e66bd8: dense scores + full sort) vs branch (this checkout: reusable
+# dense scratch + touched list + top-k heap). The hash arm and TAU_SEARCH_ARM were removed in the
+# merge candidate; hash.jsonl and dense.jsonl in this directory are the recorded three-arm results.
 # One command:  experiments/TAU-m/ab.sh            (N = 10000 50000 200000)
 #               SIZES="1000 10000" experiments/TAU-m/ab.sh   (smoke)
 # Check `uptime` first; timings taken under load are NOISY. Uses the TAU-a harness (search_scale.rs).
@@ -20,13 +20,13 @@ mkdir -p "$BASE_DIR/crates/tau-core/examples" && cp "$HERE/$EX" "$BASE_DIR/$EX"
 build() { (cd "$1" && CARGO_TARGET_DIR="$1/target-ab" cargo build -q --release -p tau-core --example search_scale); }
 build "$BASE_DIR"; build "$HERE"
 echo "loadavg: $(cut -d' ' -f1-3 /proc/loadavg)  (NOISY unless < 2)" >&2
-run() { taskset -c "$CPUS" env ${2:+TAU_SEARCH_ARM=$2} "$1/target-ab/release/examples/search_scale" $SIZES; }
+run() { taskset -c "$CPUS" "$1/target-ab/release/examples/search_scale" $SIZES; }
 OUT=${OUT:-$HERE/experiments/TAU-m}
-run "$BASE_DIR" > "$OUT/base.jsonl"; run "$HERE" hash > "$OUT/hash.jsonl"; run "$HERE" dense > "$OUT/dense.jsonl"
-python3 - "$OUT/base.jsonl" "$OUT/hash.jsonl" "$OUT/dense.jsonl" <<'PY'
+run "$BASE_DIR" > "$OUT/base.jsonl"; run "$HERE" > "$OUT/branch.jsonl"
+python3 - "$OUT/base.jsonl" "$OUT/branch.jsonl" <<'PY'
 import json, sys
 arms = [[json.loads(l) for l in open(f)] for f in sys.argv[1:]]
-print("p50/p99 ms: base | hash | dense   (NOISY unless loadavg < 2)")
+print("p50/p99 ms: base | branch   (NOISY unless loadavg < 2)")
 for rows in zip(*arms):
     print(f"N={rows[0]['nodes']}")
     for qs in zip(*(r["queries"] for r in rows)):

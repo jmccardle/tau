@@ -60,3 +60,11 @@ Proves the script runs and the arms return the same hit counts. At 1k, typical 1
 base 0.003/0.010/0.019, hash 0.002/0.013/0.024, dense 0.002/0.007/0.011; idle 0.003 / ~0 / ~0.
 Not a verdict; the 10k/50k/200k timing belongs to the quiet block. Earlier hash-arm smoke at 10k
 (also noisy) showed it slightly slower than base on 3w/6w; the dense arm is the candidate fix.
+
+## Merge candidate (exp/TAU-m-merge-candidate)
+The quiet-window timing (QUIET-RUN-2026-12-09.md) picked the dense arm at every size, so only it ships.
+`TAU_SEARCH_ARM`, its env read, and the hash arm are gone; `Index::search` always uses the dense scratch
+plus touched list. The old dense-sort search stays as the `#[cfg(test)]` oracle, and the proptest,
+multi-size and scratch-reset tests now compare dense against it. `ab.sh` is now two arms, base vs
+branch (writes `base.jsonl`, `branch.jsonl`); the recorded `hash.jsonl` / `dense.jsonl` stay as the
+three-arm evidence.

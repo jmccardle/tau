@@ -199,7 +199,7 @@ impl Corpus {
 /// Appends user / assistant(text+call) / results turns until the session has `n` nodes.
 fn grow(s: &mut Session, tip: &mut u64, c: &Corpus, r: &mut Rng, n: usize, call_no: &mut u64) {
     while s.tree.node_count() < n {
-        let mut put = |s: &mut Session, tip: &mut u64, by, body| {
+        let put = |s: &mut Session, tip: &mut u64, by, body| {
             *tip = s.append(*tip, by, body, vec![], 0).unwrap();
         };
         put(s, tip, Author::Core, Body::user(c.mixed(r, 45.0, 0.15)));
