@@ -1074,8 +1074,9 @@ class Tree:
         `User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; no
         other node is found. A word is a run of letters and digits, longer than one, lowercased.
         `k1` is how much a repeated word adds and `b` how much a long text is marked down. The
-        first search reads every node; a later one reads the nodes added since. `NoSuchNode` if
-        `at` is not a node.
+        first search reads every node; a later one reads the nodes added since. `ValueError`,
+        naming the parameter, its value and its range, if `k1` is not finite and at least 0, `b`
+        is not from 0 to 1 or `limit` is not 1 or more; `NoSuchNode` if `at` is not a node.
         """
     def lca(self, a: int, b: int) -> int | None:
         """The deepest node on both walks; `None` across trees."""

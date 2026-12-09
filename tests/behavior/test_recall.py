@@ -2,6 +2,8 @@
 and `recall()` in a script."""
 
 import json
+import math
+import re
 from pathlib import Path
 
 import pytest
@@ -95,7 +97,7 @@ async def test_recall_refuses_a_scope_or_a_limit_it_does_not_have(tmp_path: Path
     await turns(h, "go")
     first, second = (b.outcomes[0][1] for b in h.bodies() if isinstance(b, Body.Results))
     assert isinstance(first, Outcome.Err)
-    assert "limit is 1 or more" in first.error
+    assert "limit must be 1 or more, not 0" in first.error
     assert isinstance(second, Outcome.Err)
     assert "scope" in second.error
     await h.close()
@@ -212,18 +214,61 @@ async def test_recall_is_tuned_by_its_options(tmp_path: Path) -> None:
     await h.close()
 
 
+# What `Tree.search` and the `Recall` options both refuse: (name, value, range as worded).
+BAD_TUNING = [
+    ("k1", -1.0, "finite and at least 0"),
+    ("k1", float("nan"), "finite and at least 0"),
+    ("k1", float("inf"), "finite and at least 0"),
+    ("b", 2.0, "from 0 to 1"),
+    ("b", -0.1, "from 0 to 1"),
+    ("b", float("nan"), "from 0 to 1"),
+]
+
+
 @scenario
-async def test_recall_options_out_of_range_fail_the_call(tmp_path: Path) -> None:
-    for name, bad in (("k1", {"k1": -1}), ("b", {"b": 2})):
-        config: Config = model_config(FAKE_MODEL, {"recall": bad})
+async def test_recall_options_out_of_range_fail_the_call_in_the_words_of_search(
+    tmp_path: Path,
+) -> None:
+    finite = [(n, v, r) for n, v, r in BAD_TUNING if math.isfinite(v)]
+    for i, (name, value, rule) in enumerate(finite):
+        config: Config = model_config(FAKE_MODEL, {"recall": {name: value}})
         provider = FakeProvider([asks(call("recall", query="go")), say("done")])
         h = await Harness.create(
-            tmp_path / name, provider=provider, extensions=[Recall()], config=config
+            tmp_path / str(i), provider=provider, extensions=[Recall()], config=config
         )
         await turns(h, "go")
-        assert said(h).startswith("ERR ")
-        assert f"recall.{name}" in said(h)
+        assert f"recall.{name} must be {rule}, not {value!r}" in said(h)
         await h.close()
+
+
+@scenario
+async def test_search_refuses_a_number_out_of_range_naming_it(tmp_path: Path) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("the fox ran")]))
+    await turns(h, "a fox")
+    tree = h.session.tree
+    for name, value, rule in BAD_TUNING:
+        said_so = re.escape(f"{name} must be {rule}, not {value!r}")
+        with pytest.raises(
+            ValueError, match=re.compile(f"^{said_so}$", re.IGNORECASE)
+        ):  # core says NaN, Python nan
+            tree.search("fox", **{name: value})  # type: ignore[arg-type]
+    for limit in (0, -3):
+        with pytest.raises(ValueError, match=rf"limit must be 1 or more, not {limit}$"):
+            tree.search("fox", limit=limit)
+    await h.close()
+
+
+@scenario
+async def test_search_accepts_the_ends_of_each_range_and_an_empty_query(tmp_path: Path) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("the fox ran")]))
+    await turns(h, "a fox")
+    tree = h.session.tree
+    for k1, b in [(0, 0), (0, 1), (1.2, 0), (1.2, 1), (0.0, 0.0)]:
+        assert len(tree.search("fox", k1=k1, b=b)) == 2, (k1, b)
+    assert tree.search("") == []  # no words is a question with no answer, not a mistake
+    assert tree.search("   ") == []
+    assert tree.search("nothingthere") == []
+    await h.close()
 
 
 @scenario

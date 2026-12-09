@@ -10,6 +10,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyFileExistsError, PyLookupError, PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyModuleMethods, PyType};
+use tau_core::search::SearchError;
 use tau_core::tree;
 use tau_store as store;
 
@@ -59,6 +60,8 @@ exceptions! {
 pub enum Failure {
     Tree(tree::Error),
     Store(store::Error),
+    /// An argument out of range (`ValueError`), worded by core.
+    Refused(String),
     /// A call panicked inside the session's lock.
     Poisoned,
     /// `close` was called.
@@ -93,6 +96,7 @@ impl From<Failure> for PyErr {
         match f {
             Failure::Tree(e) => tree_err(&e),
             Failure::Store(e) => store_err(e),
+            Failure::Refused(m) => PyValueError::new_err(m),
             Failure::Closed => Closed::new_err("the session is closed"),
             Failure::Poisoned => Poisoned::new_err("a call panicked while it held the session"),
         }
@@ -165,4 +169,13 @@ pub fn add_all(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add(*name, class(py))?;
     }
     Ok(())
+}
+
+impl From<SearchError> for Failure {
+    fn from(e: SearchError) -> Self {
+        match e {
+            SearchError::Tree(e) => Self::Tree(e),
+            e @ SearchError::Invalid { .. } => Self::Refused(e.to_string()),
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! Search by words (D38): what an `Index` finds in a tree, in a node's history, and with
 //! other tuning.
 
-use tau_core::search::{Index, Tuning, words};
+use tau_core::search::{Index, SearchError, Tuning, words};
 use tau_core::tree::{Author, Body, Outcome, Part, Provenance, Session, Stop};
 
 fn say(s: &mut Session, parent: u64, text: &str) -> u64 {
@@ -203,4 +203,78 @@ fn tuning_changes_what_a_repeat_and_a_long_text_are_worth() {
     assert_eq!(with(&mut index, 1.2, 0.75), [short, long]);
     assert_eq!(with(&mut index, 1.2, 0.0), [long, short]); // length does not count
     assert_eq!(with(&mut index, 0.0, 0.0), [short, long]); // nor do repeats: equal, the newer
+}
+
+fn tried(k1: f64, b: f64, limit: usize) -> Result<Vec<u64>, SearchError> {
+    let (mut s, c) = Session::create("{}", "sys", 0);
+    let root = s.at(c).unwrap();
+    say(&mut s, root, "the fox ran");
+    Index::default().search(&s.tree, "fox", None, limit, Tuning { k1, b })
+}
+
+fn refused(result: Result<Vec<u64>, SearchError>) -> String {
+    match result {
+        Err(e @ SearchError::Invalid { .. }) => e.to_string(),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn a_number_out_of_range_is_refused_with_its_name_value_and_range() {
+    assert_eq!(
+        refused(tried(-1.0, 0.75, 5)),
+        "k1 must be finite and at least 0, not -1.0"
+    );
+    assert_eq!(
+        refused(tried(f64::NAN, 0.75, 5)),
+        "k1 must be finite and at least 0, not NaN"
+    );
+    assert_eq!(
+        refused(tried(f64::INFINITY, 0.75, 5)),
+        "k1 must be finite and at least 0, not inf"
+    );
+    assert_eq!(
+        refused(tried(1.2, 2.0, 5)),
+        "b must be from 0 to 1, not 2.0"
+    );
+    assert_eq!(
+        refused(tried(1.2, -0.1, 5)),
+        "b must be from 0 to 1, not -0.1"
+    );
+    assert_eq!(
+        refused(tried(1.2, f64::NAN, 5)),
+        "b must be from 0 to 1, not NaN"
+    );
+    assert_eq!(
+        refused(tried(1.2, 0.75, 0)),
+        "limit must be 1 or more, not 0"
+    );
+}
+
+#[test]
+fn the_ends_of_each_range_are_accepted() {
+    for (k1, b) in [(0.0, 0.0), (0.0, 1.0), (1.2, 0.0), (1.2, 1.0), (1e9, 0.5)] {
+        assert_eq!(tried(k1, b, 1).unwrap().len(), 1, "k1 {k1}, b {b}");
+    }
+}
+
+#[test]
+fn a_query_with_no_words_finds_nothing_and_is_not_an_error() {
+    let (mut s, c) = Session::create("{}", "sys", 0);
+    let root = s.at(c).unwrap();
+    say(&mut s, root, "the fox ran");
+    for query in ["", "   ", "a 7 !"] {
+        let found = Index::default().search(&s.tree, query, None, 5, Tuning::default());
+        assert_eq!(found, Ok(vec![]), "{query:?}");
+    }
+}
+
+#[test]
+fn a_refused_number_is_refused_before_a_node_is_looked_up() {
+    let (s, _) = Session::create("{}", "sys", 0);
+    let found = Index::default().search(&s.tree, "x", Some(999), 5, Tuning { k1: -1.0, b: 0.5 });
+    assert!(matches!(
+        found,
+        Err(SearchError::Invalid { name: "k1", .. })
+    ));
 }

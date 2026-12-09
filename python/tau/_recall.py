@@ -12,6 +12,7 @@ turns up, nearest first. `Tree.search` calls the same nodes the node's history.
 """
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -168,10 +169,12 @@ class Options:
     b: Annotated[float, "how much a long text is marked down, 0 (not at all) to 1"] = 0.75
 
     def __post_init__(self) -> None:
-        if self.k1 < 0:
-            raise ValueError("recall.k1 cannot be negative")
+        # The rules and wording of core's `Tuning::check` (`Tree.search` refuses the same
+        # numbers); a test holds the two together.
+        if not (math.isfinite(self.k1) and self.k1 >= 0):
+            raise ValueError(f"recall.k1 must be finite and at least 0, not {self.k1}")
         if not 0 <= self.b <= 1:
-            raise ValueError("recall.b is from 0 to 1")
+            raise ValueError(f"recall.b must be from 0 to 1, not {self.b}")
 
 
 class Recall:
@@ -199,7 +202,7 @@ class Recall:
         if scope not in {"history", "session"}:
             raise ValueError(f'scope is "history" or "session", not {scope!r}')
         if limit < 1:
-            raise ValueError("limit is 1 or more")
+            raise ValueError(f"limit must be 1 or more, not {limit}")
         tuned: Options = node.options()
         at = node.id if scope == "history" else None
         # One more than asked: the reply that makes this call holds the query's words too.

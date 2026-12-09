@@ -68,7 +68,11 @@ For a query, a node scores the sum over the query's words of
 the whole session, whatever part is searched. Best first; between equals, the newer node. A
 node that holds none of the words is never returned.
 
-`k1 = 1.2`, `b = 0.75` unless the caller says otherwise. They enter at query time: changing
+`k1 = 1.2`, `b = 0.75` unless the caller says otherwise. `k1` must be finite and at least 0, `b`
+from 0 to 1 and `limit` 1 or more; a search outside them is refused (`ValueError`, naming the
+parameter, its value and its range) rather than answering `[]`, since a negative `k1` or a `b`
+above 1 can score every node 0 or less, and an unrefused `[]` reads as "nothing found". A query
+with no words is not refused: it finds nothing. They enter at query time: changing
 them needs no rebuild.
 
 The words, the formula, its defaults and whole-session counts are meant to be shared with JMFTS
@@ -94,7 +98,8 @@ nodes since are walked; from anywhere else it is marked afresh.
 - `recall(query, scope, limit)`: `scope` is `history` (of the calling reply) or `session`. It
   answers one line per node, `node ID (kind): excerpt`, and leaves out the reply that makes the
   call, which holds the query's words too.
-- Options `k1` and `b` (`extensions.recall`), checked when read.
+- Options `k1` and `b` (`extensions.recall`), checked when read, by the rules `Tree.search`
+  holds its own arguments to (section 3).
 
 In a script (D35), `recall(...)` exists where the tool is offered, is called through the tool's
 hooks as any tool is, and answers a list of node ids, not the listing. `store` and `slots` stay
