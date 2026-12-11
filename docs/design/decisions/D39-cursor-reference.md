@@ -106,8 +106,10 @@ generates, and no more than that.
 - An override replaces the whole config. Changing one setting and keeping the rest is layering,
   and is not decided here.
 
-- **`/model` does what it does today**: it writes a `Config` node on the line, for every cursor on
-  that line.
+- **`/model` sets the line's config, as it does today**, for every cursor on that line, and by
+  the same steps 2 to 4: it writes nothing when the line already has that config, and moves to
+  an equal `Config` child where there is one (John, 2026-12-11). Today it writes a node each
+  time.
 - **`/cursor_model`** appends a `Config` under the cursor's reference and moves the reference to
   it: this cursor alone, wherever it goes.
 
@@ -188,7 +190,7 @@ and none is the default everywhere, not a special case for old sessions.)
 ## Order of work
 
 1. The reference: the record, the handles, the wire. `Jobs`, script hooks and `Agents` read it.
-   The TAU-p branch is reworked onto it. Built; it is not to be released without stage two,
+   The TAU-p branch is reworked onto it. Built, and signed off by John 2026-12-11; it is not to be released without stage two,
    because its first definition nodes hang under the `System` node, below the root's config.
 2. Unset, the root, and which config a sample uses; `/cursor_model`. First definitions start
    with an unset `Config`. Then a hook's state (section 4), which needs that.
