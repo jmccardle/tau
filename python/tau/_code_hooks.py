@@ -3,12 +3,13 @@
 `pre_sample(f)` in a script installs `f`, a function the script defined with a top-level `def`;
 `unhook(f)` removes it. The hooks one `code` call installed are a **hook group**: they share one
 state, the `code_state` node (`tau._code_state`) that the call left when it ended. Each change is
-part of the cursor's definition (D39 section 1): a `Custom` node of kind `code_hooks` is written
-under the cursor's reference as a value (`tau._value_nodes`), and the reference moves to it. It
-holds every group: a JSON list of `{"hooks": [name, ...], "state": id}`. The hooks of a cursor are
-those of the last such node on its **reference walk** (`groups_on`), so they go where the cursor
-goes: a cursor moved, compacted or pruned keeps them, a cursor that only stands on a line where
-another installed hooks has none.
+part of the cursor's **configuration branch** (D39 section 1, `tau._parents.configuration_branch`):
+a `Custom` node of kind `code_hooks` is written under the cursor's reference as a value
+(`tau._value_nodes`), and the reference moves to it. It holds every group: a JSON list of
+`{"hooks": [name, ...], "state": id}`. The hooks of a cursor are those of the last such node on
+its configuration branch (`groups_on`), so they go where the cursor goes: a cursor moved,
+compacted or pruned keeps them, a cursor that only stands on a line where another installed hooks
+has none, and so has a cursor whose reference walk has no configuration branch.
 
 When a sample is due on a cursor with hooks and its walk ends in new input, `CodeMode` answers it
 with a `code` call of `f(messages)` for each hook (`hook_source`), so no model is asked and the
@@ -16,8 +17,9 @@ functions run as a tool call: with every tool, guarded and logged as any script 
 runs in a namespace of its own, restored from its state, whatever the line where the cursor stands
 defines.
 
-A cursor with no reference has its first definition hung under an unset `Config` (`first_place`):
-the definition then names no config, whatever is above it.
+A cursor with no configuration branch (no reference, or one whose walk has no unset `Config` but
+the session's root) has its first value hung under an unset `Config` where it was made
+(`first_place`, `definition_end`): the branch starts there.
 """
 
 import json
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from tau._core import Body, Config, Node
-from tau._parents import JOB, nearest
+from tau._parents import JOB, configuration_branch, nearest
 from tau._recall import kind_of, seen
 from tau._value_nodes import value_child
 
@@ -69,10 +71,10 @@ def _group(item: object) -> Group:
     return Group(tuple(cast("list[str]", names)), state)
 
 
-def groups_on(definition: Sequence[Node]) -> tuple[Group, ...]:
-    """The hook groups of the cursor whose reference walk is `definition`, in the order they
+def groups_on(values: Sequence[Node]) -> tuple[Group, ...]:
+    """The hook groups of the cursor whose configuration branch is `values`, in the order they
     run. `ValueError` if the node that holds them is malformed."""
-    data = nearest(definition, CODE_HOOKS)
+    data = nearest(values, CODE_HOOKS)
     if data is None:
         return ()
     value: object = json.loads(data)
@@ -87,8 +89,8 @@ def hook_names(groups: Sequence[Group]) -> list[str]:
 
 
 def first_place(handle: "TreeHandle", place: int) -> int:
-    """The node a cursor's first definition hangs under (D39 section 1): an unset `Config`, as a
-    value, under `place`, the cursor's place of creation."""
+    """The node a cursor's configuration branch starts at (D39 section 1): an unset `Config`, as
+    a value, under `place`, the cursor's place of creation."""
     return value_child(handle, place, Body.Config(Config(None)))
 
 
@@ -101,17 +103,21 @@ def opened_at(handle: "TreeHandle", cursor: int) -> int:
 
 
 def definition_end(handle: "TreeHandle", cursor: int) -> int:
-    """The node `cursor`'s definition goes on under: its reference, or, for a cursor with none,
-    an unset `Config` where it was opened (`first_place`)."""
+    """The node `cursor`'s configuration branch goes on under: its reference, or, for a cursor
+    with no branch (no reference, or one whose walk has no unset `Config` but the session's
+    root), an unset `Config` where it was opened (`first_place`): a value is never hung under a
+    line node, where it would be read as an event."""
     under = handle.cursor(cursor).reference
-    return first_place(handle, opened_at(handle, cursor)) if under is None else under
+    if under is None or configuration_branch(handle.reference_walk(cursor)) is None:
+        return first_place(handle, opened_at(handle, cursor))
+    return under
 
 
 def extend(handle: "TreeHandle", cursor: int, body: Body, *, value: bool) -> int:
-    """Add `body` to `cursor`'s definition (D39 section 1) under its reference, and move the
-    reference to it, so it is read before what was there. A `value` is written once under a node
-    (`tau._value_nodes`); anything else is appended. A cursor with no reference starts its
-    definition with an unset `Config` where it was opened. Returns the node."""
+    """Add `body` to `cursor`'s configuration branch (D39 section 1) under its reference, and
+    move the reference to it, so it is read before what was there. A `value` is written once under
+    a node (`tau._value_nodes`); anything else is appended. A cursor with no branch starts one
+    with an unset `Config` where it was opened (`definition_end`). Returns the node."""
     under = definition_end(handle, cursor)
     node = value_child(handle, under, body) if value else handle.append(under, body)
     handle.set_reference(cursor, node)

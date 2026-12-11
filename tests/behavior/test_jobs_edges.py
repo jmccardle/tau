@@ -10,7 +10,7 @@ import pytest
 from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, say, scenario
 
-from tau import Body, CodeMode, Ending, Jobs, NodeHandle, Outcome, Part, Stop
+from tau import Body, CodeMode, Config, Ending, Jobs, NodeHandle, Outcome, Part, Stop
 
 
 def call(tool: str, id: str = "c1", **args: object) -> Part:
@@ -47,7 +47,8 @@ def users(h: Harness) -> list[str]:
 
 class Planter:
     """An extension whose tool hangs a `Custom` node of `kind` and makes it a cursor's reference
-    (D39): its own cursor's, or for a `job` node a new labelled cursor's."""
+    (D39): its own cursor's, in a configuration branch it starts with an unset `Config`, or for a
+    `job` node (an event) a new labelled cursor's."""
 
     name = "planter"
 
@@ -59,7 +60,8 @@ class Planter:
         """Hang a node, and open a cursor on it if it is a `job` node. On the loop, not in a
         thread, so the new cursor cannot step before its label, reference and message are set."""
         if self.kind != "job":
-            planted = node.append(node.id, Body.Custom(self.kind, self.data))
+            branch = node.append(node.id, Body.Config(Config(None)))
+            planted = node.append(branch, Body.Custom(self.kind, self.data))
             node.set_reference(node.cursor_id, planted)
             return str(planted)
         at = node.append(node.walk()[1].id, Body.Custom(self.kind, self.data))

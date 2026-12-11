@@ -36,7 +36,7 @@ from tau._config import configured, model_config
 from tau._core import Body, CursorClosed, Ending, Node, NoSuchLabel, Part
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._lines import prefix_length
-from tau._parents import reply_to
+from tau._parents import configuration_branch, reply_to, values_of
 from tau._tools import ToolError
 from tau._value_nodes import value_child
 from tau._values import Model
@@ -78,10 +78,10 @@ class Options:
         ]
 
 
-def _offered(walk: Sequence[Node]) -> tuple[str, ...] | None:
-    """The tools the last `agent` node on a reference walk offers; `None` if it has none (the
-    cursor is not an agent). `ValueError` for an `agent` node that holds anything else."""
-    found = [n.body for n in walk if isinstance(n.body, Body.Custom) and n.body.kind == AGENT]
+def _offered(values: Sequence[Node]) -> tuple[str, ...] | None:
+    """The tools the last `agent` node on a configuration branch offers; `None` if it has none
+    (the cursor is not an agent). `ValueError` for an `agent` node that holds anything else."""
+    found = [n.body for n in values if isinstance(n.body, Body.Custom) and n.body.kind == AGENT]
     if not found:
         return None
     body = found[-1]
@@ -130,7 +130,7 @@ class Agents:
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
         """Offer an agent's cursor its tools: the `tools` option's, or all but `agent`."""
-        offered = _offered(cursor.reference_walk(cursor.id))
+        offered = _offered(values_of(cursor, cursor.id))
         if offered is not None:
             subject.tools = offered or tuple(t for t in cursor.tools() if t != TOOL)
         return None
@@ -186,12 +186,14 @@ class Agents:
         """Make `child`'s reference name an `agent` node offering `tools`, as a value (D39 section
         1): the first under an unset `Config` under the calling batch's node, where the caller
         stands (the agent's place of creation), a later one under the current reference, and only
-        when it differs from what the walk says. Two agents started from one batch with the same
-        tools share the node."""
+        when it differs from what its configuration branch says. A child with no branch (no
+        reference, or one on a plain line) starts one. Two agents started from one batch with the
+        same tools share the node."""
         reference = node.cursor(child).reference
-        if reference is None:
+        values = configuration_branch(node.reference_walk(child))
+        if reference is None or values is None:
             under = first_place(node, node.id)
-        elif _offered(node.reference_walk(child)) == tools:
+        elif _offered(values) == tools:
             return
         else:
             under = reference

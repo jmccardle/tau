@@ -62,7 +62,7 @@ from tau._code_run import (
 from tau._code_state import NAMESPACE, Result, State, latest, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
-from tau._parents import CODE_READS, parent, reads, unsigned
+from tau._parents import CODE_READS, parent, reads, unsigned, values_of
 from tau._protocols import Progress
 from tau._recall import (
     SLOT,
@@ -149,11 +149,11 @@ class _Session:
         self.names: dict[str, object] = {}
         self.script: Script | None = None
         self.defined: dict[str, tuple[str, object]] = {}
-        definition = node.reference_walk(node.cursor_id)
-        self.installed = groups_on(definition)
+        values = values_of(node, node.cursor_id)
+        self.installed = groups_on(values)
         self.groups = [_Held(list(g.hooks), g.state, g) for g in self.installed]
         self.target = _Held([], -1, None)
-        self._reads = reads(definition)
+        self._reads = reads(values)
         self._early: list[dict[str, object]] = []
 
     def enter(self, names: dict[str, object], script: Script, target: "_Held") -> None:
@@ -477,12 +477,12 @@ class CodeMode:
         self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
-        """Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its reference
-        walk): new input with a `code` call of them, and what that call answered with a reply of
-        that text."""
+        """Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its configuration
+        branch): new input with a `code` call of them, and what that call answered with a reply
+        of that text."""
         walk = cursor.walk()
         last = walk[-1]
-        groups = groups_on(cursor.reference_walk(cursor.id))
+        groups = groups_on(values_of(cursor, cursor.id))
         own = Author.Extension(self.name)
         if groups and new_messages(walk):
             source = hook_source(groups)
@@ -578,7 +578,7 @@ async def _ran(session: _Session, script: Script, namespace: dict[str, object]) 
     """Run `script` in `namespace` on a worker thread, as `session`'s; what it bound is noted
     in `session.defined`, and `job_can_read` is written down and taken out of `namespace`."""
     node = session.node
-    namespace[CAN_READ] = reads(node.reference_walk(node.cursor_id))
+    namespace[CAN_READ] = reads(values_of(node, node.cursor_id))
     _WITHIN.set(True)  # the thread, and each call it makes, start from this context
     try:
         ran = await asyncio.to_thread(session.run.execute, script, namespace)
