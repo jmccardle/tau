@@ -2,8 +2,9 @@
 
 After each `code` call the script's namespace is saved in a `Custom` node of kind `code_state`,
 hung beside the node that made the call. The next call on that branch starts from the nearest one
-in its history, so a cursor that goes back, or a second cursor opened earlier, has the variables
-of where it stands and never of a future it is not on.
+in its lineage, so a cursor that goes back, or a second cursor opened earlier, has the variables
+of where it stands and never of a future it is not on. A job's line starts from the state its
+`job` node recorded when the job took its turn to start (`started_from`).
 
 A state is two things:
 
@@ -28,8 +29,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
-from tau._core import Body, Node, Tree
-from tau._recall import CODE_STATE
+from tau._core import Body, Tree
+from tau._parents import JOB
+from tau._recall import CODE_STATE, lineage
 
 NAMESPACE = "code"
 """A script's `__name__`: the `__module__` of what it defines."""
@@ -159,33 +161,40 @@ class State:
         )
 
 
-def _history(tree: Tree, at: int, seen: set[int] | None = None) -> list[Node]:
-    """The walk of `at`, nearest first, with the history of the node a node was made from
-    (`derived_from`, `copied_from`) right after that node: what a job's starter left is read
-    before what its line carried, since the line is the starter's own history above the job."""
-    seen = set() if seen is None else seen
-    found: list[Node] = []
-    for node in reversed(tree.walk(at)):
-        if node.id in seen:
-            break  # so is everything above it
-        seen.add(node.id)
-        found.append(node)
-        for origin in (node.derived_from, node.copied_from):
-            if origin is not None:
-                found.extend(_history(tree, origin, seen))
-    return found
+def started_from(body: Body) -> tuple[bool, int | None]:
+    """Whether `body` is a `job` node's (`tau._jobs`), and the `code_state` node its line's
+    scripts start from (`None`: they start empty), which the job recorded when it took its turn to
+    start (D35 section 4). `ValueError` for a `job` node whose `state` is neither an id nor
+    `null`."""
+    if not isinstance(body, Body.Custom) or body.kind != JOB:
+        return False, None
+    value: object = json.loads(body.data)
+    state = cast("dict[str, object]", value).get("state") if isinstance(value, dict) else None
+    if state is not None and (not isinstance(state, int) or isinstance(state, bool)):
+        raise ValueError("a job node's state is the id of a code_state node, or null")
+    return True, state
+
+
+def latest_node(tree: Tree, at: int) -> int | None:
+    """The `code_state` node the nearest `code` call in the lineage of `at` left
+    (`tau._recall.lineage`: its walk, then the walks its nodes were made from); `None` if there is
+    none. A `job` node on the way ends the search with the state it recorded (`started_from`),
+    so a job's script never reads what its starter did after it started."""
+    for node in lineage(tree, at):
+        job, state = started_from(node.body)
+        if job:
+            return state
+        for child in reversed(tree.children(node.id)):
+            if State.of(tree.node(child).body) is not None:
+                return child
+    return None
 
 
 def latest(tree: Tree, at: int) -> State | None:
-    """The state the nearest `code` call in the history of `at` left; `None` if there is none.
-    The history is the walk of `at` and the walks its nodes were made from, each right after the
-    node it was made from. `ValueError` if that node is malformed."""
-    for node in _history(tree, at):
-        for child in reversed(tree.children(node.id)):
-            state = State.of(tree.node(child).body)
-            if state is not None:
-                return state
-    return None
+    """The state `latest_node` finds for `at`; `None` if there is none. `ValueError` if a node
+    read on the way is malformed."""
+    found = latest_node(tree, at)
+    return None if found is None else State.of(tree.node(found).body)
 
 
 def restore(

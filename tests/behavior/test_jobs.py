@@ -116,7 +116,8 @@ async def test_a_job_runs_its_call_on_a_cursor_of_its_own_which_is_then_closed(
         "args_raw": '{"text": "a"}',
         "by": 0,
         "label": "job:0:1",
-    }
+        "state": None,
+    }, "no script has left a state: its line's scripts start empty"
     assert done.parent == job.id
     sent, batch, results = below(h, job.id)
     assert isinstance(sent, Body.User)

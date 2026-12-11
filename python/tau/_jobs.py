@@ -33,7 +33,8 @@ the cursor is closed.
 The call can be `code` (`CodeMode`): the job is then a script the model wrote, running with no
 model call for as long as it likes, with `sleep` to wait and `send` to message its parent (the
 cursor that started it, `tau._parents`) while it goes on. It starts with the variables the
-model's scripts had when it was started, and leaves none behind.
+model's scripts had when it took its turn to start (the `code` calls of a reply run in the order
+it lists them: `CodeMode.pre_tool`), which its `job` node records, and leaves none behind.
 
 Four tools: `jobs()` lists the jobs that have not finished, `cancel(job)` ends one, for use in a
 job, `sleep(seconds)`; and `send(text, to)`, a message to another cursor, by default the parent
@@ -54,6 +55,7 @@ from dataclasses import dataclass
 from typing import Annotated, cast
 
 from tau._code_hooks import HOOK_CALL, extend, first_place, groups_on, hook_names
+from tau._code_state import latest_node, started_from
 from tau._core import (
     Author,
     Body,
@@ -97,12 +99,14 @@ _SHOWN = 200
 @dataclass(frozen=True)
 class Job:
     """What a `job` node holds: the `tool` to call with `args_raw`, the cursor `by` that asked
-    for it, and its `label`."""
+    for it, its `label`, and `state`, the `code_state` node its line's scripts start from
+    (`None`: they start empty), fixed when it took its turn to start (`tau._code_state`)."""
 
     tool: str
     args_raw: str
     by: int
     label: str
+    state: int | None = None
 
     def body(self) -> Body:
         """The `Custom` node that holds it."""
@@ -111,7 +115,8 @@ class Job:
     @staticmethod
     def of(body: Body) -> "Job | None":
         """The job a node with this body holds; `None` for any other body. `ValueError` for a
-        `job` node whose data is not one."""
+        `job` node whose data is not one. A `job` node written before `state` was recorded
+        reads as one that starts empty."""
         if not isinstance(body, Body.Custom) or body.kind != JOB:
             return None
         value: object = json.loads(body.data)
@@ -126,7 +131,7 @@ class Job:
             and isinstance(label, str)
         ):
             raise ValueError("a job node holds tool, args_raw, by and label")
-        return Job(tool, args_raw, by, label)
+        return Job(tool, args_raw, by, label, started_from(body)[1])
 
     def source(self) -> str:
         """What it runs, on one line: a script's source for a `code` job, else the arguments."""
@@ -311,7 +316,9 @@ class Jobs:
     def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
         """A new job for the call: its node under the parent of the reply that made the call
         (D36 section 3: where the conversation caused it, beside that reply; made from the batch's
-        node, so a script it runs starts with that branch's variables), a cursor on it labelled
+        node), recording the state its script starts from (the one the batch's node has now: a
+        `code` call takes its turn, so it is what the reply's earlier `code` calls left, else the
+        line's), a cursor on it labelled
         `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its
         configuration branch starts there, off its line), and the message that makes it step.
         Returns the label and the cursor."""
@@ -323,7 +330,7 @@ class Jobs:
         while self._labelled(node, f"{PREFIX}{to}:{number}"):
             number += 1
         label = f"{PREFIX}{to}:{number}"
-        job = Job(tool, args_raw, to, label)
+        job = Job(tool, args_raw, to, label, latest_node(node.tree, node.id))
         at = node.append(under, job.body(), derived_from=node.id)
         branch = first_place(node, at)
         cursor = node.open(at)

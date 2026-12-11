@@ -34,9 +34,9 @@ import contextvars
 import inspect
 import json
 import types
-from collections.abc import Callable, Coroutine, Sequence
-from dataclasses import dataclass
-from typing import Annotated, Any
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Annotated, Any, ClassVar
 
 from tau._code_hooks import (
     HOOK_CALL,
@@ -63,7 +63,7 @@ from tau._code_state import NAMESPACE, Result, State, latest, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._parents import CODE_READS, parent, reads, unsigned, values_of
-from tau._protocols import Progress
+from tau._protocols import CallDraft, Progress
 from tau._recall import (
     SLOT,
     author_name,
@@ -86,6 +86,9 @@ RECEIVED = "code_received"
 _WITHIN: contextvars.ContextVar[bool] = contextvars.ContextVar("code_within", default=False)
 NOTHING = "(the script printed nothing and its last line has no value)"
 """What a `code` call answers for a script that said nothing."""
+TURN_ORDER = -1000
+"""The order of `CodeMode`'s `pre_tool` hook, where a `code` call waits for its turn: before
+every other hook, so the calls of a reply reach it in the order the reply lists them."""
 
 
 @dataclass(frozen=True)
@@ -466,15 +469,74 @@ def _recalls(tool: Callable[..., str]) -> Callable[..., list[int]]:
     return recall
 
 
+def _code_calls(batch: NodeHandle) -> tuple[str, ...]:
+    """The ids of the `code` calls of the reply `batch` is, in the order the reply lists them."""
+    body = batch.node.body
+    if not isinstance(body, Body.Assistant):
+        return ()
+    return tuple(p.id for p in body.parts if isinstance(p, Part.Call) and p.tool == "code")
+
+
+@dataclass
+class _Turns:
+    """The turns of one reply's `code` calls: their ids in the reply's order, and for each that
+    has reached `CodeMode.pre_tool`, an event set when its turn is over."""
+
+    order: tuple[str, ...]
+    over: dict[str, asyncio.Event] = field(default_factory=lambda: {})
+
+
 class CodeMode:
     """Gives the model the `store` and `code` tools (the module docstring)."""
 
     name = "code"
     options = Options
+    order: ClassVar[Mapping[str, int]] = {"pre_tool": TURN_ORDER}
+    """`pre_tool` first: a `code` call waits for its turn before anything else judges it."""
 
     def __init__(self) -> None:
         self.tools = (self.store, self.code)
-        self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
+        self._turns: dict[int, _Turns] = {}
+
+    async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None:
+        """Wait for this `code` call's turn (D35 section 4): the `code` calls of one reply run
+        one at a time, in the order the reply lists them, each from the state the one before it
+        left. A background one takes its turn to start (`Jobs` fixes the state it starts from
+        then), and the next goes on while it runs. A turn is over at the call's `pre_result`, or
+        when the call ends any other way. Calls within a script, and other tools, do not wait."""
+        if call.tool != "code" or call.id not in (order := _code_calls(node)):
+            return None
+        turns = self._turns.setdefault(node.id, _Turns(order))
+        index = order.index(call.id)
+        if any(order.index(c) > index for c in turns.over):
+            return (
+                f"code call {call.id} reached code mode after a later code call of its reply, so "
+                "the reply's order cannot be kept: an extension's pre_tool hook runs before code "
+                f"mode's (order {TURN_ORDER}); give that hook a higher order"
+            )
+        over = asyncio.Event()
+        turns.over[call.id] = over
+        task = asyncio.current_task()
+        if task is not None:  # a call that ends without its pre_result ends its turn too
+            batch = node.id
+            task.add_done_callback(lambda _: self._over(batch, over))
+        for earlier in [turns.over[c] for c in order[:index] if c in turns.over]:
+            await earlier.wait()
+        return None
+
+    async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None:
+        """End this `code` call's turn: the next `code` call of its reply may run."""
+        turns = self._turns.get(node.id)
+        over = None if turns is None else turns.over.get(call.id)
+        if over is not None:
+            self._over(node.id, over)
+        return None
+
+    def _over(self, batch: int, over: asyncio.Event) -> None:
+        over.set()
+        turns = self._turns.get(batch)
+        if turns is not None and all(e.is_set() for e in turns.over.values()):
+            del self._turns[batch]
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
         """Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its configuration
@@ -519,24 +581,16 @@ class CodeMode:
         it, and `job_can_read = True` makes what it starts report to it, not to your parent.
         `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
         `parent` is the cursor that started you as a job or sub-agent, or None.
-        Variables, functions and classes stay for your next script. Only collections,
+        Variables, functions and classes stay for your next script; several code calls in one
+        reply run one after another in the order you list them, a background one starting with
+        what the calls before it left. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
         files or network except through the tools."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
             )
-        lock, waiting = self._turns.get(node.id, (asyncio.Lock(), 0))
-        self._turns[node.id] = (lock, waiting + 1)
-        try:
-            async with lock:  # two scripts of one batch run in turn: the second has the first's
-                return await self._script(node, call, progress, source)
-        finally:
-            lock, waiting = self._turns[node.id]
-            if waiting == 1:
-                del self._turns[node.id]
-            else:
-                self._turns[node.id] = (lock, waiting - 1)
+        return await self._script(node, call, progress, source)
 
     async def _script(
         self, node: NodeHandle, call: ToolCaller, progress: Progress, source: str

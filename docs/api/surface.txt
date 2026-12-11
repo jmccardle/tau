@@ -70,7 +70,10 @@ class CodeMode
     ) -> str
     name = 'code'
     options = Options
+    order: ClassVar[Mapping[str, int]] = {'pre_tool': TURN_ORDER}
+    async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+    async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
     async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
 class CommandHooks
     def hooks(self) -> str

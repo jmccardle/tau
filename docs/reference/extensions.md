@@ -334,6 +334,7 @@ The name of the tool being called. Read-only.
 class CodeMode
     name = 'code'
     options = Options
+    order: ClassVar[Mapping[str, int]] = {'pre_tool': TURN_ORDER}
 ```
 
 Gives the model the `store` and `code` tools (the module docstring).
@@ -343,6 +344,26 @@ Gives the model the `store` and `code` tools (the module docstring).
 ```python
 def __init__(self) -> None
 ```
+
+### CodeMode.pre_tool
+
+```python
+async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+Wait for this `code` call's turn (D35 section 4): the `code` calls of one reply run
+one at a time, in the order the reply lists them, each from the state the one before it
+left. A background one takes its turn to start (`Jobs` fixes the state it starts from
+then), and the next goes on while it runs. A turn is over at the call's `pre_result`, or
+when the call ends any other way. Calls within a script, and other tools, do not wait.
+
+### CodeMode.pre_result
+
+```python
+async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+End this `code` call's turn: the next `code` call of its reply may run.
 
 ### CodeMode.pre_sample
 
@@ -388,7 +409,9 @@ leaves. In a background script, `receive()` returns the messages sent to
 it, and `job_can_read = True` makes what it starts report to it, not to your parent.
 `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
 `parent` is the cursor that started you as a job or sub-agent, or None.
-Variables, functions and classes stay for your next script. Only collections,
+Variables, functions and classes stay for your next script; several code calls in one
+reply run one after another in the order you list them, a background one starting with
+what the calls before it left. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
 files or network except through the tools.
 

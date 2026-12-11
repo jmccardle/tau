@@ -126,8 +126,7 @@ async def test_a_job_uses_what_an_earlier_script_defined_before_and_within_the_b
     tmp_path: Path,
 ) -> None:
     """A job uses a function and a variable an earlier turn's script defined and changed. (Within
-    one batch the job and the earlier call run at once, so which state it reads is a race that no
-    test can hold; `_code_state` reads the starter's history first.)"""
+    one batch: `test_code_turns`.)"""
     provider = FakeProvider(
         [
             script(STARTER),
