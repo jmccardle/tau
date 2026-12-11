@@ -27,6 +27,11 @@ John:** each change appends a `Custom` node of kind `code_hooks` under the curso
 source of its `def` (a JSON list of `{name, source}`). A cursor with no reference has the first
 hung under the end of its line's prefix, until D39 §2's unset `Config` is built.
 
+**Proposed, 2026-12-11 (D39 §4), not built:** a hook runs from the state its installing script
+left, not from the line where its cursor stands. The `code_hooks` node names that `code_state`
+node for each group of hooks one call installed; a firing that changes the state appends the new
+one under the cursor's reference. This replaces the first bullet below.
+
 - The function is already kept: D35 §4 saves a top-level `def` as source and runs it again for
   the next script. A hook is a name in that namespace. Script variables stay on the context walk
   (D35 §4), so where a moved cursor stands the name may not be defined: the hook's call then

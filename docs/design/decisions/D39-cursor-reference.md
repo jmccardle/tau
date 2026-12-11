@@ -1,7 +1,7 @@
 # D39: A cursor's reference, and a config that is unset
 
-**Status:** proposed 2026-12-11, pending John. Nothing here is built. It changes core, the log
-and the wire, so it is written before any code.
+**Status:** proposed 2026-12-11, pending John. Stage one (the reference; "Order of work") is built
+on the experiment branch `exp/TAU-q-cursor-reference` and is not merged; nothing else is built.
 It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
 the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
 
@@ -50,8 +50,8 @@ and never the reference.
   messages mean nothing; its `Custom` and `Config` nodes are the content.
 - It composes by appending. An extension that wants to add to a cursor's definition appends a
   node under the cursor's reference and points the reference at the new node. For a cursor with
-  none, it first appends an unset `Config` (section 2) under the session's root, so the new
-  definition names no config of its own. Later nodes are
+  none, it first appends an unset `Config` (section 2) under the node where the cursor stands, so
+  the new definition names no config of its own and the tree shows where it began. Later nodes are
   read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
 - `open(at)` gives the new cursor no reference: it copies no one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
   new session copies a walk and no reference.
@@ -100,9 +100,30 @@ does today. Changing one setting and keeping the rest is layering, and is not de
 - **A script's hooks are on the reference walk**: the `code_hooks` node is appended under the
   cursor's reference. A cursor on a bot's line no longer runs the bot's hook, and a bot that is
   moved keeps it.
-- **A script's variables stay on the context walk** (D35 §4, unchanged). So a hook's function may
-  be missing where a moved cursor now stands. The definition therefore carries the hook's source,
-  and it is run again where the function is not found.
+- **A script's variables stay on the context walk** (D35 §4, unchanged), and a hook does not use
+  them. Stage one carried only the source of the hook's `def` and ran it where the function was
+  not found; a moved hook that used anything else from its script failed, and one that found
+  another function of its name ran that. Proposed 2026-12-11, John concurring, pending his
+  review of this text:
+  - **A hook runs from the state its script left.** Each `code` call already saves its whole
+    state as one node (D35 §4), and no node is removed. The `code_hooks` node names that node
+    for the hooks the call installed; nothing is copied. The record is written when the
+    installing script ends, since the state exists only then: a script that fails before its end
+    installs nothing.
+  - **Hooks installed by one call are a group and share one state**, as they shared the script's
+    names. Hooks installed by another call are another group. Installing a name again moves it
+    to the new group; `unhook` removes it wherever it is.
+  - **A firing** restores each group's state into a namespace of its own and runs the group's
+    hooks there, whatever the line where the cursor stands defines. Then it saves that namespace
+    as a script's is saved. If the saved state is the one it started from, nothing is written.
+    If not, the new `code_state` node and a `code_hooks` node that names it are appended under
+    the cursor's reference, and the reference moves there. So a hook that counts goes on
+    counting, across a move and a restart.
+  - **A hook's state is never written on the line.** A script on the line where a bot stands
+    does not see the bot's variables, and the bot does not replace the line's.
+  - **A hook and its script part at the install.** What later scripts do on the line where the
+    hook was installed does not reach the hook, and what the hook does is not seen there.
+    Calling `pre_sample(f)` again gives the hook the state of that call.
 - **An agent's tools** are a node on its reference walk, read at each sample.
 - An extension reads the reference walk at each step, as it reads the walk today. Nothing is
   registered in memory, so nothing is restored after a restart.
@@ -144,8 +165,10 @@ and none is the default everywhere, not a special case for old sessions.)
 ## Order of work
 
 1. The reference: the record, the handles, the wire. `Jobs`, script hooks and `Agents` read it.
-   The TAU-p branch is reworked onto it.
-2. Unset, the root, and which config a sample uses; `/cursor_model`.
+   The TAU-p branch is reworked onto it. Built; it is not to be released without stage two,
+   because its first definition nodes hang under the `System` node, below the root's config.
+2. Unset, the root, and which config a sample uses; `/cursor_model`. First definitions start
+   with an unset `Config`. Then a hook's state (section 4), which needs that.
 3. The hook points.
 
 Each stops for review.
@@ -157,4 +180,10 @@ Each stops for review.
   the label.
 - Whether a bare step on a batch that another cursor is still running runs it again (core's rule
   today, and how a job cut off by a restart is resumed). Moving and opening run nothing.
-- A cursor moved while auto-step is on: not tested.
+- A cursor moved while auto-step is on. Measured in stage one: a client's move asks no model,
+  runs no tool, writes no node and turns auto-step off. Not yet checked: whether a move onto a
+  `Results` node runs an empty step whose hooks fire.
+- A value that cannot be saved (D35 §4) is missing from a hook's state after a restart, as it is
+  from a script's. Whether installing a hook that uses one says so.
+- A firing's reply and its new state are two saves, as a job's opening, label and reference are
+  three. A crash between them leaves the state one firing behind.
