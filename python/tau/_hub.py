@@ -486,4 +486,5 @@ class Hub:
             hook_error,
             self._model(state.at),
             tuple(sorted(self._shown.get(cursor, {}).items())),
+            state.reference,
         )

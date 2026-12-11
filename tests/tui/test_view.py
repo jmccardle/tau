@@ -28,7 +28,7 @@ from tau.tui import LiveOutOfOrder, SessionView
 
 
 def view(cursor: int = 0, at: int = 0, *, busy: bool = False) -> CursorView:
-    return CursorView(cursor, at, busy, False, (), (), None, None, None, ())
+    return CursorView(cursor, at, busy, False, (), (), None, None, None, (), None)
 
 
 def tree(tmp_path: Path) -> tuple[Session, list[int]]:

@@ -26,7 +26,7 @@ fn reply(id: u64, parent: u64, text: &str) -> Value {
 fn view(cursor: u64, at: u64) -> Value {
     json!({"kind": "CursorView", "cursor": cursor, "at": at, "busy": false, "auto": false,
            "questions": [], "items": [], "ending": "Done", "hook_error": null, "model": "m",
-           "shown": []})
+           "reference": null, "shown": []})
 }
 
 fn hear(model: &mut Model, event: Value) -> Vec<Need> {

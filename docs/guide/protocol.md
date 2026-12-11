@@ -387,9 +387,9 @@ Result: `null`
 
 ### `reopen` method
 
-Open a new cursor at the closed `cursor`'s last node, and move each of its labels
-onto it. Returns the new id. `Refused` if `cursor` is open, `NoSuchCursor` if it was
-never opened.
+Open a new cursor at the closed `cursor`'s last node, move each of its labels onto it,
+and give it the closed cursor's reference (D39). Returns the new id. `Refused` if
+`cursor` is open, `NoSuchCursor` if it was never opened.
 
 Parameters:
 
@@ -460,6 +460,21 @@ Parameters:
 |---|---|---|
 | `cursor` | `integer` |  |
 | `label` | `string` |  |
+
+Result: `null`
+
+### `set_reference` method
+
+Set `cursor`'s reference to `node`, or clear it with `null` (D39). Moving the cursor
+never changes it. `NoSuchCursor` if `cursor` was never opened, `CursorClosed` if it is
+closed, `NoSuchNode` if `node` is not in the tree.
+
+Parameters:
+
+| field | type | notes |
+|---|---|---|
+| `cursor` | `integer` |  |
+| `node` | `integer` or `null` |  |
 
 Result: `null`
 
@@ -540,7 +555,8 @@ it. Both are `null` from the start of a step until it ends, and after a reload. 
 qualified name of the model the cursor's branch is on (what its next sample uses), `null` if
 no `Config` on the branch names one or one is unreadable (a sample says which). `shown` is
 what each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in
-extension-name order; it is not in the log, so it is empty after a reload.
+extension-name order; it is not in the log, so it is empty after a reload. `reference` is the
+node the cursor's reference is set to, `null` if it has none (D39).
 
 | field | type | notes |
 |---|---|---|
@@ -555,6 +571,7 @@ extension-name order; it is not in the log, so it is empty after a reload.
 | `hook_error` | [HookFailure](#hookfailure) or `null` |  |
 | `model` | `string` or `null` |  |
 | `shown` | array of [`string`, `string`] |  |
+| `reference` | `integer` or `null` |  |
 
 ### CursorGone
 

@@ -376,6 +376,7 @@ class TreeHandle
     def model_options(self, name: str | None = None) -> Any
     def open(self, at: int) -> int
     def reassemble(self) -> None
+    def reference_walk(self, cursor: int) -> list[Node]
     def remove_item(self, id: int) -> None
     def remove_label(self, label: str) -> None
     def reopen(self, cursor: int) -> int
@@ -384,6 +385,7 @@ class TreeHandle
     def retire(self) -> None
     def send(self, to: int, text: str, images: Sequence[Image] = ()) -> int
     def set_label(self, label: str, cursor: int) -> None
+    def set_reference(self, cursor: int, node: int | None) -> None
     def spans(self, at: int | None = None) -> list[Span]
     def spawn(self, coro: Coroutine[Any, Any, object]) -> 'asyncio.Task[None]'
     def tell(
@@ -705,6 +707,7 @@ class Client(AsyncIterator[Event], Protocol)
     async def send(self, cursor: int, text: str, images: Sequence[ImageInput] = ()) -> int
     async def set_auto(self, cursor: int, on: bool) -> None
     async def set_label(self, cursor: int, label: str) -> None
+    async def set_reference(self, cursor: int, node: int | None) -> None
     async def step(self, cursor: int) -> None
     async def walk(self, id: int) -> list[Node]
     async def watch(self, cursors: Collection[int]) -> None
@@ -825,6 +828,7 @@ class CursorView
     items: tuple[Item, ...]
     model: str | None
     questions: tuple[OpenQuestion, ...]
+    reference: int | None
     shown: tuple[tuple[str, str], ...]
 class CutOff(ConnectionError)
 Delta = TextDelta | ThinkingDelta | CallNamed | CallArgs | Retrying

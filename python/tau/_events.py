@@ -126,7 +126,8 @@ class CursorView:
     qualified name of the model the cursor's branch is on (what its next sample uses), `None` if
     no `Config` on the branch names one or one is unreadable (a sample says which). `shown` is
     what each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in
-    extension-name order; it is not in the log, so it is empty after a reload."""
+    extension-name order; it is not in the log, so it is empty after a reload. `reference` is the
+    node the cursor's reference is set to, `None` if it has none (D39)."""
 
     cursor: int
     at: int
@@ -138,6 +139,7 @@ class CursorView:
     hook_error: HookFailure | None
     model: str | None
     shown: tuple[tuple[str, str], ...]
+    reference: int | None
 
 
 @dataclass(frozen=True)

@@ -192,9 +192,9 @@ class Client(_TreeReads, _CommandCalls, AsyncIterator[Event], Protocol):
         ...
 
     async def reopen(self, cursor: int) -> int:
-        """Open a new cursor at the closed `cursor`'s last node, and move each of its labels
-        onto it. Returns the new id. `ValueError` if `cursor` is open, `NoSuchCursor` if it was
-        never opened."""
+        """Open a new cursor at the closed `cursor`'s last node, move each of its labels onto it,
+        and give it the closed cursor's reference (D39). Returns the new id. `ValueError` if
+        `cursor` is open, `NoSuchCursor` if it was never opened."""
         ...
 
     async def set_label(self, cursor: int, label: str) -> None:
@@ -203,6 +203,12 @@ class Client(_TreeReads, _CommandCalls, AsyncIterator[Event], Protocol):
 
     async def remove_label(self, label: str) -> None:
         """Remove `label`; `NoSuchLabel` if there is none."""
+        ...
+
+    async def set_reference(self, cursor: int, node: int | None) -> None:
+        """Set `cursor`'s reference to `node`, or clear it with `None` (D39). Moving the cursor
+        never changes it. `NoSuchCursor` if `cursor` was never opened, `CursorClosed` if it is
+        closed, `NoSuchNode` if `node` is not in the tree."""
         ...
 
     async def watch(self, cursors: Collection[int]) -> None:
@@ -374,6 +380,9 @@ class LocalClient(_LocalCommandCalls, _LocalTreeReads, Client):
 
     async def remove_label(self, label: str) -> None:
         self._up().remove_label(label)
+
+    async def set_reference(self, cursor: int, node: int | None) -> None:
+        self._up().set_reference(cursor, node)
 
     async def watch(self, cursors: Collection[int]) -> None:
         self._up().watch(self._feed, cursors)

@@ -42,11 +42,12 @@ This is in the tool assembly (`tau._tools`), not in core and not on the wire.
 `pre_sample` could already answer a sample with a reply, a tool batch included, with no model
 call (model.md §7). A **programmed cursor** is a cursor for which an extension always does. It
 is not a new kind of cursor: every hook, guard, client view and command treats it as any other.
-**Proposed, 2026-12-10, pending John.** A programmed cursor is the cursor that carries the
-extension's label (`job:P:N`). The node on its walk records the program and why that line exists;
-it is where the extension reads what to run, and it makes no cursor a programmed one. Core saves
-the label (`Record::Label`) and the node is in the tree, so a reload joins them again with no
-state in the extension (I7).
+**Proposed, 2026-12-10 and 2026-12-11 (D39 §4), pending John.** A programmed cursor is the
+cursor that carries the extension's label (`job:P:N`). The node that records its program is its
+definition: the cursor refers to it (D39 §1), and the extension reads what to run from the
+cursor's **reference walk**, never from where it stands. Standing on that node makes no cursor a
+programmed one. Core saves the label (`Record::Label`) and the reference (`Record::Reference`),
+and the node is in the tree, so a reload joins them again with no state in the extension (I7).
 
 ### 3. A job
 
@@ -54,14 +55,17 @@ state in the extension (I7).
 
 1. it appends a **`job`** node (`Custom`) under the session's prefix, holding the tool, the
    arguments, the cursor that asked, and a label; `derived_from` is the batch's node;
-2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), and sends
-   it one message;
+2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
+   reference to the node (proposed, D39 §4), and sends it one message;
 3. it answers the call at once: `job:0:1 started. ...`.
 
-The job's cursor steps. `pre_sample` finds the `job` node on its walk and answers with a batch
-of that one call, authored by the extension. The call runs as a model's does: `pre_tool` (the
-guards judge it again, and ask on the job's cursor), the tool, `pre_result`, progress, a
-`Results` node on the job's walk. In `post_step`, the extension:
+The job's cursor steps. `pre_sample` finds the `job` node on its reference walk and answers its
+first sample with a batch of that one call, authored by the extension. It also appends a
+**`job_called`** node under the job's reference and moves the reference to it (proposed): that
+is how a later sample knows the call was made, wherever the cursor stands. The call runs as a
+model's does: `pre_tool` (the guards judge it again, and ask on the job's cursor), the tool,
+`pre_result`, progress, a `Results` node on the cursor's walk. In `post_step`, for a step whose
+last node answers the job's own call (or a bot's hook, D37), the extension:
 
 - hangs a **`job_done`** node beside the `job` node, with the message;
 - sends the message (`[job:0:1] bash finished:` and the text, or `failed:` and the error) to the
@@ -69,32 +73,38 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
   that cursor is closed, every client is told instead;
 - turns the job's auto-step off and has the cursor closed once it rests.
 
-**Proposed, 2026-12-10, pending John** (it replaces the wording proposed 2026-12-09, under which
-any other cursor on a job's line was a "copy" and was halted). **A job is the cursor carrying its
-label; the `job` node records what it runs and why the path exists. Other cursors on that line are
-ordinary cursors.** A cursor can be moved onto any node, so where a cursor stands says nothing
-about what it is:
+**Proposed, 2026-12-10, reworked 2026-12-11 onto D39, pending John** (it replaces the wording
+proposed 2026-12-09, under which any other cursor on a job's line was a "copy" and was halted,
+and that of 2026-12-10, under which the job's cursor moved off its line ran nothing). **A job is
+the cursor carrying its label; what it runs is read from the `job` node on its reference walk.
+Other cursors, on that line or anywhere, are ordinary cursors.** A cursor can be moved onto any
+node, so where a cursor stands says nothing about what it is:
 
-- **The labelled cursor on its line** is answered by the hook and never reaches a model. Only
-  its step can end the job: write `job_done`, report, close.
+- **The labelled cursor** is answered by the hook and never reaches a model, wherever it
+  stands. Only its step can end the job: write `job_done`, report, close.
 - **A cursor without the label on a job's line** (a client's "branch here", `open(at)`, the
   user's own cursor moved there) is left alone by `Jobs`: a message is answered by its model, and
   nothing it does writes `job_done`, reports, or is listed by `jobs()`. This holds while the job
   runs and after it is over.
-- **The labelled cursor moved off its line** has nothing to run and is left alone too: there it
-  is answered by a model. `jobs()` still lists it ("moved off its line, unfinished") and
-  `cancel` still ends it, because both go by the label.
-- **The label moved** with `set_label` makes the cursor it lands on the job, if that cursor is on
-  the line: the call can then run a second time. The cursor that lost the label is ordinary from
-  then on: its running call finishes, reports nothing, and it stays open.
+- **The labelled cursor moved to another line** goes on working there: a message to it is
+  written where it stands and answered by the job (a bot's hook, D37; a one-shot job that has
+  made its call is halted, as it is on its line, which ends it). `jobs()` lists it and `cancel`
+  ends it, because both go by the label.
+- **The label moved** with `set_label` makes the cursor it lands on the job only with a
+  reference whose walk holds the `job` node: one without is halted, saying so. Given the `job`
+  node itself (no `job_called` after it), it makes the call, a second time; given the old
+  cursor's reference, it has made it. The cursor that lost the label is ordinary from then on: its
+  running call finishes, reports nothing, and it stays open.
+- **A step that ends where a moved cursor was put** (core runs one when a cursor is moved onto a
+  `Results` node) answers none of the job's calls; `post_step` reads only a last node that
+  answers the job's own call (`job<N>`) or a hook's, so it ends nothing.
 - **A bare step on the job's unanswered batch** by another cursor runs the call again. That is
   core's rule for any cursor standing on a batch with no results, on any line; `Jobs` takes no
   part, so that run ends nothing of the job's.
 
-Not decided here: a script's hooks (D37) are recorded on nodes and read from the walk, so a
-cursor on a bot's line runs the bot's hooks and a bot moved off its line leaves them behind. That
-is the same question, of the line against the cursor, one layer down. Both are pinned by tests as
-today's behaviour (`tests/behavior/test_jobs_identity.py`).
+A script's hooks (D37) follow the same rule (D39 §4): they are on the cursor's reference walk, so
+a cursor on a bot's line does not run the bot's hooks, and a bot that is moved keeps them
+(`tests/behavior/test_jobs_identity.py`).
 
 - **What a job starts reports past it.** A job's label is `job:P:N` for the cursor `P` it
   reports to, which is `reply_to` of the call that started it (`tau._parents`): the calling

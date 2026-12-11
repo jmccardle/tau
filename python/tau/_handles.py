@@ -27,6 +27,7 @@ from tau._core import (
 from tau._counts import Counting, RequestCount, Span
 from tau._events import Notice, NoticeLevel, notice_level
 from tau._markers import UndoMarker
+from tau._reopen import reopened
 from tau._values import DefinitionError, Kind, Model, kind_of
 
 Poke = Callable[[], None]
@@ -114,31 +115,6 @@ class OptionsReader(Protocol):
         """The options the user's config file itself sets for the extension, as JSON values;
         `ConfigError` if there is no file to read."""
         ...
-
-
-def reopened(
-    session: Session,
-    cursor: int,
-    open: Callable[[int], int],
-    set_label: Callable[[str, int], None],
-    set_reference: Callable[[int, int | None], None],
-) -> int:
-    """`reopen`, for whoever opens and labels as themselves: open a cursor at the closed
-    `cursor`'s last node, move each of its labels onto it, and give it the closed cursor's
-    reference (D39). `ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened."""
-    closed = dict(session.closed())
-    if cursor in session.cursors():
-        raise ValueError(f"cursor {cursor} is open")
-    if cursor not in closed:
-        raise NoSuchCursor(f"no cursor {cursor}")
-    new = open(closed[cursor])
-    for label, on in session.labels():
-        if on == cursor:
-            set_label(label, new)
-    reference = session.reference(cursor)
-    if reference is not None:
-        set_reference(new, reference)
-    return new
 
 
 async def _ask(  # noqa: PLR0913, PLR0917 - a question's whole description

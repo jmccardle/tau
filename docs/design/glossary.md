@@ -610,7 +610,8 @@ mean something else.
 ### reopen
 `Client.reopen(cursor)`, `TreeHandle.reopen(cursor)` -> the new cursor id · D17 · new
 
-`open(at=` the closed cursor's last node `)` plus moving each of its labels onto the new cursor.
+`open(at=` the closed cursor's last node `)` plus moving each of its labels onto the new cursor, and
+giving it the closed cursor's reference, if it had one (D39, proposed).
 Composed in the driver, not core. `ValueError` ("cursor 3 is open") if the cursor is open, `NoSuchCursor` if it was never
 opened. The new cursor is opened by the client, or by the handle's extension.
 
@@ -1509,7 +1510,8 @@ tool that has the name already, or two extensions adding it, is a `DefinitionErr
 D36 §2 · new · no type
 
 A cursor whose every sample an extension answers in `pre_sample` (a reply, or a tool batch), so
-no model is asked. Not a kind of cursor: the extension knows its own by a node on the walk.
+no model is asked. Not a kind of cursor: the extension knows its own by its label, and reads its
+program from the cursor's reference walk (proposed, D39 §4), never from where it stands.
 
 ### Jobs (extension), job, background
 `tau.Jobs` (`_jobs.py`), key `jobs`, tools `jobs`, `cancel`, `sleep`, `send`; the tool argument
@@ -1517,8 +1519,9 @@ no model is asked. Not a kind of cursor: the extension knows its own by a node o
 
 The built-in extension that runs a call in the **background**: a call made with `background`
 true answers at once with a **job**'s label, and runs on a programmed cursor of its own, whose
-one-step program is that call. The job is the cursor that carries the label (proposed, D36 §3):
-another cursor on its line is an ordinary cursor. What it answered is sent to the cursor that asked as a message
+one-step program is that call. The job is the cursor that carries the label, and what it runs is
+read from its reference walk (proposed, D36 §3, D39 §4): another cursor on its line is an ordinary
+cursor, and the job's cursor moved elsewhere goes on working. What it answered is sent to the cursor that asked as a message
 (`[job:P:N] tool finished:` and the text). A job whose call is `code` is a script running with
 no model call; `sleep` waits in it and `send` messages its parent while it goes on.
 
@@ -1529,14 +1532,19 @@ The cursor that started a cursor, read from its label `kind:P:N` (`agent:0:1`, `
 Nothing else records it. `send` with no `to` sends there, and a `code` script has it as the
 variable `parent` (`None` where no label names one). It may be closed. Not a node's parent.
 
-### job, job_done (nodes)
-`Custom` kinds `job` (`tau._jobs.JOB`) and `job_done` (`JOB_DONE`) · D36 §3 · new
+### job, job_called, job_done (nodes)
+`Custom` kinds `job` (`tau._jobs.JOB`), `job_called` (`JOB_CALLED`) and `job_done` (`JOB_DONE`) ·
+D36 §3, D39 §4 (proposed) · new
 
 A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
-`label`; it hangs under the session's prefix, `derived_from` the batch that asked, and the job's
-cursor is opened on it. It records what the job runs and why the line exists; it makes no cursor
-that walks it a job. A **`job_done`** node, hung beside it, holds the message that reported
-the job, or who cancelled it: a job is over when its `job` node has one.
+`label`; it hangs under the session's prefix, `derived_from` the batch that asked. It is the job's
+definition: the job's cursor is opened on it and refers to it (its reference), and `Jobs` reads
+it from the reference walk of the cursor that carries the label; standing on it makes no cursor a
+job. A **`job_called`** node (its data, the label) is appended under the job's reference when
+`Jobs` answers its first sample with the call, and the reference moves to it: a job whose
+reference walk has one after its `job` node has made its call, wherever its cursor stands. A
+**`job_done`** node, hung beside the `job` node, holds the message that reported the job, or who
+cancelled it: a job is over when its `job` node has one.
 
 ### ToolCaller, a call within
 `tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`; `tau._tool_caller`), injected by annotation
@@ -1617,20 +1625,25 @@ node: `text_of` (a slot's and a logged call's text too), `seen`, and `lineage` (
 and the walks it was made from, nearest first: the order code mode looks for a script's state).
 
 ### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node)
-`tau._code_hooks` (`CODE_HOOKS`, `hooks_on`, `hooks_body`, `new_messages`, `hook_source`);
-`CodeMode.pre_sample` · D37 · new
+`tau._code_hooks` (`CODE_HOOKS`, `HOOK_CALL`, `hooks_on`, `hooks_body`, `extend`, `new_messages`,
+`hook_source`); `CodeMode.pre_sample` · D37, D39 §4 (proposed) · new
 
 A function a script defined and installed with `pre_sample(f)`: when a sample is due on that
 cursor and input is new, `code` answers the sample with a call of `f(messages)`, so no model is
-asked. The names installed are a `Custom` node of kind `code_hooks` beside the reply that called
-the script; a cursor's hooks are the nearest one beside a node of its walk. `messages` is the
-input no reply has answered, as `walk()` gives nodes. Not a real hook: it runs as a tool call.
+asked. Each change is a `Custom` node of kind `code_hooks` appended under the cursor's reference,
+which moves to it (proposed, D39 §4); it holds a JSON list of `{name, source}`, each hook's name
+and the source of its `def`. A cursor's hooks are those of the last one on its reference walk, so
+they go where the cursor goes and no other cursor has them. Where the name is not defined where
+the cursor stands (script variables stay on the context walk), the call runs that source first.
+`messages` is the input no reply has answered, as `walk()` gives nodes. Not a real hook: it runs
+as a tool call.
 
 ### bot
 D37 §3 · new
 
 A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
-installed: it receives messages, may start jobs, and is over when its last hook is removed.
+installed (on its reference walk: a bot that is moved keeps it): it receives messages, may start
+jobs, and is over when its last hook is removed.
 
 ### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
 `tau._parents.reply_to`, `reads`, `CODE_READS`; `tau._code_mode.CAN_READ`, `RECEIVED` · D36 §3,
@@ -1638,8 +1651,10 @@ D37 §4 · new
 
 **`reply_to`** of a call is the cursor that what the call starts reports to, the `P` of its
 label: the calling cursor if it can read a message (it has a model, or it is a job whose script
-set **`job_can_read`**), else that cursor's parent. The variable's value is recorded when it
-changes as a `code_reads` node beside the reply. **`receive()`** in a script returns and removes
+set **`job_can_read`**), else that cursor's parent. Whether the cursor is a job and whether it
+reads are read from its labels and its reference walk (proposed, D39 §4). The variable's value is
+recorded when it changes as a `code_reads` node appended under the cursor's reference, which
+moves to it. **`receive()`** in a script returns and removes
 the messages pending on its cursor, logging each as a `code_received` node.
 
 ### sender (of a message), signed
@@ -2041,7 +2056,10 @@ prefix; a `Config` naming the model first when it differs), labelled by the **ag
 input, waited on with `rest`, and closed when it has answered; the result is `agent:P:N answered:`
 and its final reply text. `to="agent:P:N"` reopens that closed agent and sends it a follow-up. An
 ending other than `Done`, or a reply that asks for tools, is a `ToolError` naming the agent. Its
-cursor is offered the `tools` option's tools, or all but `agent`. Aborting the calling cursor
+cursor is offered the `tools` option's tools, or all but `agent`: the tools are the **`agent` node**
+(D39, proposed), a `Custom` node `{"tools": [...]}` that the agent cursor's reference names, read
+from the reference walk at each sample, so a restart keeps them and a cursor with no such node on
+its reference walk is not an agent. Aborting the calling cursor
 cancels the call, whose `finally` closes (and so aborts) the agent.
 
 ### Mcp (extension), MCP server, MCP tool name, McpServer, McpConfigError, mcp files
@@ -3959,7 +3977,7 @@ touches `Driver` or `Session`. Async calls that
 act as the client (`input` and `send`, each with optional `images` (D31, see *ImageInput*), `remove_item(cursor, item)` (D23 ruling 4: takes back an
 `Input` item this client added and the cursor has not delivered; `LookupError` once it has,
 `PermissionError` for another's; wakes nothing), `step`, `go_to`, `set_auto`, `abort`, `open`,
-`set_label(cursor, label)`, `remove_label`, `close_cursor`, `reopen`, each with the client's id as `by: Frontend(id)` where
+`set_label(cursor, label)`, `remove_label`, `set_reference(cursor, node | None)` (D39, proposed: a cursor's reference, which `CursorView.reference` shows; `NoSuchNode`, `CursorClosed`, `NoSuchCursor`), `close_cursor`, `reopen`, each with the client's id as `by: Frontend(id)` where
 the driver takes one; `go_to`, `abort` and `close_cursor` return nothing), `watch`, `answer`, `commands`, `run`
 (returns the command's result), `options`, `configure`, `complete` (see *command*, *options
 (extension)*, */config*, *complete*), `models` (see *models*), `parse_line` and `complete_line` (the command line, read and
@@ -4177,7 +4195,7 @@ ignores an `Appended` node it has already read). Events are compared by value; a
 holds schemas (dicts), so it is not hashable. What an extension shows (`cursor.show`) rides in the `CursorView`.
 
 ### CursorView
-`tau.CursorView(cursor, at, busy, auto, questions, items, ending, hook_error, model, shown)`
+`tau.CursorView(cursor, at, busy, auto, questions, items, ending, hook_error, model, shown, reference)`
 (`_events.py`) · D16 · new (the event D16 calls `CursorState`; that name is the read type of
 `Session.cursor`)
 
@@ -4191,7 +4209,8 @@ qualified name of the model the cursor's branch is on (the last one a `Config` o
 `at` names: what its next sample uses), read from the options' fold of that walk, so it costs
 nothing per event; `None` if no `Config` on the walk names one or one is unreadable (a sample
 fails with why; the view never raises). `shown` is what each extension shows on the cursor
-(see **show**), as `(extension, text)` pairs in extension-name order.
+(see **show**), as `(extension, text)` pairs in extension-name order. `reference` is the node the
+cursor's reference is set to, `None` if it has none (D39, proposed); a change of it is a new view.
 
 ### show
 `Cursor.show(text)`; `CursorView.shown`; `Hub.show` · Phase 5 stage D · new

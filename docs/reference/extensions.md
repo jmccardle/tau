@@ -350,8 +350,9 @@ def __init__(self) -> None
 async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
 ```
 
-Answer a sample on a cursor with hooks (`tau._code_hooks`): new input with a `code`
-call of them, and what that call answered with a reply of that text.
+Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its reference
+walk): new input with a `code` call of them, and what that call answered with a reply of
+that text.
 
 ### CodeMode.store
 
@@ -2159,9 +2160,27 @@ waiting on it sees the abort. `CursorClosed` if it is already closed. Async only
 def reopen(self, cursor: int) -> int
 ```
 
-Open a new cursor at the closed `cursor`'s last node and move each of its labels
-onto it, as this extension. Returns the new id. `ValueError` if `cursor` is open,
-`NoSuchCursor` if it was never opened.
+Open a new cursor at the closed `cursor`'s last node, move each of its labels onto
+it and give it the closed cursor's reference, as this extension. Returns the new id.
+`ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened.
+
+### TreeHandle.set_reference
+
+```python
+def set_reference(self, cursor: int, node: int | None) -> None
+```
+
+Set the reference of `cursor` to `node`, or clear it with `None` (D39): the node
+whose walk says what the cursor is, wherever it stands. `CursorClosed` for a closed
+cursor, `NoSuchNode` for a node that is not in the tree.
+
+### TreeHandle.reference_walk
+
+```python
+def reference_walk(self, cursor: int) -> list[Node]
+```
+
+The walk of the reference of `cursor`, root first; empty if it has none.
 
 ### TreeHandle.set_label
 

@@ -88,6 +88,7 @@ def events(values: list[object]) -> list[tau.Event]:
         HookFailure("e", "pre_step", "E: x"),
         "fake/m",
         (("e", "text"),),
+        7,
     )
     deltas = [
         TextDelta("a"),
@@ -97,7 +98,7 @@ def events(values: list[object]) -> list[tau.Event]:
         ToolProgress(2, "c", "out"),
         Retrying(1, 3, 2.0, "HTTP 529: overloaded"),
     ]
-    bare = CursorView(0, 1, True, False, (), (), None, None, None, ())
+    bare = CursorView(0, 1, True, False, (), (), None, None, None, (), None)
     return [
         view,
         bare,

@@ -242,6 +242,8 @@ async def test_the_errors_a_call_raises_are_the_tables_with_the_data_a_row_needs
         ("step", {"cursor": 99}, -32002),
         ("node", {"id": 99}, -32004),
         ("remove_label", {"label": "nope"}, -32005),
+        ("set_reference", {"cursor": 0, "node": 99}, -32004),
+        ("set_reference", {"cursor": 99, "node": None}, -32002),
         ("answer", {"question": 5, "value": None}, -32007),
         ("remove_item", {"cursor": 0, "item": 99}, -32007),
         ("nodes", {"start": -1, "limit": 1}, -32009),
@@ -271,6 +273,10 @@ async def test_a_remote_client_raises_the_class_the_code_names(tmp_path: Path) -
         await h.client.node(99)
     with pytest.raises(NoSuchLabel):
         await h.client.remove_label("nope")
+    with pytest.raises(NoSuchNode):
+        await h.client.set_reference(h.cursor, 99)
+    with pytest.raises(CursorClosed):
+        await h.client.set_reference(other, None)
     with pytest.raises(ValueError, match="start"):
         await h.client.nodes(-1, 1)
     with pytest.raises(UnknownCommand) as unknown:
@@ -298,6 +304,23 @@ async def test_a_response_arrives_after_the_events_its_call_caused(tmp_path: Pat
     cursor = heard[-1]["result"]
     views = [m["params"] for m in heard[:-1] if m["params"]["kind"] == "CursorView"]
     assert [v["cursor"] for v in views] == [cursor], "its view came first"
+    await ws.close()
+    await h.close()
+
+
+@scenario
+async def test_set_reference_takes_a_node_or_null_and_the_view_carries_it(tmp_path: Path) -> None:
+    h = await Harness.create(tmp_path)
+    ws = await dial(h)
+    await hello(ws)
+    for id, node in ((1, SYS), (2, None)):
+        await say(ws, id, "set_reference", cursor=h.cursor, node=node)
+        heard = [await hear(ws)]
+        while "id" not in heard[-1]:
+            heard.append(await hear(ws))
+        assert heard[-1]["result"] is None
+        views = [m["params"] for m in heard[:-1] if m["params"]["kind"] == "CursorView"]
+        assert [v["reference"] for v in views] == [node]
     await ws.close()
     await h.close()
 

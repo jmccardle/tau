@@ -46,7 +46,8 @@ def users(h: Harness) -> list[str]:
 
 
 class Planter:
-    """An extension whose tool hangs a `Custom` node of `kind` under the node of its own batch."""
+    """An extension whose tool hangs a `Custom` node of `kind` and makes it a cursor's reference
+    (D39): its own cursor's, or for a `job` node a new labelled cursor's."""
 
     name = "planter"
 
@@ -54,13 +55,17 @@ class Planter:
         self.kind, self.data = kind, data
         self.tools = (self.plant_node,)
 
-    def plant_node(self, node: NodeHandle) -> str:
-        """Hang a node, and open a cursor on it if it is a `job` node."""
+    async def plant_node(self, node: NodeHandle) -> str:
+        """Hang a node, and open a cursor on it if it is a `job` node. On the loop, not in a
+        thread, so the new cursor cannot step before its label, reference and message are set."""
         if self.kind != "job":
-            return str(node.append(node.id, Body.Custom(self.kind, self.data)))
+            planted = node.append(node.id, Body.Custom(self.kind, self.data))
+            node.set_reference(node.cursor_id, planted)
+            return str(planted)
         at = node.append(node.walk()[1].id, Body.Custom(self.kind, self.data))
         cursor = node.open(at)
         node.set_label("job:0:9", cursor)  # a cursor that is a job: any other is not read as one
+        node.set_reference(cursor, at)
         node.send(cursor, "run")
         return f"cursor {cursor}"
 
@@ -196,9 +201,18 @@ async def test_a_cancelled_job_reopened_takes_no_message(tmp_path: Path) -> None
     [
         ("job", "[]", "a job node's data is a JSON object"),
         ("job", '{"tool": "x"}', "a job node holds tool, args_raw, by and label"),
-        ("code_hooks", '{"a": 1}', "a code_hooks node's data is a JSON list of names"),
+        (
+            "code_hooks",
+            '{"a": 1}',
+            "a code_hooks node's data is a JSON list of hooks, each {name, source} as text",
+        ),
+        (
+            "code_hooks",
+            '["listen"]',
+            "a code_hooks node's data is a JSON list of hooks, each {name, source} as text",
+        ),
     ],
-    ids=["job-not-object", "job-missing-keys", "hooks-not-list"],
+    ids=["job-not-object", "job-missing-keys", "hooks-not-list", "hooks-names-only"],
 )
 @scenario
 async def test_a_malformed_node_of_the_extensions_kinds_fails_the_step_and_says_why(

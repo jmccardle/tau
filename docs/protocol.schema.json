@@ -352,7 +352,7 @@
       ]
     },
     "CursorView": {
-      "description": "One cursor as a client sees it, whole: where it is (`at`), whether a step is running\n(`busy`), `auto`-step, its open `questions` (oldest first), its pending `items` (an\n`ItemData.Input` says who wrote it: its `by`), and how its last step ended (`ending`) with the\n`hook_error` that ended it, if a cursor hook failed in\nit. Both are `None` from the start of a step until it ends, and after a reload. `model` is the\nqualified name of the model the cursor's branch is on (what its next sample uses), `None` if\nno `Config` on the branch names one or one is unreadable (a sample says which). `shown` is\nwhat each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in\nextension-name order; it is not in the log, so it is empty after a reload.",
+      "description": "One cursor as a client sees it, whole: where it is (`at`), whether a step is running\n(`busy`), `auto`-step, its open `questions` (oldest first), its pending `items` (an\n`ItemData.Input` says who wrote it: its `by`), and how its last step ended (`ending`) with the\n`hook_error` that ended it, if a cursor hook failed in\nit. Both are `None` from the start of a step until it ends, and after a reload. `model` is the\nqualified name of the model the cursor's branch is on (what its next sample uses), `None` if\nno `Config` on the branch names one or one is unreadable (a sample says which). `shown` is\nwhat each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in\nextension-name order; it is not in the log, so it is empty after a reload. `reference` is the\nnode the cursor's reference is set to, `None` if it has none (D39).",
       "type": "object",
       "properties": {
         "kind": {
@@ -429,6 +429,16 @@
             "minItems": 2,
             "maxItems": 2
           }
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -442,7 +452,8 @@
         "ending",
         "hook_error",
         "model",
-        "shown"
+        "shown",
+        "reference"
       ]
     },
     "End": {
@@ -1879,7 +1890,7 @@
       }
     },
     "reopen": {
-      "description": "Open a new cursor at the closed `cursor`'s last node, and move each of its labels\nonto it. Returns the new id. `ValueError` if `cursor` is open, `NoSuchCursor` if it was\nnever opened.",
+      "description": "Open a new cursor at the closed `cursor`'s last node, move each of its labels onto it,\nand give it the closed cursor's reference (D39). Returns the new id. `ValueError` if\n`cursor` is open, `NoSuchCursor` if it was never opened.",
       "type": "object",
       "properties": {
         "cursor": {
@@ -1993,6 +2004,35 @@
       "required": [
         "cursor",
         "label"
+      ],
+      "additionalProperties": false,
+      "x-result": {
+        "type": "null"
+      }
+    },
+    "set_reference": {
+      "description": "Set `cursor`'s reference to `node`, or clear it with `None` (D39). Moving the cursor\nnever changes it. `NoSuchCursor` if `cursor` was never opened, `CursorClosed` if it is\nclosed, `NoSuchNode` if `node` is not in the tree.",
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "node": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cursor",
+        "node"
       ],
       "additionalProperties": false,
       "x-result": {

@@ -108,9 +108,9 @@ labels stay; `reopen` restarts from them. `CursorClosed` if it is already closed
 async def reopen(self, cursor: int) -> int
 ```
 
-Open a new cursor at the closed `cursor`'s last node, and move each of its labels
-onto it. Returns the new id. `ValueError` if `cursor` is open, `NoSuchCursor` if it was
-never opened.
+Open a new cursor at the closed `cursor`'s last node, move each of its labels onto it,
+and give it the closed cursor's reference (D39). Returns the new id. `ValueError` if
+`cursor` is open, `NoSuchCursor` if it was never opened.
 
 ### Client.set_label
 
@@ -127,6 +127,16 @@ async def remove_label(self, label: str) -> None
 ```
 
 Remove `label`; `NoSuchLabel` if there is none.
+
+### Client.set_reference
+
+```python
+async def set_reference(self, cursor: int, node: int | None) -> None
+```
+
+Set `cursor`'s reference to `node`, or clear it with `None` (D39). Moving the cursor
+never changes it. `NoSuchCursor` if `cursor` was never opened, `CursorClosed` if it is
+closed, `NoSuchNode` if `node` is not in the tree.
 
 ### Client.watch
 

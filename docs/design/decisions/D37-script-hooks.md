@@ -21,16 +21,23 @@ machine.
 ### 1. `pre_sample(f)` and `unhook(f)` in a script
 
 `pre_sample(f)` installs `f`, a function a script defined with a top-level `def`; it returns `f`,
-so it is a decorator too. `unhook(f)` removes it. Each change writes a `Custom` node of kind
-`code_hooks` beside the reply that called the script, holding the names installed after it.
+so it is a decorator too. `unhook(f)` removes it. **Proposed, 2026-12-11 (D39 §4), pending
+John:** each change appends a `Custom` node of kind `code_hooks` under the cursor's reference
+(D39 §1) and moves the reference to it, holding each hook installed after it as its name and the
+source of its `def` (a JSON list of `{name, source}`). A cursor with no reference has the first
+hung under the end of its line's prefix, until D39 §2's unset `Config` is built.
 
 - The function is already kept: D35 §4 saves a top-level `def` as source and runs it again for
-  the next script. A hook is a name in that namespace.
-- **A cursor's hooks are the nearest `code_hooks` node in its own history**
-  (`tau._parents.nearest_beside`): its walk, then the walks its nodes were made from, so a
-  compacted or pruned line keeps them with no change to those extensions. Never past a `job`
-  node: a job started from a cursor with hooks has none until its own script installs one. Definitions do carry over (D36 §4), so an agent defines a handler once and
-  starts bots with it later: `code("pre_sample(triage); start()", background=true)`.
+  the next script. A hook is a name in that namespace. Script variables stay on the context walk
+  (D35 §4), so where a moved cursor stands the name may not be defined: the hook's call then
+  runs the source its definition holds first. Where the name is defined, that definition runs.
+- **A cursor's hooks are those of the last `code_hooks` node on its reference walk**, so they go
+  where the cursor goes: moved, compacted, pruned, resumed or reopened, it keeps them with no
+  change to those extensions. A cursor opened on a line where another installed hooks has none
+  (it has no reference). A job's reference walk starts at its `job` node, so a job started from a
+  cursor with hooks has none until its own script installs one. Definitions do carry over (D36
+  §4), so an agent defines a handler once and starts bots with it later:
+  `code("pre_sample(triage); start()", background=true)`.
 - The name is the hook point's own. A script's hook is not a real `pre_sample` hook, though: it
   cannot edit the draft or the tool list. It answers the sample or lets it go.
 
@@ -53,7 +60,9 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 ### 3. A bot: a job with a hook
 
 A job whose script installs a hook is a **bot**. `Jobs` keeps it: at the end of a step its
-cursor is not closed and nothing is sent while a `code_hooks` node on its walk names a hook.
+cursor is not closed and nothing is sent while a `code_hooks` node on its reference walk names a
+hook. A bot that is moved keeps working where it is put: a message to it is written there and its
+hook's reply lands there (D39's watcher).
 
 - A message to it starts a step, which its hook answers. A sample no hook answered is answered
   by `Jobs` with what the last call said, so a bot never asks a model.
@@ -76,8 +85,8 @@ labelled for its own cursor, so their results and their `send` come to it. It is
 call the script makes, so a script may turn it on for some of what it starts and off for the
 rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 
-- It is recorded as a `Custom` node of kind `code_reads` beside the reply, when it changes, and
-  read from the cursor's own history, as hooks are. It is not a kept variable and is not inherited: a
+- It is recorded as a `Custom` node of kind `code_reads` appended under the cursor's reference
+  when it changes, and read from its reference walk, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
   job starts with it false.
 - A variable, not an argument on every tool: the script is the only caller that needs it.
 

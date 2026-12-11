@@ -32,7 +32,7 @@ from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from tau._code_hooks import hook_source, hooks_body, hooks_on, new_messages
+from tau._code_hooks import HOOK_CALL, extend, hook_source, hooks_body, hooks_on, new_messages
 from tau._code_run import (
     Ran,
     Run,
@@ -120,8 +120,11 @@ class _Session:
         self._last = node.id
         self.printed: list[str] = []
         self.names: dict[str, object] = {}
-        self._hooks = list(hooks_on(node.tree, node.id))
-        self._reads = reads(node.tree, node.id)
+        self.script: Script | None = None
+        self.defined: dict[str, tuple[str, object]] = {}
+        definition = node.reference_walk(node.cursor_id)
+        self._hooks = list(hooks_on(definition))
+        self._reads = reads(definition)
         self._early: list[dict[str, object]] = []
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
@@ -140,7 +143,7 @@ class _Session:
         wanted = self.names.get(CAN_READ) is True
         if wanted != self._reads:
             self._reads = wanted
-            self._node.append(self._node.id, Body.Custom(CODE_READS, json.dumps(wanted)))
+            extend(self._node, self._node.cursor_id, Body.Custom(CODE_READS, json.dumps(wanted)))
 
     def receive(self) -> list[dict[str, object]]:
         """The messages sent to this cursor that it has not taken yet, oldest first, each a
@@ -213,21 +216,25 @@ class _Session:
 
         return self._on_loop(walked())
 
-    def _named(self, hook: object) -> str:
+    def _named(self, hook: object) -> tuple[str, str]:
+        """The name of `hook` and the source of the `def` that made it."""
         name = getattr(hook, "__name__", None)
-        if not isinstance(hook, types.FunctionType) or self.names.get(name or "") is not hook:
-            raise TypeError(
-                "a hook is a function this script or an earlier one defined with def, "
-                "at the top level"
-            )
-        return hook.__name__
+        if isinstance(hook, types.FunctionType) and self.names.get(name or "") is hook:
+            if self.script is not None:
+                _define(self.script, self.names, self.defined)
+            found = self.defined.get(hook.__name__)
+            if found is not None and found[1] is hook:
+                return hook.__name__, found[0]
+        raise TypeError(
+            "a hook is a function this script or an earlier one defined with def, at the top level"
+        )
 
-    def _installed(self, names: list[str]) -> None:
+    def _installed(self, hooks: list[tuple[str, str]]) -> None:
         async def written() -> None:
-            self._node.append(self._node.id, hooks_body(names))
+            extend(self._node, self._node.cursor_id, hooks_body(hooks))
 
         self._on_loop(written())
-        self._hooks = names
+        self._hooks = hooks
 
     def pre_sample(self, hook: Any) -> Any:
         """Install `hook(messages)` on this cursor: from now on, when new messages arrive, it
@@ -236,21 +243,20 @@ class _Session:
         model, returning None lets the model answer. Returns `hook`, so it is a decorator too.
         `unhook(hook)` removes it. In a background script it makes the job a bot: it stays,
         handling what is sent to it, until its last hook is removed."""
-        name = self._named(hook)
-        if name not in self._hooks:
-            self._installed([*self._hooks, name])
+        name, source = self._named(hook)
+        if (name, source) not in self._hooks:
+            self._installed([*(h for h in self._hooks if h[0] != name), (name, source)])
         self.names[CAN_READ] = True
         return hook
 
     def unhook(self, hook: Any) -> None:
         """Remove a hook `pre_sample` installed. A background job with none left is over when
         this script returns: what the script returns is its result."""
-        name = self._named(hook)
-        if name not in self._hooks:
-            raise ValueError(
-                f"{name} is not a hook (installed: {', '.join(self._hooks) or 'none'})"
-            )
-        self._installed([n for n in self._hooks if n != name])
+        name, _ = self._named(hook)
+        if all(h[0] != name for h in self._hooks):
+            installed = ", ".join(h[0] for h in self._hooks) or "none"
+            raise ValueError(f"{name} is not a hook (installed: {installed})")
+        self._installed([h for h in self._hooks if h[0] != name])
 
     def read(self, id: int) -> str:
         async def text() -> str:
@@ -381,14 +387,18 @@ class CodeMode:
         self._turns: dict[int, tuple[asyncio.Lock, int]] = {}
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
-        """Answer a sample on a cursor with hooks (`tau._code_hooks`): new input with a `code`
-        call of them, and what that call answered with a reply of that text."""
+        """Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its reference
+        walk): new input with a `code` call of them, and what that call answered with a reply of
+        that text."""
         walk = cursor.walk()
         last = walk[-1]
-        hooks = hooks_on(cursor.tree, last.id)
+        hooks = hooks_on(cursor.reference_walk(cursor.id))
         own = Author.Extension(self.name)
         if hooks and new_messages(walk):
-            call = Part.Call(f"hook{last.id}", "code", json.dumps({"source": hook_source(hooks)}))
+            here = latest(cursor.tree, last.id)
+            defined = {name for name, _ in here.definitions} if here is not None else set[str]()
+            source = hook_source(hooks, defined)
+            call = Part.Call(f"{HOOK_CALL}{last.id}", "code", json.dumps({"source": source}))
             subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
         elif isinstance(last.body, Body.Results) and walk[-2].by == own:
             outcome = last.body.outcomes[0][1]
@@ -449,10 +459,11 @@ class CodeMode:
         given = session.namespace()
         namespace = dict(given)
         session.names = namespace
-        defined: dict[str, tuple[str, object]] = {}
+        defined = session.defined
+        session.script = script
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, defined)
-        namespace[CAN_READ] = reads(node.tree, node.id)
+        namespace[CAN_READ] = reads(node.reference_walk(node.cursor_id))
         _WITHIN.set(True)  # the thread, and each call it makes, start from this context
         try:
             ran = await asyncio.to_thread(run.execute, script, namespace)

@@ -73,6 +73,7 @@ class CursorSeen:
     labels: tuple[str, ...]
     auto: bool
     busy: bool
+    reference: int | None
 
 
 @dataclass(frozen=True)
@@ -450,6 +451,7 @@ class Harness:
             labels=tuple(state.labels),
             auto=state.auto,
             busy=state.busy,
+            reference=state.reference,
         )
 
     def snapshot(self) -> Snapshot:

@@ -1,6 +1,7 @@
-"""A cursor's hooks are read from an index of the `code_hooks` nodes (TAU-l,
-`tau._parents.nearest_beside`): the answer must be the one the cursor's own history gives after
-a move to another node, a fork, an undo, a prune and a resume."""
+"""Where a cursor's script hooks are found (D37 section 1, D39 sections 1 and 4; proposed): on its
+reference walk, so they go where the cursor goes and no other cursor has them. Each is seen by
+what answers a message: the hook (no model asked) or the model. A hook's function may not be
+defined where the cursor now stands; the hook then runs from the source its definition holds."""
 
 import json
 from pathlib import Path
@@ -8,8 +9,7 @@ from pathlib import Path
 from fakes import FakeProvider, FakeTool, Reply
 from harness import Harness, say, scenario
 
-from tau import Body, CodeMode, Jobs, Part, Prune, Stop
-from tau._code_hooks import hooks_on
+from tau import Author, Body, CodeMode, Jobs, Part, Prune, Stop
 
 
 def script(source: str, id: str = "c1") -> Reply:
@@ -25,17 +25,12 @@ pre_sample({name})
 """
 
 
-def replies(h: Harness) -> list[str]:
-    found = (b for b in h.bodies() if isinstance(b, Body.Assistant))
-    return [
-        "".join(p.text for p in b.parts if isinstance(p, Part.Text))
-        for b in found
-        if b.stop != Stop.Tools
-    ]
-
-
-def hooks(h: Harness) -> tuple[str, ...]:
-    return hooks_on(h.session.tree, h.session.cursor(h.cursor).at)
+def answer(h: Harness, cursor: int | None = None) -> tuple[str, str]:
+    """Who wrote the reply the cursor is on (`hook` or `model`), and its text."""
+    node = h.session.tree.node(h.session.cursor(h.cursor if cursor is None else cursor).at)
+    assert isinstance(node.body, Body.Assistant), node.body
+    text = "".join(p.text for p in node.body.parts if isinstance(p, Part.Text))
+    return ("model" if node.by == Author.Provider() else "hook"), text
 
 
 async def made(tmp_path: Path, *replies_: Reply, tools: list[FakeTool] | None = None) -> Harness:
@@ -45,62 +40,97 @@ async def made(tmp_path: Path, *replies_: Reply, tools: list[FakeTool] | None = 
     )
 
 
+async def said(h: Harness, text: str, cursor: int | None = None) -> tuple[str, str]:
+    await h.send(text, cursor=cursor)
+    await h.settle()
+    return answer(h, cursor)
+
+
 @scenario
-async def test_no_hook_until_a_script_installs_one_and_the_next_step_sees_it(
+async def test_no_hook_until_a_script_installs_one_and_the_next_message_runs_it(
     tmp_path: Path,
 ) -> None:
-    h = await made(tmp_path, script(hook("greet", "pong")), say("installed"), say("model"))
-    await h.send("go")
-    await h.settle()
-    assert hooks(h) == ("greet",), "asked before and after the node was written: not a stale None"
+    h = await made(tmp_path, say("the model"), script(hook("greet", "pong")), say("installed"))
+    assert await said(h, "hi") == ("model", "the model")
+    assert await said(h, "install") == ("model", "installed")
+    assert await said(h, "ping") == ("hook", "pong")
     await h.close()
 
 
 @scenario
-async def test_an_undo_before_the_hook_has_none_and_a_move_back_has_it_again(
-    tmp_path: Path,
-) -> None:
-    h = await made(tmp_path, script(hook("greet", "pong")), say("installed"), say("the model"))
+async def test_a_cursor_moved_back_before_the_install_keeps_its_hook(tmp_path: Path) -> None:
+    """Moving is inert. Before the install the hook's function is not defined (no script ran
+    there), so the hook runs from the source its definition holds."""
+    h = await made(tmp_path, script(hook("greet", "pong")), say("installed"))
     before = h.session.cursor(h.cursor).at
-    assert hooks(h) == ()
     await h.send("go")
     await h.settle()
     tip = h.session.cursor(h.cursor).at
-    assert hooks(h) == ("greet",)
     await h.go_to(before)
-    assert hooks(h) == (), "before the install: the hook node is on no walk of this cursor"
-    await h.send("ping")
-    await h.settle()
-    assert replies(h)[-1] == "the model", "no hook there: the model answers"
+    assert await said(h, "ping") == ("hook", "pong")
     await h.go_to(tip)
-    assert hooks(h) == ("greet",)
-    await h.send("ping")
-    await h.settle()
-    assert replies(h)[-1] == "pong"
+    assert await said(h, "ping") == ("hook", "pong")
     await h.close()
 
 
 @scenario
-async def test_a_fork_installs_its_own_hooks_and_the_other_branch_keeps_its_own(
-    tmp_path: Path,
-) -> None:
-    h = await made(
-        tmp_path,
-        script(hook("first", "one")),
-        say("installed"),
-        script(hook("second", "two")),
-        say("installed again"),
+async def test_a_cursor_opened_where_another_installed_a_hook_has_none(tmp_path: Path) -> None:
+    h = await made(tmp_path, script(hook("greet", "pong")), say("installed"), say("the model"))
+    await h.send("go")
+    await h.settle()
+    other = await h.client.open(h.session.cursor(h.cursor).at)
+    assert await said(h, "ping", other) == ("model", "the model")
+    assert await said(h, "ping") == ("hook", "pong"), "the cursor that installed it still has it"
+    await h.close()
+
+
+@scenario
+async def test_hooks_installed_in_two_places_are_both_the_cursors(tmp_path: Path) -> None:
+    """A second install, after a move back to the start of the line, adds to the hooks the cursor
+    has (the definition grows by appending); it does not replace them with the line's."""
+    first = "def first(messages):\n    seen.append('first')\n\nseen = []\npre_sample(first)\n"
+    second = (
+        "def second(messages):\n    return 'two, after ' + ', '.join(seen)\n\n"
+        "seen = []\npre_sample(second)\n"
     )
+    h = await made(tmp_path, script(first), say("one"), script(second, "c2"), say("two"))
     await h.send("go")
     await h.settle()
     tip = h.session.cursor(h.cursor).at
-    await h.go_to(h.session.tree.walk(tip)[1].id)  # back to the first node of the line
-    assert hooks(h) == ()
+    await h.go_to(h.session.tree.walk(tip)[1].id)
     await h.send("go again")
     await h.settle()
-    assert hooks(h) == ("second",)
-    await h.go_to(tip)
-    assert hooks(h) == ("first",), "the other branch's hook is not this one's"
+    assert await said(h, "ping") == ("hook", "two, after first")
+    await h.close()
+
+
+GREETER = """
+def greet(messages):
+    if "ping" in messages[-1]["text"]:
+        return "pong"
+
+pre_sample(greet)
+"""
+
+
+@scenario
+async def test_unhook_on_a_moved_cursor_removes_the_hook_it_carries(tmp_path: Path) -> None:
+    """Moved back before the install, the cursor's hook still runs (and so defines `greet`
+    there); a script there can then remove it, and the model answers from then on."""
+    h = await made(
+        tmp_path,
+        script(GREETER),
+        say("installed"),
+        script("unhook(greet)", "c2"),
+        say("removed"),
+        say("the model"),
+    )
+    before = h.session.cursor(h.cursor).at
+    await h.send("go")
+    await h.settle()
+    await h.go_to(before)
+    assert await said(h, "remove your hook") == ("model", "removed")
+    assert await said(h, "ping") == ("model", "the model")
     await h.close()
 
 
@@ -127,19 +157,41 @@ async def test_a_hook_is_still_found_after_a_prune_and_after_a_resume(tmp_path: 
     for text in ("task one", "task two", "task three"):
         await h.send(text)
         await h.settle()
-    assert hooks(h) == ("greet",)
     pruned_from = h.session.cursor(h.cursor).at
     await h.run("prune")
     await h.settle()
     assert h.session.cursor(h.cursor).at != pruned_from
-    assert hooks(h) == ("greet",), "kept by `derived_from`/`copied_from`, read from the index"
+    assert await said(h, "ping") == ("hook", "pong"), "the reference did not move with the cursor"
     await h.close()
 
     resumed = await Harness.load(
         tmp_path, provider=FakeProvider([say("never asked")]), extensions=[CodeMode(), Jobs()]
     )
-    assert hooks(resumed) == ("greet",), "a new tree, indexed from what the store holds"
-    await resumed.send("ping")
-    await resumed.settle()
-    assert replies(resumed)[-1] == "pong"
+    assert await said(resumed, "ping") == ("hook", "pong"), "the reference is saved"
     await resumed.close()
+
+
+@scenario
+async def test_a_hook_runs_the_function_defined_where_the_cursor_stands(tmp_path: Path) -> None:
+    """Where the cursor stands defines the hook's name (a script there did), that definition is
+    the one run: the source the hook carries is only for where the name is not defined (D39
+    section 4, "run again where the function is not found")."""
+    h = await made(
+        tmp_path,
+        script(hook("greet", "pong")),
+        say("installed"),
+        say("on the other cursor"),
+        script("def greet(messages):\n    return 'the line here'\n", "c2"),
+        say("defined"),
+    )
+    await h.send("go")
+    await h.settle()
+    start = h.session.tree.walk(h.session.cursor(h.cursor).at)[1].id
+    other = await h.client.open(start)
+    await h.send("hello", cursor=other)
+    await h.settle()
+    await h.send("define greet", cursor=other)
+    await h.settle()
+    await h.go_to(h.session.cursor(other).at)
+    assert await said(h, "ping") == ("hook", "the line here")
+    await h.close()

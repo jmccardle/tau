@@ -306,6 +306,136 @@ async def test_an_agent_cannot_be_offered_agent(tmp_path: Path) -> None:
     await h.close()
 
 
+# An agent's tools are a node on its cursor's reference walk (D39), so a restart keeps them
+
+
+def asks_for(name: str) -> Reply:
+    return Reply([Part.Call("s", name, "{}")], Stop.Tools)
+
+
+async def cut_off(tmp_path: Path) -> tuple[Harness, FakeTool, int]:
+    """A parent whose agent is waiting in `slow`, when the process dies: a restarted session,
+    the tool (its gate still shut), and the agent's cursor, open and at rest."""
+    slow = FakeTool("slow", "slow done", gate=Gate())
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([delegating(agent("a", "t")), asks_for("slow"), say("resumed")]),
+        extensions=[Agents()],
+        tools=[slow, FakeTool("ta", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["slow"]}}),
+    )
+    await h.send("go")
+    await h.until(lambda: len(slow.calls) == 1)
+    child = h.session.label("agent:0:1")
+    await h.crash()
+    await h.settle()
+    assert child in h.session.cursors()
+    assert not h.session.cursor(child).busy
+    return h, slow, child
+
+
+@scenario
+async def test_an_agent_a_restart_cut_off_is_still_offered_only_its_tools(tmp_path: Path) -> None:
+    h, slow, child = await cut_off(tmp_path)
+    assert slow.gate is not None
+    slow.gate.release()
+    await h.step(child)
+    await h.settle()
+    assert h.provider.requests[-1].tool_names == ["slow"], "not `ta`, and never `agent`"
+    await h.close()
+
+
+@scenario
+async def test_an_agent_moved_elsewhere_is_still_offered_its_tools(tmp_path: Path) -> None:
+    h, slow, child = await cut_off(tmp_path)
+    assert slow.gate is not None
+    slow.gate.release()
+    task = next(n.id for n in h.nodes() if isinstance(n.body, Body.User) and n.body.text == "t")
+    await h.go_to(task, cursor=child)  # the move wakes it
+    await h.settle()
+    assert h.provider.requests[-1].tool_names == ["slow"]
+    await h.close()
+
+
+@scenario
+async def test_to_after_a_restart_still_works_and_offers_the_right_tools(tmp_path: Path) -> None:
+    script = [
+        delegating(agent("a", "read the file")),
+        say("it says hi"),
+        say("first is done"),
+        delegating(agent("b", "and the next one?", to="agent:0:1")),
+        say("it says bye"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r"), FakeTool("tb", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["tb"]}}),
+    )
+    await h.crash()
+    await h.settle()
+    await h.send("more")
+    await h.settle()
+    assert outcomes(h) == [Outcome.Ok("agent:0:1 answered:\nit says bye")]
+    assert h.provider.requests[1].tool_names == ["tb"]
+    assert h.provider.requests[4].tool_names == ["tb"]
+    await h.close()
+
+
+@scenario
+async def test_to_offers_the_tools_option_as_it_is_now_and_the_reference_follows(
+    tmp_path: Path,
+) -> None:
+    script = [
+        delegating(agent("a", "one")),
+        say("r1"),
+        say("first is done"),
+        delegating(agent("b", "two", to="agent:0:1")),
+        say("r2"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r"), FakeTool("tb", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["ta"]}}),
+    )
+    await h.configure("agents", {"tools": ["tb"]})
+    await h.send("more")
+    await h.settle()
+    assert h.provider.requests[1].tool_names == ["ta"]
+    assert h.provider.requests[4].tool_names == ["tb"]
+    await h.close()
+
+
+@scenario
+async def test_another_cursor_on_an_agents_line_is_not_an_agent(tmp_path: Path) -> None:
+    gate = Gate()
+    script = [
+        delegating(agent("a", "t")),
+        Reply([Part.Text("r")], gate=gate),
+        say("x"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["ta"]}}),
+        gates=[gate],
+    )
+    child = h.session.label("agent:0:1")
+    other = await h.client.open(h.session.cursor(child).at)
+    await h.send("hello", cursor=other)
+    await h.until(lambda: len(h.provider.requests) == 3)
+    assert h.provider.requests[1].tool_names == ["ta"], "the agent"
+    assert h.provider.requests[2].tool_names == ["ta", "agent"], "the other cursor: every tool"
+    gate.release()
+    await h.settle()
+    await h.close()
+
+
 def two_models() -> ModelCatalog:
     return read_models(
         cli={

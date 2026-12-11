@@ -536,7 +536,7 @@ mod screen_tests {
             &mut model,
             json!({"kind": "CursorView", "cursor": 0, "at": 2, "busy": false, "auto": false,
                    "questions": [], "items": [], "ending": "Done", "hook_error": null,
-                   "model": "m", "shown": []}),
+                   "model": "m", "reference": null, "shown": []}),
         );
         hear(&mut model, json!({"kind": "Labels", "labels": []}));
         let text = (0..words)
@@ -616,7 +616,7 @@ mod screen_tests {
             &mut model,
             json!({"kind": "CursorView", "cursor": 0, "at": 2, "busy": false, "auto": false,
                    "questions": [], "items": [], "ending": "Done", "hook_error": null,
-                   "model": "m", "shown": [["plan", "plan mode on"], ["usage", "12 tokens"]]}),
+                   "model": "m", "reference": null, "shown": [["plan", "plan mode on"], ["usage", "12 tokens"]]}),
         );
         let lines = drawn(&model, (50, 8), 0);
         assert!(lines[5].starts_with("idle | cursor 0 | m"), "{lines:?}");
@@ -631,7 +631,7 @@ mod screen_tests {
             &mut model,
             json!({"kind": "CursorView", "cursor": 0, "at": 2, "busy": false, "auto": false,
                    "questions": [], "items": [], "ending": "Done", "hook_error": null,
-                   "model": "m", "shown": [["plan", "step 1\nstep 2"]]}),
+                   "model": "m", "reference": null, "shown": [["plan", "step 1\nstep 2"]]}),
         );
         let lines = drawn(&model, (50, 8), 0);
         assert!(lines[5].starts_with("idle | cursor 0 | m"), "{lines:?}");
