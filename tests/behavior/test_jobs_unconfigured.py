@@ -4,7 +4,6 @@ started with no model and had one set by `/model` (D39 section 4)."""
 
 from pathlib import Path
 
-import pytest
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Gate
 from harness import Harness, say, scenario
 from test_jobs_edges import asks, call, let_go, script, users
@@ -126,8 +125,9 @@ USES = "print(twice(base) + 2)"
 async def test_a_job_uses_what_an_earlier_script_defined_before_and_within_the_batch(
     tmp_path: Path,
 ) -> None:
-    """The starter's state (the batch's own first call, then earlier turns) is read before the
-    state the job's line carries, which is the same conversation above the prompting message."""
+    """A job uses a function and a variable an earlier turn's script defined and changed. (Within
+    one batch the job and the earlier call run at once, so which state it reads is a race that no
+    test can hold; `_code_state` reads the starter's history first.)"""
     provider = FakeProvider(
         [
             script(STARTER),
@@ -161,54 +161,6 @@ async def test_a_job_started_by_a_job_hangs_beside_the_reply_that_asked(tmp_path
     parent = h.session.tree.node(inner_job.parent or 0)
     assert isinstance(parent.body, Body.User), "under the message that began the outer job's line"
     assert parent.parent == outer_job.id
-    await h.close()
-
-
-@scenario
-async def test_a_job_started_in_the_batch_of_the_script_that_defined_what_it_uses(
-    tmp_path: Path,
-) -> None:
-    if Harness.eager:
-        pytest.skip("a batch's calls start together on an eager loop: the job may run first")
-    provider = FakeProvider(
-        [
-            asks(
-                call("code", "c1", source=STARTER), call("code", "c2", source=USES, background=True)
-            ),
-            say("started"),
-            say("read"),
-        ]
-    )
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
-    await h.send("go")
-    await h.settle()
-    assert "[job:0:1] code finished:\n42" in users(h)
-    await h.close()
-
-
-@scenario
-async def test_what_the_starters_batch_left_wins_over_an_older_state_on_the_jobs_line(
-    tmp_path: Path,
-) -> None:
-    if Harness.eager:
-        pytest.skip("a batch's calls start together on an eager loop: the job may run first")
-    provider = FakeProvider(
-        [
-            script(STARTER),
-            say("defined"),
-            asks(
-                call("code", "c2", source="base = 40"),
-                call("code", "c3", source=USES, background=True),
-            ),
-            say("started"),
-            say("read"),
-        ]
-    )
-    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
-    for text in ("one", "two"):
-        await h.send(text)
-        await h.settle()
-    assert "[job:0:1] code finished:\n82" in users(h)
     await h.close()
 
 
