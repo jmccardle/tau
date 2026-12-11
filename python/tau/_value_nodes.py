@@ -1,0 +1,72 @@
+"""A value is written once under a node (D39 section 1, "Settings are values").
+
+A `Config` node, an unset one, and a `Custom` node an extension says is a value hold a setting
+and not an event: writing one under a node that already has an equal child writes nothing and
+gives that child. `value_child` is that for a tree handle, `stand_on_value` for a hook's own
+cursor.
+
+Equal: the same kind of body. `Config`: the same settings as parsed JSON, so key order and
+whitespace do not matter, and an unset one equals only an unset one. `Custom`: the same `kind`
+and data that is equal as parsed JSON when both parse, else the same text. Text that does not
+parse is equal only to the same text, in both.
+"""
+
+import json
+
+from tau._core import Body
+from tau._handles import Cursor, TreeHandle
+
+
+def _json(text: str) -> tuple[bool, object]:
+    try:
+        return True, json.loads(text)
+    except ValueError:
+        return False, None
+
+
+def same_text(a: str, b: str) -> bool:
+    """Whether `a` and `b` are equal as parsed JSON, or as text when either does not parse."""
+    (a_ok, a_value), (b_ok, b_value) = _json(a), _json(b)
+    return a_value == b_value if a_ok and b_ok else a == b
+
+
+def same_value(a: Body, b: Body) -> bool:
+    """Whether the bodies `a` and `b` are equal values (the module docstring). `TypeError` if
+    either is neither a `Config` nor a `Custom`."""
+    for body in (a, b):
+        if not isinstance(body, Body.Config | Body.Custom):
+            raise TypeError(f"a value node is a Config or a Custom, not {type(body).__name__}")
+    match a, b:
+        case Body.Config(), Body.Config():
+            x, y = a.config.data, b.config.data
+            if x is None or y is None:
+                return x is None and y is None
+            return same_text(x, y)
+        case Body.Custom(), Body.Custom():
+            return a.kind == b.kind and same_text(a.data, b.data)
+        case _:
+            return False
+
+
+def value_child(handle: TreeHandle, parent: int, body: Body) -> int:
+    """The first child of `parent` whose body is equal to `body`; if there is none, `body`
+    appended under `parent` (as `TreeHandle.append` does: no cursor moves). Returns its id.
+    `NoSuchNode` for a `parent` that is not a node, `TypeError` for a body that is no value."""
+    tree = handle.tree
+    for child in tree.children(parent):
+        if same_value(tree.node(child).body, body):
+            return child
+    return handle.append(parent, body)
+
+
+def stand_on_value(cursor: Cursor, body: Body) -> int:
+    """Stand `cursor` on a child of its node whose body is equal to `body`: move onto it if there
+    is one, else `Cursor.write` `body` (append and move in one record). Returns the id of the
+    node it stands on."""
+    tree = cursor.tree
+    here = cursor.cursor(cursor.id).at
+    for child in tree.children(here):
+        if same_value(tree.node(child).body, body):
+            cursor.move(child)
+            return child
+    return cursor.write(body)

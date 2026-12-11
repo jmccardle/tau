@@ -490,6 +490,17 @@ opened. A replayed record naming a closed or unopened cursor, or a missing node,
 program, hooks, tools, config) for an extension that reads it, never sent to a model. Core
 stores the reference and reads nothing from it yet.
 
+### value node
+`tau._value_nodes` (`value_child`, `stand_on_value`, `same_value`) · D39 §1 · new · proposed
+
+A node that holds a setting, not an event: a `Config` (an unset one too) or a `Custom` node an
+extension says is a value. Writing one under a node that already has an **equal** child writes
+nothing and gives that child. Equal: the same kind of body; for a `Config`, the same settings as
+parsed JSON (key order and whitespace do not matter), and an unset `Config` equals only an unset
+one; for a `Custom`, the same `kind` and data equal as parsed JSON when both parse, else as text.
+A message, a `job` node and a reply are events and are never values. Private to τ: an extension
+gets the operation through a command that uses it (`/cursor_model`, `/model`).
+
 ### machine
 *spike* `machine::Machine` · new
 
