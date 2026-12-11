@@ -5,9 +5,11 @@ on the experiment branch `exp/TAU-q-cursor-reference` and is not merged. Stage t
 built there too, also proposed and pending John: section 2 (an unset `Config`, a new session's
 root, τ starting with no model) and core's part of section 3 (a sample where the nearest `Config`
 is unset fails, naming it). A cursor's own config (section 3's steps 1 to 4), `/cursor_model` and
-`/model`'s steps are built there too, proposed. Also built there, proposed and pending John: the first definitions' unset `Config`
-and definitions written as values (section 1), and a hook's state (section 4's script bullets;
-D37 §1 and §2 say how). A job's unset `Config` hangs under its `job` node, not where its caller
+`/model`'s steps are built there too, proposed. Also built there, proposed and pending John: the
+unset `Config` that starts a configuration branch, and values written once (section 1), events
+above the unset and values below it (section 1, "A reference walk in two parts"), `/cursor_model
+none` clearing only the model (section 3), and a hook's state (section 4's script bullets; D37 §1
+and §2 say how). A job's unset `Config` hangs under its `job` node, not where its caller
 stood (section 4, "A job's line stays configured"). The hook points are not built.
 It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
 the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
@@ -53,28 +55,66 @@ and never the reference.
 
 - Core saves it as a record of its own (as a move and a label are saved) and replays it. A node
   is never removed, so a reference always names a node. Setting it to none is allowed.
-- A reference walk is read differently from a context walk: it is never sent to a model. Its
-  messages mean nothing; its `Custom` and `Config` nodes are the content.
-- It composes by appending. An extension that wants to add to a cursor's definition appends a
-  node under the cursor's reference and points the reference at the new node. For a cursor with
-  none, it first appends an unset `Config` (section 2) at the cursor's place of creation, so the
-  new definition names no config of its own and the tree shows where it began. That place is
-  where its creator stood: the cursor of the client, tool or agent that opened it. Where there
-  is no such cursor, it is the root. Later nodes are
-  read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
+- A reference walk is read differently from the walk of `at` (the line a model reads): it is
+  never sent to a model.
+- **A reference walk in two parts** (John, 2026-12-11; proposed, pending his review of this
+  text). The nodes **above** the unset `Config` nearest the reference are ordinary line nodes:
+  events. The nodes **below** it are the cursor's values. That lower part is the cursor's
+  **configuration branch**: its hooks, its tools, its settings and whether its script reads are
+  read from it and from nothing else, and core's config merge already starts again at every
+  unset node. The session's root is an unset `Config` too, but it starts no configuration branch:
+  it is told apart by having no parent (node 0, or a detached root). So a reference on a plain
+  line node (no unset `Config` below the root on its walk) has no values, and neither has one in
+  a session written before the root was unset, whose lines hold no unset `Config` at all.
+  `Jobs` finds a cursor's `job` node, an event, anywhere on the reference walk, by the label the
+  cursor carries. Nothing appends an unset `Config` in the middle of a configuration branch,
+  since that would cut off what is above it (section 3: `/cursor_model none`).
+
+  A job whose script installs a hook, as built:
+
+  ```
+  0 Config(unset)  root                          (no parent: starts no configuration branch)
+  └ 1 Config{model:X}
+    └ 2 System
+      └ 3 User "watch the build"
+        ├ 4 Assistant: code(..., background)
+        │ └ 5 Results … └ 6 Assistant …        ← the caller's line
+        └ 7 job job:0:1                          ← an event; records the state its script starts from
+          ├ 8 Config(unset)                      ← the job's configuration branch starts here
+          │ └ 10 job_called                      ← a mark of one event, not a value
+          │   └ 11 code_reads true
+          │     └ 12 code_hooks […]              ← the job cursor's reference
+          └ 9 User "run code in the background for cursor 0"
+            └ …                                  ← the job's line: its cursor's `at` goes on here
+  ```
+
+  The job cursor's reference walk is 0, 1, 2, 3, 7, 8, 10, 11, 12: nodes 0 to 7 are events, and
+  10 to 12 are its configuration branch. (The node numbers show the order things are written; a
+  real session interleaves others.)
+- It composes by appending. An extension that wants to add to a cursor's configuration branch
+  appends a node under the cursor's reference and points the reference at the new node. For a
+  cursor with no configuration branch (no reference, or a reference on a plain line), it first
+  appends an unset `Config` (section 2) at the cursor's **place of creation**, so the branch
+  names no config of its own and the tree shows where it began. The place of creation is where
+  its creator stood: the cursor of the client, tool or agent that opened it (its first move);
+  where there is no such cursor, it is the root of the line the cursor is on. A value is never
+  hung under a line node, where it would be read as an event. Later nodes are read first, as a
+  later `Config` is. What a cursor was, and when it changed, stays in the tree.
 - **Settings are values, and a value is written once under a node** (John, 2026-12-11; proposed,
   pending his review of this text). A message is an event: two with the same text are two
-  nodes, and their times matter. A `Config` node, an unset one, and a definition node that an
+  nodes, and their times matter. A `Config` node, an unset one, and a `Custom` node that an
   extension says is a value (an agent's tools, a script's hooks, a hook's state) are values:
   writing one under a node that already has an equal child writes nothing and gives that child.
   Equal means the same kind and the same settings, however their text is ordered. A node that
-  belongs to one event (a `job` node, the mark that a job made its call) is not a value.
+  belongs to one event (a `job` node, the `job_called` mark that a job made its call) is not a
+  value. `job_called` nevertheless lives in the job's configuration branch, appended, because that
+  is the only part of the reference walk that is the job's own; no reader of values reads it.
 - **Cursors that are the same agent may share a reference walk**, and one that changes branches
   it, as context does: the change is written under the shared node and only that cursor's
   reference moves. Two cursors that make the same changes in the same order find each node
   already there and advance along it; the same changes in another order are other nodes. An
-  extension that wants one definition for the whole session hangs it under the root, not at the
-  place of creation.
+  extension that wants one configuration for the whole session hangs it under an unset `Config`
+  under the root, not at the place of creation (the root itself starts no branch).
 - `open(at)` gives the new cursor no reference: it copies no one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
   new session copies a walk and no reference.
 - Who may set it: a hook, for its own cursor; an extension, through its tree handle; a client.
@@ -85,9 +125,9 @@ A `Config` node may hold no config. It is **unset**. It is a `Config` node, not 
 (core reads no `Custom` node) and not a new kind of node, so the search for the nearest `Config`
 is unchanged: it finds a node, and that node may say "none".
 
-- On a reference walk, an unset means: this definition names no config, whatever is above it.
-  A definition can then hang anywhere in the tree.
-- On a context walk, an unset means: nothing is configured from here down. A sample there needs a
+- On a reference walk, an unset (other than the root) starts the configuration branch: it names
+  no config, whatever is above it, so a configuration branch can hang anywhere in the tree.
+- On the walk of `at`, an unset means: nothing is configured from here down. A sample there needs a
   `Config` below it, or a cursor whose reference walk has one.
 - **A new session's root is an unset `Config`.** The config the session starts with, if there is
   one, is a `Config` node under it, then the `System` node. So τ starts with no default model: a
@@ -105,9 +145,9 @@ a node holding only what it sets, and starting again at an unset one (the fold a
 options and the model are read with). A cursor's own settings are put on its line before it
 samples:
 
-1. The cursor's settings are the `Config` nodes of its reference walk, merged by that same fold
-   from its nearest unset node down. With none (no reference, or nothing set below the unset
-   node) it samples as it does today and nothing is written.
+1. The cursor's settings are the `Config` nodes of its configuration branch, merged by that same
+   fold. With none (no branch, or nothing set in it) it samples as it does today and nothing is
+   written.
 2. Compare the settings in force where the cursor stands with those that would be in force if a
    node holding the cursor's settings were added there. If they are the same, nothing is
    written.
@@ -147,12 +187,19 @@ each time the cursor generates, no more. The reply is written under that node.
 - **`/cursor_model X`** writes nothing when the cursor's merged settings already say model X;
   otherwise it appends, as a value node, a `Config` setting only the model under the cursor's
   reference and moves the reference to it: this cursor alone, wherever it goes.
-- **`/cursor_model none`** removes the cursor's own settings (John, 2026-12-11; proposed, pending
-  his review of this text): it appends an unset `Config`, as a value node, under the cursor's
-  reference and moves the reference to it, so the cursor follows its line again and nothing is
-  placed before its samples. Config merging starts again at every unset node, so the rest of the
-  reference walk is as it was. It writes nothing for a cursor with no reference or with no settings of
-  its own. The command's `model` is a `Model | None`, and `none` is the command line's word for
+- **`/cursor_model none`** clears the cursor's own model, and only that (proposed 2026-12-11,
+  pending John; it replaces the wording under which it appended an unset `Config`, which dropped
+  every other setting and, with the configuration branch, the cursor's hooks and tools): it
+  appends, as a value node, the canonical `{"model":null}` under the cursor's reference and moves
+  the reference to it. **A `Config` whose `model` is `null` clears the model** from that node
+  down, until a later node names one; the options are as they were. This is a rule of the one
+  fold every reader of settings uses (and of each reader of the model alone: `/fork`'s, `router`'s).
+  So the cursor follows its line's model again and keeps every other setting, hook and tool; a
+  line its model was already placed on keeps that model, as any line keeps its `Config`. It writes
+  nothing for a cursor whose settings name no model, so repeating it writes nothing; `/cursor_model
+  X` afterwards works as before. On the walk of `at` such a node means no model from there down: a
+  sample below it fails naming it (`no model is configured: the Config at node N clears the
+  model`). The command's `model` is a `Model | None`, and `none` is the command line's word for
   `None` where a parameter is nullable and `none` is not a text it takes as itself
   (`tau.commandline.value`): a model named `none` is therefore not one `/cursor_model` can be
   typed, and a bare `/cursor_model` removes the override too.
@@ -161,19 +208,21 @@ each time the cursor generates, no more. The reply is written under that node.
 
 - **The label is the job.** `job:P:N` is unique in core and is how the caller, `jobs()` and
   `cancel` find it. Other cursors, on the job's line or anywhere, are not the job.
-- **The `job` node is the job's definition**, and the job's cursor refers to it. `Jobs` reads the
-  program from the reference walk of the cursor that carries the label. Where that cursor stands
+- **The `job` node records the job**, and the job's cursor refers to a branch under it. It is an
+  event on the job's reference walk, above its configuration branch. `Jobs` reads the program from
+  the reference walk of the cursor that carries the label. Where that cursor stands
   means nothing to `Jobs`: a watcher that is moved goes on working.
 - **A job's line stays configured.** `Jobs` puts no unset node on it, so the user's cursor there
   is answered by the session's model. That follows from where the `job` node hangs (D36 §3,
   proposed 2026-12-11): under the parent of the reply that made the call, beside it, so the
   job's line is the conversation up to the prompting message, and the model and options in force
   there are the job's, by the ordinary walk, whether or not the session started with a model. The
-  job's own definition starts at its unset `Config`, hung under the `job` node, off the line.
+  job's configuration branch starts at its unset `Config`, hung under the `job` node, off the
+  line.
 - **A script's hooks are on the reference walk**: the `code_hooks` node is appended under the
   cursor's reference. A cursor on a bot's line no longer runs the bot's hook, and a bot that is
   moved keeps it.
-- **A script's variables stay on the context walk** (D35 §4, unchanged), and a hook does not use
+- **A script's variables stay on the line** (D35 §4, unchanged), and a hook does not use
   them. Stage one carried only the source of the hook's `def` and ran it where the function was
   not found; a moved hook that used anything else from its script failed, and one that found
   another function of its name ran that. Proposed 2026-12-11, John concurring, pending his
@@ -239,17 +288,22 @@ and none is the default everywhere, not a special case for old sessions.)
 
 1. The reference: the record, the handles, the wire. `Jobs`, script hooks and `Agents` read it.
    The TAU-p branch is reworked onto it. Built, and signed off by John 2026-12-11; it is not to be released without stage two,
-   because its first definition nodes hang under the `System` node, below the root's config.
-2. Unset, the root, and which config a sample uses; `/cursor_model`. First definitions start
-   with an unset `Config`. Then a hook's state (section 4), which needs that.
+   because its first value nodes hang under the `System` node, below the root's config.
+2. Unset, the root, and which config a sample uses; `/cursor_model`. A configuration branch
+   starts with an unset `Config`. Then a hook's state (section 4), which needs that.
 3. The hook points.
 
 Each stops for review.
 
 ## Not decided
 
-- Whether `Jobs` refuses a second cursor whose reference is a job's definition, or leaves it to
-  the label.
+- Whether `Jobs` refuses a second cursor whose reference walk holds a job's `job` node, or leaves
+  it to the label.
+- What a cursor with no configuration branch whose reference is a line node gets when a value is
+  first written: as built, a new branch at its place of creation (the reference walk's events are
+  dropped); the other choice is an unset `Config` under the referenced node, which keeps them. A
+  labelled cursor whose reference is the `job` node itself (D36 §3, "the label moved") keeps the
+  job only while its place of creation is on the job's line.
 - Whether a bare step on a batch that another cursor is still running runs it again (core's rule
   today, and how a job cut off by a restart is resumed). Moving and opening run nothing.
 - A cursor moved while auto-step is on. Measured in stage one: a client's move asks no model,

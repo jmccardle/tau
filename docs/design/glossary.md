@@ -487,8 +487,32 @@ cursor** keeps its own (readable, as its labels are), but one cannot be set on i
 (`CursorClosed`); `NoSuchNode` for a node that is not one, `NoSuchCursor` for a cursor never
 opened. A replayed record naming a closed or unopened cursor, or a missing node, is a
 `BadRecord`. The **reference walk** is the walk of the reference: what the cursor is (its
-program, hooks, tools, config) for an extension that reads it, never sent to a model. Core
-stores the reference and reads nothing from it yet.
+program, hooks, tools, config) for an extension that reads it, never sent to a model. Its nodes
+above the unset `Config` nearest the reference are events (a `job` node is one); its nodes below
+are the cursor's values, its *configuration branch*. Core stores the reference and reads nothing
+from it yet.
+
+### configuration branch
+`tau._parents.configuration_branch`, `values_of` · D39 §1 · new · proposed, pending John (the
+term is provisional)
+
+The part of a cursor's reference walk below the unset `Config` nearest its reference: the
+cursor's values (its hooks, its tools, its own settings, whether its script reads), which are
+read from it alone. The nodes above that unset `Config` are events. The session's root, an unset
+`Config` with no parent, starts none, so a reference on a plain line node, or any reference in a
+session written before the root was unset, has none, and the cursor has no values. A cursor
+without one that is given a value first gets an unset `Config` at its *place of creation*, and
+the value under it (`tau._code_hooks.definition_end`); nothing appends an unset `Config` inside
+one. Cursors whose references meet on a node of one branch share that configuration; one that
+changes it branches it.
+
+### place of creation
+`tau._code_hooks.opened_at`, `first_place` · D39 §1 · new · proposed
+
+Where a cursor began: the node of the move that opened it, where the client, tool or agent that
+opened it stood (a job's: its `job` node; an agent's: the calling batch's node); for a cursor no
+move opened, the root of its line. A cursor's configuration branch starts there when it has
+none.
 
 ### value node
 `tau._value_nodes` (`value_child`, `stand_on_value`, `same_value`) · D39 §1 · new · proposed
@@ -504,16 +528,17 @@ gets the operation through a command that uses it (`/cursor_model`, `/model`).
 ### cursor's own config, `/cursor_model`
 `tau._builtin` (`place_config`, `cursor_model`, `Tau.pre_sample`) · D39 §3 · new · proposed
 
-The settings of the `Config` nodes on a cursor's reference walk, merged from its nearest unset
-node down. Before each sample a hook of the built-in `tau` extension (order -200, ahead of every
+The settings of the `Config` nodes on a cursor's configuration branch, merged. Before each sample a hook of the built-in `tau` extension (order -200, ahead of every
 guard) puts them on the cursor's line: nothing if adding a node that holds them would leave the
 settings in force at `at` as they are (compared kind by kind: `1` is not `true`), else the cursor
 moves to an equal `Config` child of its node, else appends one there. The node holds only the
 cursor's settings, so the rest of the line's settings still apply. A hook that has already answered the sample
 with a draft gets no config.
 `/cursor_model MODEL` sets it: a value node `Config` under the cursor's reference (under an unset
-`Config` under the node the cursor was opened at, if it has none), and the reference moves there;
-the same model again writes nothing. `/model` follows the same steps for the line.
+`Config` at its place of creation, if it has no configuration branch), and the reference moves
+there; the same model again writes nothing. `/cursor_model none` clears its model alone: a value
+node `{"model":null}` under the reference, which moves there (nothing where its settings name no
+model). `/model` follows the same steps for the line.
 
 ### machine
 *spike* `machine::Machine` · new
@@ -895,8 +920,10 @@ name, and `"extensions"`, `{"<extension>": {"<option>": value}}` (D16 §4). It n
 and holds nothing resolved from the config files (no URL, no key variable, no settings;
 D13). A node holds just what it changes: `Cursor.set_model(model)`, `Cursor.set_options(**changes)`
 and `model_config(model=None, extensions=None)` (`tau._config`, the one builder) build it, and `config_fields(config)` reads it back, raising `ConfigError` for any other shape (a
-key other than those two, a `model` that is not a non-empty string, `extensions` that are not
-an object of objects). `config_at(n)` is the nearest `Config` on `walk(n)` (D5), recorded per
+key other than those two, a `model` that is neither `null` nor a non-empty string, `extensions`
+that are not an object of objects). **`"model": null` clears the model** (`ConfigFields.clears_model`;
+D39 §3, proposed): from that node down no model is named until a later node names one, and the
+options are as they were; a sample there fails with `Unconfigured(node, cleared=True)`. `config_at(n)` is the nearest `Config` on `walk(n)` (D5), recorded per
 node when it is added (`Session::configs`), so it costs the same at any depth; core reads
 nothing in it. The driver therefore **folds the walk** itself: the model is the last one
 named on it (`ExtensionOptions.model(node)`; `ConfigError`, so a failed sample, if none names one), and
@@ -910,8 +937,8 @@ core `Config { data: None }`, `Config::unset`, `Config::is_unset`; Python `Confi
 private) · D39 §2 · new · proposed, pending John
 
 A `Config` node that holds no config: still a `Config` (the search for the nearest `Config` is
-unchanged), and its `data` is `None` (`null` in a record and on the wire). On a context walk it
-means nothing is configured from there down: the fold of the walk (the model, each extension's
+unchanged), and its `data` is `None` (`null` in a record and on the wire). On the walk of a
+cursor's `at` it means nothing is configured from there down: the fold of the walk (the model, each extension's
 options from the branch) starts again at the nearest unset `Config`, and the config files' layers
 still apply. A new session's root is one (see *root*). A log that holds an unset `Config` is
 store version 5 (`VERSION`; a `Reference` alone is `REFERENCE`, 4), written only once a log holds
@@ -1591,15 +1618,20 @@ variable `parent` (`None` where no label names one). It may be closed. Not a nod
 `Custom` kinds `job` (`tau._jobs.JOB`), `job_called` (`JOB_CALLED`) and `job_done` (`JOB_DONE`) ·
 D36 §3, D39 §4 (proposed) · new
 
-A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
-`label`; it hangs under the parent of the reply that made the call, beside that reply (D36 §3,
-proposed), `derived_from` the batch that asked. It is the job's
-definition: the job's cursor is opened on it and refers to an unset `Config` hung under it, off
-the job's line (proposed, D39 §1 and §4: the definition names no config, the line stays
-configured), and `Jobs` reads it from the reference walk of the cursor that carries the label;
-standing on it makes no cursor a job. Not a value: one per job. A **`job_called`** node (its data, the label; not a value) is appended under the job's reference when
-`Jobs` answers its first sample with the call, and the reference moves to it: a job whose
-reference walk has one after its `job` node has made its call, wherever its cursor stands. A
+A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked),
+`label` and `state` (the id of the `code_state` node the job's line's scripts start from, fixed
+when the call took its turn to start; `null`, or absent in a node written before, for none: they
+start empty; D35 §4, proposed); it hangs under the parent of the reply that made the call, beside
+that reply (D36 §3, proposed), `derived_from` the batch that asked. It records the job, an event
+on the job's reference walk: the job's cursor is opened on it and refers to an unset `Config`
+hung under it, off the job's line, where its configuration branch starts (proposed, D39 §1 and
+§4: the line stays configured), and `Jobs` reads it, by the label, from the reference walk of
+the cursor that carries the label; standing on it makes no cursor a job. Not a value: one per
+job. A **`job_called`** node (its data, the label; not a value) is appended under the job's
+reference when `Jobs` answers its first sample with the call, and the reference moves to it: a
+mark of one event, kept in the job's configuration branch because that is the part of the
+reference walk that is the job's own, and read by no reader of values. A job whose reference
+walk has one after its `job` node has made its call, wherever its cursor stands. A
 **`job_done`** node, hung beside the `job` node, holds the message that reported the job, or who
 cancelled it: a job is over when its `job` node has one.
 
@@ -1645,14 +1677,17 @@ text sent) and `ok` (with `images`, a count), `err`, or `interrupted`. The first
 last. Never on the walk.
 
 ### code_state (a node), State, definitions, variables (a script's)
-`Custom` kind `code_state` (`tau._recall.CODE_STATE`); `tau._code_state.State`, `latest`, `save`,
-`restore` · D35 §4 · new
+`Custom` kind `code_state` (`tau._recall.CODE_STATE`); `tau._code_state.State`, `latest`,
+`latest_node`, `started_from`, `save`, `restore` · D35 §4 · new
 
 What a script left for the next: a JSON object with **`definitions`** (the source of each
 top-level `def` and `class` still bound to what it defined, in order) and **`variables`** (base64
 of one pickle of every other name; what the script defined or was given is saved by name). Hung
 directly under the `Assistant` node that called `code`. The next `code` call starts from the
-nearest one in its history. What does not pickle is not kept and the call says so; reading one
+nearest one in its lineage (`tau._recall.lineage`); a `job` node on the way ends the search with
+the state it recorded. The `code` calls of one reply run one at a time in the order it lists them
+(`CodeMode.pre_tool`, order -1000; a background one takes its turn only to start; D35 §4,
+proposed). What does not pickle is not kept and the call says so; reading one
 allows only the classes a script's values are made of.
 
 ### search (of a session), Index, Tuning, word, text (of a node), history (of a node)
@@ -1694,8 +1729,9 @@ left when it ended, which they share (proposed, D39 §4). A call that fails inst
 nothing. Installing a name again moves it to the new group; `unhook(f)` removes the name
 wherever it is; a group with no name left is dropped. A `code_hooks` node, written as a value
 under the cursor's reference, which moves to it, holds every group: a JSON list of
-`{"hooks": [names], "state": id}`. A cursor's hooks are those of the last one on its reference
-walk, so they go where the cursor goes and no other cursor has them. A **firing** is the `code`
+`{"hooks": [names], "state": id}`. A cursor's hooks are those of the last one on its
+configuration branch, so they go where the cursor goes and only cursors that share that branch
+have them. A **firing** is the `code`
 call `CodeMode.pre_sample` drafts (call id `hook<N>`): it runs each group's hooks, in order, in a
 namespace of its own restored from the group's state, whatever the line where the cursor stands
 defines, and answers what they printed and what the last one returned. A group whose saved state
@@ -1708,7 +1744,7 @@ a real hook: it runs as a tool call.
 D37 §3 · new
 
 A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
-installed (on its reference walk: a bot that is moved keeps it): it receives messages, may start
+installed (on its configuration branch: a bot that is moved keeps it): it receives messages, may start
 jobs, and is over when its last hook is removed.
 
 ### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
@@ -1718,7 +1754,8 @@ D37 §4 · new
 **`reply_to`** of a call is the cursor that what the call starts reports to, the `P` of its
 label: the calling cursor if it can read a message (it has a model, or it is a job whose script
 set **`job_can_read`**), else that cursor's parent. Whether the cursor is a job and whether it
-reads are read from its labels and its reference walk (proposed, D39 §4). The variable's value is
+reads are read from its labels and its reference walk (its configuration branch for whether it
+reads; proposed, D39 §4). The variable's value is
 recorded when it changes as a `code_reads` node written as a value under the cursor's
 reference, which moves to it. **`receive()`** in a script returns and removes
 the messages pending on its cursor, logging each as a `code_received` node.
@@ -2124,8 +2161,8 @@ and its final reply text. `to="agent:P:N"` reopens that closed agent and sends i
 ending other than `Done`, or a reply that asks for tools, is a `ToolError` naming the agent. Its
 cursor is offered the `tools` option's tools, or all but `agent`: the tools are the **`agent` node**
 (D39, proposed), a `Custom` node `{"tools": [...]}` that the agent cursor's reference names, read
-from the reference walk at each sample, so a restart keeps them and a cursor with no such node on
-its reference walk is not an agent. Aborting the calling cursor
+from its configuration branch at each sample, so a restart keeps them and a cursor with no such
+node there is not an agent. Aborting the calling cursor
 cancels the call, whose `finally` closes (and so aborts) the agent.
 
 ### Mcp (extension), MCP server, MCP tool name, McpServer, McpConfigError, mcp files

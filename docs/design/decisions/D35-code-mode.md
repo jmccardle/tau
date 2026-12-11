@@ -112,8 +112,10 @@ what a rewrite carries forward is needed for them.
 ### 4. What a script leaves: a state per call, in the tree
 
 After each `code` call the namespace is saved in a `code_state` node. The next call starts from
-the nearest one in its **history**: its walk, then the walks its nodes were made from
-(`derived_from`, `copied_from`), nearest first.
+the nearest one in its **lineage**: its walk, then the walks its nodes were made from
+(`derived_from`, `copied_from`), nearest first. A `job` node on the way ends the search: the job
+recorded the state its line's scripts start from when it took its turn to start (below; proposed
+2026-12-11, pending John).
 
 - There is no copy "when a cursor branches", because there is no such moment: a branch is a
   cursor standing on an earlier node. Looking up from where the cursor stands gives a cursor that
@@ -138,8 +140,18 @@ A state is **definitions** and **variables**:
 Reading a state unpickles it with an allowlist of classes (the builtin types, four `collections`
 types, compiled patterns): a session file from elsewhere cannot name anything else.
 
-Two `code` calls in one batch run in turn, in the order they start: the second has what the
-first left.
+**Proposed, 2026-12-11 (John), pending his review of this text:** the `code` calls of one reply
+run one at a time, **in the order the reply lists them**, each from the state the one before it
+left, as a notebook's cells do. Other tools of the batch are unaffected. (Before, they ran "in
+turn, in the order they start": the batch's calls start together, and a guard that held the first
+let the second run first.) `CodeMode`'s `pre_tool` hook, ordered before every other (-1000), holds
+a `code` call until each earlier `code` call of its reply has ended its turn: at its `pre_result`,
+or when the call ends any other way. A `code(..., background=true)` call takes its turn only to
+start: when its turn comes, `Jobs` records on the `job` node the `code_state` the reply's node has
+then (what the reply's earlier `code` calls left, else the line's latest; `null` when there is
+none, and the job's script starts empty), and the next `code` call of the reply goes on while the
+job runs. The job's script, and a restart that steps it again, restore that recorded state, never
+one found at run time. A `job` node written before this has no `state` and reads as `null`.
 
 **Proposed, 2026-12-11 (D39 §4, D37 §1 and §2), pending John:** a script's hooks keep a state of
 their own. A call that installs a hook names the `code_state` it left (written even if it is

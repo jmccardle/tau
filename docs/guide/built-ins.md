@@ -1474,7 +1474,9 @@ call `code`.
 **Variables stay.** What a script defines or assigns is there for the next one: numbers, lists,
 functions, classes and their instances. It is saved in the session after each call, so it is
 still there after a restart, and each branch has its own: go back to an earlier message and the
-variables are the ones from then. What cannot be saved (a generator, a lambda, an open
+variables are the ones from then. Several `code` calls in one reply run one after another, in the
+order the reply lists them, like a notebook's cells: each starts from what the one before it left
+(proposed). What cannot be saved (a generator, a lambda, an open
 connection) is dropped, and the call says which name. `/config code` has two options: `seconds`
 (how long a script may run, not counting its tool calls; 30) and `state_bytes` (the most bytes of
 variables kept; 1,000,000).
@@ -1539,8 +1541,10 @@ while True:
 
 In a script every tool's function takes the argument as a keyword, so
 `[bash(c, background=True) for c in commands]` starts them all at once. A background script
-starts with the variables your scripts had when it was started, and hands back text, not
-variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
+starts with the variables your scripts had when it was started: a `code(..., background=true)`
+call takes its turn among the reply's `code` calls to start, so it has what the calls listed
+before it left and not what later ones do, and a restart that steps it again starts it from the
+same variables (proposed). It hands back text, not variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
 its tool calls.
 
 **A job can start jobs.** What it starts reports to the cursor that started *it*, since a job

@@ -38,12 +38,14 @@ so the next script that defines it again installs nothing). `unhook(f)` removes 
   cursor's reference, which moves to it: a JSON list of groups, each `{"hooks": [names],
   "state": id}`. Groups run in the order they were installed, and a group's hooks in the order
   its call installed them; a name installed again goes last, with its new group. A cursor with
-  no reference first gets an unset `Config` under the node it was opened at, and the record
-  under that: the definition names no config.
-- A hook and its script part at the install. A script's variables stay on the context walk
+  no configuration branch (D39 §1: no reference, or one on a plain line) first gets an unset
+  `Config` under the node it was opened at, and the record under that: the branch names no
+  config.
+- A hook and its script part at the install. A script's variables stay on the line
   (D35 §4): what later scripts on that line do does not reach the hook, and what the hook does
   is not seen there. `pre_sample(f)` again gives the hook the state of that call.
-- **A cursor's hooks are those of the last `code_hooks` node on its reference walk**, so they go
+- **A cursor's hooks are those of the last `code_hooks` node on its configuration branch** (the
+  part of its reference walk below the unset `Config` nearest its reference, D39 §1), so they go
   where the cursor goes: moved, compacted, pruned, resumed or reopened, it keeps them with no
   change to those extensions. A cursor opened on a line where another installed hooks has none
   (it has no reference). A job's reference walk goes through its `job` node, not its starter's
@@ -85,8 +87,8 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 ### 3. A bot: a job with a hook
 
 A job whose script installs a hook is a **bot**. `Jobs` keeps it: at the end of a step its
-cursor is not closed and nothing is sent while a `code_hooks` node on its reference walk names a
-hook. A bot that is moved keeps working where it is put: a message to it is written there and its
+cursor is not closed and nothing is sent while a `code_hooks` node on its configuration branch
+names a hook. A bot that is moved keeps working where it is put: a message to it is written there and its
 hook's reply lands there (D39's watcher).
 
 - A message to it starts a step, which its hook answers. A sample no hook answered is answered
@@ -111,7 +113,8 @@ call the script makes, so a script may turn it on for some of what it starts and
 rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 
 - It is recorded as a `Custom` node of kind `code_reads` written as a value (D39 §1) under the
-  cursor's reference when it changes, even by a script that then fails, and read from its reference walk, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
+  cursor's reference when it changes, even by a script that then fails, and read from its
+  configuration branch, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
   job starts with it false.
 - A variable, not an argument on every tool: the script is the only caller that needs it.
 

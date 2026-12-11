@@ -148,7 +148,8 @@ session's next sample. `/model NAME` in a session switches that branch to anothe
 node, unless the branch is on that model already, and stands on an equal `Config` node the cursor's
 place already has. `/cursor_model NAME` switches this cursor alone, wherever it goes: before each
 sample the cursor puts its model on the line it stands on, as `/model` would.
-`/cursor_model none` takes the cursor's own settings away: it follows its line again.
+`/cursor_model none` clears the cursor's own model and keeps its other settings: it follows its
+line's model again.
 
 ### `tau config check`
 

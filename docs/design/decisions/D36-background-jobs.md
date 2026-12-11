@@ -43,9 +43,9 @@ This is in the tool assembly (`tau._tools`), not in core and not on the wire.
 call (model.md §7). A **programmed cursor** is a cursor for which an extension always does. It
 is not a new kind of cursor: every hook, guard, client view and command treats it as any other.
 **Proposed, 2026-12-10 and 2026-12-11 (D39 §4), pending John.** A programmed cursor is the
-cursor that carries the extension's label (`job:P:N`). The node that records its program is its
-definition: the cursor refers to it (D39 §1), and the extension reads what to run from the
-cursor's **reference walk**, never from where it stands. Standing on that node makes no cursor a
+cursor that carries the extension's label (`job:P:N`). The node that records its program is on
+its reference walk, above its configuration branch (D39 §1), and the extension reads what to run
+from the cursor's **reference walk**, never from where it stands. Standing on that node makes no cursor a
 programmed one. Core saves the label (`Record::Label`) and the reference (`Record::Reference`),
 and the node is in the tree, so a reload joins them again with no state in the extension (I7).
 
@@ -66,14 +66,15 @@ and the node is in the tree, so a reload joins them again with no state in the e
    started with no model and had `/model` run is no special case), a cursor put on the job's
    line is sent the conversation that led to the job, and a script of the job that reads
    `walk()` sees that conversation, then the `job` node and the message that made the job step.
-   `receive()` and a bot's hook read only what is sent after the `job` node. The state a job's
-   script starts with is the starter's: what the batch's own earlier calls left, then what the
-   line carried (`tau._code_state`: the history of the node a node was derived from is read right
-   after that node, so the starter wins over an older state on the line);
+   `receive()` and a bot's hook read only what is sent after the `job` node. The node also
+   records `state`, the `code_state` node the job's script starts from (proposed 2026-12-11,
+   pending John; D35 §4): the one the reply's node has when the call takes its turn, which is
+   what the reply's earlier `code` calls left, else the line's latest, `null` for none. A job of
+   another tool records it too, for a script later run on its line;
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
    reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
-   §1 and §4: the job's definition names no config, and its line stays configured), and sends it
-   one message;
+   §1 and §4: the job's configuration branch starts there and names no config, and its line stays
+   configured), and sends it one message;
 3. it answers the call at once: `job:0:1 started. ...`.
 
 The job's cursor steps. `pre_sample` finds the `job` node on its reference walk and answers its
@@ -147,10 +148,14 @@ model call. Two tools make it a monitor:
 - `sleep(seconds)` waits;
 - `send(text)` sends the job's parent (section 5) a message now, and the script goes on.
 
-Because the `job` node is `derived_from` the batch that asked, the script's history (D35 §4)
-reaches the asking branch: it starts with that branch's variables and definitions, and its
-`recall` finds that branch's nodes. What it leaves is saved on its own line, which the asking
-branch's history never reaches: a job hands back text, not variables.
+**Proposed 2026-12-11 (John), pending his review of this text:** the script starts from the state
+its `job` node recorded when the call took its turn (D35 §4: the `code` calls of a reply run in
+the order it lists them, and a background one takes its turn to start), so it has the asking
+branch's variables and definitions as they were then, whatever the reply's later calls do; a
+restart that steps the job again starts it from the same state. The `job` node is still
+`derived_from` the batch that asked, so its `recall` finds that branch's nodes. What it leaves is
+saved on its own line, which the asking branch's lineage never reaches: a job hands back text,
+not variables.
 
 ### 5. The tools
 
