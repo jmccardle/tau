@@ -37,20 +37,23 @@ stand anywhere. Two behaviours he wants to work:
 
 ### 1. A cursor has a reference
 
-A cursor holds two node ids: **`at`**, where it stands, and a **reference**. The walk of `at` is
-what a model reads. The walk of the reference, the **reference walk**, is what the cursor is: an
+A cursor holds **`at`**, the node where it stands, and may hold a **reference**, a second node id.
+A cursor has none until it is given one, and a cursor with none behaves as every cursor does
+today: its reference walk is empty, and nothing overrides its line. The walk of `at` is what a
+model reads. The walk of the reference, the **reference walk**, is what the cursor is: an
 extension reads it for the cursor's program, hooks, tools and config. Moving a cursor changes `at`
 and never the reference.
 
 - Core saves it as a record of its own (as a move and a label are saved) and replays it. A node
-  is never removed, so the reference always names a node.
+  is never removed, so a reference always names a node. Setting it to none is allowed.
 - A reference walk is read differently from a context walk: it is never sent to a model. Its
   messages mean nothing; its `Custom` and `Config` nodes are the content.
 - It composes by appending. An extension that wants to add to a cursor's definition appends a
-  node under the cursor's reference and points the reference at the new node. Later nodes are
+  node under the cursor's reference and points the reference at the new node. For a cursor with
+  none, it first appends an unset `Config` (section 2) under the session's root, so the new
+  definition names no config of its own. Later nodes are
   read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
-- `open(at)` gives the new cursor the session's root as its reference (section 2): it copies no
-  one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
+- `open(at)` gives the new cursor no reference: it copies no one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
   new session copies a walk and no reference.
 - Who may set it: a hook, for its own cursor; an extension, through its tree handle; a client.
 
@@ -125,9 +128,9 @@ crash runs no hook: the next `start` is how an extension learns of it.
 
 ### 6. Sessions written before this
 
-Their root is a `Config` with a value and their cursors have no reference. A cursor with no
-reference has an empty reference walk and no override: it behaves as it does today. Nothing is
-migrated.
+Their root is a `Config` with a value and their cursors have no reference, which is what a new
+session's cursors have too. Nothing is migrated. (John, 2026-12-11: the reference is nullable,
+and none is the default everywhere, not a special case for old sessions.)
 
 ## What it costs
 
