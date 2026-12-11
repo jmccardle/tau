@@ -120,6 +120,8 @@ pub struct Session {
     /// Cursors closed (D17): still in `at`, so ids stay dense; in no other map.
     closed: BTreeSet<CursorId>,
     labels: BTreeMap<String, CursorId>,
+    /// Per cursor that has one: its reference (D39 §1). Kept when the cursor closes.
+    references: BTreeMap<CursorId, NodeId>,
     pub auto: BTreeMap<CursorId, bool>,
     pad: Scratchpad,
     /// Per cursor: bumped by every item added (`add_item`); no other change.
@@ -161,7 +163,7 @@ impl Session {
     /// `by` and `time` as they were, `delivers` emptied: item ids belong to one session),
     /// parents rebuilt, so node *i* of the copy is node *i* of the walk. Cursor 0 is opened
     /// on the copied tip at `time`, auto-step off. Nothing else is copied: other branches,
-    /// cursors, labels, pending items.
+    /// cursors, labels, references, pending items.
     ///
     /// # Errors
     ///
@@ -204,7 +206,7 @@ impl Session {
         Ok((copy, cursor))
     }
 
-    /// Open a cursor at `at`.
+    /// Open a cursor at `at`, with no reference.
     ///
     /// # Errors
     ///
@@ -404,7 +406,7 @@ impl Session {
     }
 
     /// Close `cursor`: its auto-step and pending items go, a `Close` record is
-    /// queued, and its id, last node and labels stay. The caller has checked it
+    /// queued, and its id, last node, labels and reference stay. The caller has checked it
     /// is at rest.
     ///
     /// # Errors
@@ -458,6 +460,40 @@ impl Session {
             cursor: None,
         });
         Ok(())
+    }
+
+    /// Set `cursor`'s reference to `node`, or clear it with `None` (D39 §1). Setting the
+    /// value it already has writes nothing. Does not sync.
+    ///
+    /// # Errors
+    ///
+    /// `NoSuchCursor` if `cursor` was never opened; `Closed` if it is closed; `NoSuchNode`
+    /// if `node` is not a node.
+    pub fn set_reference(&mut self, cursor: CursorId, node: Option<NodeId>) -> Result<(), Error> {
+        self.at(cursor)?;
+        if let Some(n) = node {
+            self.tree.node(n)?;
+        }
+        if self.references.get(&cursor).copied() != node {
+            match node {
+                Some(n) => drop(self.references.insert(cursor, n)),
+                None => drop(self.references.remove(&cursor)),
+            }
+            self.queue(Record::Reference { cursor, node });
+        }
+        Ok(())
+    }
+
+    /// `cursor`'s reference: `None` until one is set. A closed cursor keeps its own.
+    ///
+    /// # Errors
+    ///
+    /// `NoSuchCursor` if `cursor` was never opened.
+    pub fn reference(&self, cursor: CursorId) -> Result<Option<NodeId>, Error> {
+        if !self.at.contains_key(&cursor) {
+            return Err(Error::NoSuchCursor(cursor));
+        }
+        Ok(self.references.get(&cursor).copied())
     }
 
     /// `next` from the end of the walk, without building it: only the last

@@ -471,12 +471,28 @@ and removed by **label records** `{label, cursor?}`; setting a label already
 on that cursor writes nothing. A label stays on a **closed cursor** as its restart record; it
 can be moved off or removed, but not set onto one (`CursorClosed`).
 
+### reference (a cursor's), reference walk
+`Session::set_reference`, `reference`, `Record::Reference`, `Machine::set_reference`; Python
+`Session.set_reference(cursor, node)`, `Session.reference(cursor)`, `CursorState.reference` ·
+D39 §1 · new · proposed
+
+A second node id a cursor may hold beside `at`, or none; none is every cursor's default.
+Setting it moves nothing, and moving the cursor leaves it. Set or cleared (`node` `None`) by a
+**reference record** `{cursor, node?}`; setting the value it has writes nothing, and the record
+needs store version 4. `open` gives a new cursor none, a fork copies none, and a **closed
+cursor** keeps its own (readable, as its labels are), but one cannot be set on it
+(`CursorClosed`); `NoSuchNode` for a node that is not one, `NoSuchCursor` for a cursor never
+opened. A replayed record naming a closed or unopened cursor, or a missing node, is a
+`BadRecord`. The **reference walk** is the walk of the reference: what the cursor is (its
+program, hooks, tools, config) for an extension that reads it, never sent to a model. Core
+stores the reference and reads nothing from it yet.
+
 ### machine
 *spike* `machine::Machine` · new
 
 The session plus every cursor's step: the frontend calls (`input`, `send`,
 `step`, `go_to`, `set_auto`, `abort`, `close`, which is refused with `Busy` unless the cursor is at rest (D17)), the extension calls (`open`,
-`add_item`, `remove_item`, `append`, `set_label`, `remove_label`), a hook's
+`add_item`, `remove_item`, `append`, `set_label`, `remove_label`, `set_reference`), a hook's
 own-cursor calls (`hook_move`, `hook_write`, `hook_set_auto`), and
 `next_job`/`answer` per cursor. Each extension call takes `hook: Option<CursorId>`,
 the cursor whose hook makes it: it syncs on return unless a cursor hook job
@@ -517,7 +533,8 @@ Python `tau.CursorState` (`Session.cursor(c)`) · new
 
 A frozen snapshot of one cursor, all read under one lock: `at`, `auto`,
 `busy`, `command` (the running step is a command's, D16 §2; false at rest;
-`Machine::in_command`), `next`, `items`, `labels`, `moves`, `moves_since_step`. Later changes
+`Machine::in_command`), `next`, `items`, `labels`, `reference` (D39; `None` until one is set),
+`moves`, `moves_since_step`. Later changes
 do not reach it, so `busy` and `at` cannot disagree. It replaces the separate
 per-cursor reads (`at`, `auto`, `busy`, `next`, `items`, `labels_of`,
 `moves_of`, `moves_since_step`). The lists are Python objects only when read.
@@ -525,8 +542,8 @@ A snapshot copies the cursor's items and labels, not its moves: `moves` and
 `moves_since_step` are read from the session when asked (a move list is
 append-only, so the snapshot keeps where it ended), which raises `Closed` once
 the session is closed, and a move made after the snapshot is not in them.
-Its `repr` shows the cursor, `at`, `auto`, `busy`, `next`, and the item and
-label counts, never the session behind it. Not the hook's `Cursor` handle,
+Its `repr` shows the cursor, `at`, `auto`, `busy`, `next`, the item and
+label counts and the reference, never the session behind it. Not the hook's `Cursor` handle,
 which acts; this only reads.
 
 ### close, Closed (the session's)
@@ -4482,6 +4499,7 @@ move time themselves.
 
 What must be made durable, in order, queued in `Session::outbox`:
 `Write { node, mv }` (a node and its move, one record), `Move`, `Label`,
+`Reference { cursor, node }` (set a cursor's reference; no node clears it; D39, store version 4),
 `Close { cursor }` (a cursor is closed; see **close (a cursor)**; additive, so `VERSION` is unchanged),
 or `Sync { pad }` (a sync point; `pad` is the scratchpad as it stands there,
 if it changed since the last sync, for the store's scratchpad file — never
@@ -4508,12 +4526,14 @@ links it into place; `Store::open(dir)` takes the lease and loads;
 `Store::save(session)` takes the outbox, writing and syncing the log at each
 `Sync`, then the scratchpad file. Its errors (`tau_store::Error`): `Io`,
 `Leased`, `Exists`, `NotASession`, `Version` (a file outside the versions this build reads:
-`VERSION` is 3 since D31 and `BASE` 2 (D30), and 1 is read too. A file is written as `BASE`
-until it holds a record only 3 reads (a `User` node with images; a scratchpad with an input
-that has images): the lease holder rewrites a log's header to `BASE` just before its first
-append and to 3 just before the first such record, and a new session starts at `BASE`, so a
-0.17 build still opens a session that never held a user image; a v1 session opened without a
-write, or one that fails to load, stays v1), `MissingImage` (an image a record names that is neither carried nor in the
+`VERSION` is 4 since D39, `USER_IMAGES` 3 (D31) and `BASE` 2 (D30), and 1 is read too. A file
+is written as the oldest version that reads every record it holds: `BASE` until it holds a
+record only 3 reads (a `User` node with images; a scratchpad with an input that has images),
+then 3, and 4 once the log holds a `Reference` record (a scratchpad is never past 3): the lease
+holder rewrites a log's header to `BASE` just before its first append and to the newer version
+just before the first such record, and a new session starts at `BASE`, so a 0.17 build still
+opens a session that never held a user image, and an older 0.18 one a session that never held
+a reference; a v1 session opened without a write, or one that fails to load, stays v1), `MissingImage` (an image a record names that is neither carried nor in the
 image directory), `Corrupt` (a damaged
 scratchpad file), `Undecodable` (an intact log record that does not decode),
 `Core` (the log does not replay), `TooLarge` (a record of 4 GiB or more, refused

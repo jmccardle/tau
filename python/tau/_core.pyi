@@ -1114,6 +1114,9 @@ class CursorState:
     def labels(self) -> list[str]:
         """Its labels, in string order."""
     @property
+    def reference(self) -> int | None:
+        """Its reference (D39): a node id, or `None` until one is set."""
+    @property
     def moves(self) -> list[Move]:
         """Every move of the cursor, oldest first."""
     @property
@@ -1147,6 +1150,7 @@ class HandleWrites:
     def append_root(self, config: Config, by: Author, now: int) -> int: ...
     def set_label(self, label: str, cursor: int) -> None: ...
     def remove_label(self, label: str) -> None: ...
+    def set_reference(self, cursor: int, node: int | None) -> None: ...
 
 @final
 class Session:
@@ -1251,6 +1255,11 @@ class Session:
         """
     def remove_label(self, label: str) -> None:
         """Remove `label`. `NoSuchLabel` if it is not set."""
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        """Point `cursor`'s reference at `node`, or clear it with `None` (D39). Where the cursor
+        stands does not change. Setting the value it has writes nothing. `CursorClosed` if the
+        cursor is closed, `NoSuchNode` if `node` is not a node.
+        """
     def hook_move(self, cursor: int, to: int, by: Author, now: int) -> None:
         """A cursor hook's move of its own cursor to node `to`. `NotInHook` unless a cursor hook
         job is out for `cursor`.
@@ -1288,6 +1297,10 @@ class Session:
         """Every label with its cursor, in string order."""
     def label(self, label: str) -> int:
         """The cursor `label` is on."""
+    def reference(self, cursor: int) -> int | None:
+        """`cursor`'s reference: a node id, or `None` until one is set (D39). A closed cursor
+        keeps its own. `NoSuchCursor` if the cursor was never opened.
+        """
     def take_notices(self) -> list[tuple[str, int, str | None, str]]:
         """Drain the `(client, cursor, extension, text)` messages to clients, oldest first: each a
         client's input that a `pre_input` hook of `extension` (`None`: not a hook's) halted on

@@ -195,6 +195,9 @@ pub struct CursorState {
     next: Next,
     items: Vec<tree::Item>,
     labels: Vec<String>,
+    /// Its reference (D39): a node id, or `None` until one is set.
+    #[pyo3(get)]
+    reference: Option<u64>,
     /// `Session::moves` held this many records when the snapshot was taken.
     moves_end: usize,
     /// ... and the running step began at this index.
@@ -245,6 +248,7 @@ impl std::fmt::Debug for CursorState {
             .field("next", &self.next)
             .field("items", &self.items.len())
             .field("labels", &self.labels.len())
+            .field("reference", &self.reference)
             .finish_non_exhaustive()
     }
 }
@@ -267,6 +271,7 @@ impl CursorState {
             next: s.next(cursor).into(),
             items: s.items(cursor).cloned().collect(),
             labels: s.labels_of(cursor).map(String::from).collect(),
+            reference: s.reference(cursor)?,
             moves_end: s.moves.len(),
             step_start: machine.step_start(cursor),
         })

@@ -384,6 +384,14 @@ property labels: list[str]
 
 Its labels, in string order.
 
+### CursorState.reference
+
+```python
+property reference: int | None
+```
+
+Its reference (D39): a node id, or `None` until one is set.
+
 ### CursorState.moves
 
 ```python

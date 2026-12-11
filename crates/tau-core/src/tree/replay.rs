@@ -53,6 +53,7 @@ fn replay(s: &mut Session, r: Record) -> Result<(), Error> {
             }
             Ok(())
         }
+        Record::Reference { cursor, node } => s.set_reference(cursor, node),
         Record::Close { cursor } => {
             s.at(cursor)?;
             s.auto.remove(&cursor);

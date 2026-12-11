@@ -60,6 +60,8 @@ enum Op {
     Go(usize, usize),
     Label(usize, usize),
     Unlabel(usize),
+    /// Set a cursor's reference to a node, or clear it with `None`.
+    Refer(usize, Option<usize>),
     Close(usize),
     Input(usize, usize),
     Deliver(usize),
@@ -78,6 +80,7 @@ fn op() -> impl Strategy<Value = Op> {
         (n.clone(), n.clone()).prop_map(|(c, t)| Op::Go(c, t)),
         (0..3usize, n.clone()).prop_map(|(l, c)| Op::Label(l, c)),
         (0..3usize).prop_map(Op::Unlabel),
+        (n.clone(), prop::option::of(n.clone())).prop_map(|(c, t)| Op::Refer(c, t)),
         n.clone().prop_map(Op::Close),
         (n.clone(), 0..4usize).prop_map(|(c, a)| Op::Input(c, a)),
         n.clone().prop_map(Op::Deliver),
@@ -164,6 +167,7 @@ fn apply(s: &mut Session, op: &Op) {
         Op::Go(i, t) => s.move_to(cursor(i), node(t), by, 0).unwrap(),
         Op::Label(l, i) => s.set_label(&format!("l{l}"), cursor(i)).unwrap(),
         Op::Unlabel(l) => drop(s.remove_label(&format!("l{l}"))),
+        Op::Refer(i, t) => s.set_reference(cursor(i), t.map(node)).unwrap(),
         Op::Input(i, a) => {
             let data = ItemData::Input {
                 images: vec![],
@@ -254,6 +258,40 @@ fn a_record_out_of_sequence_is_refused_with_its_position() {
     assert_eq!(
         tau_core::tree::load(log, Scratchpad::default()),
         Err(Error::BadRecord(2))
+    );
+}
+
+#[test]
+fn a_reference_record_naming_no_open_cursor_or_no_node_is_refused() {
+    let (mut s, c) = Session::create("{}", "sys", 0);
+    let d = s.open(0, Author::Core, 0).unwrap();
+    s.close(d).unwrap();
+    s.sync();
+    let log = s.outbox.clone();
+    let at = log.len();
+    for (cursor, node) in [
+        (c, Some(99)),
+        (7, Some(0)),
+        (7, None),
+        (d, Some(0)),
+        (d, None),
+    ] {
+        let mut bad = log.clone();
+        bad.push(Record::Reference { cursor, node });
+        assert_eq!(
+            tau_core::tree::load(bad, Scratchpad::default()),
+            Err(Error::BadRecord(at)),
+            "cursor {cursor}, node {node:?}"
+        );
+    }
+    let mut good = log;
+    good.push(Record::Reference {
+        cursor: c,
+        node: Some(0),
+    });
+    assert_eq!(
+        tau_core::tree::load(good, Scratchpad::default()).map(|l| l.reference(c)),
+        Ok(Ok(Some(0)))
     );
 }
 

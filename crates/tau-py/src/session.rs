@@ -246,6 +246,18 @@ impl Shared {
             Ok(m.remove_label(label, hook)?)
         })
     }
+
+    pub(crate) fn set_reference(
+        &self,
+        py: Python<'_>,
+        cursor: u64,
+        node: Option<u64>,
+        hook: Option<u64>,
+    ) -> PyResult<()> {
+        self.write(py, tracing::info_span!("py.set_reference"), |m| {
+            Ok(m.set_reference(cursor, node, hook)?)
+        })
+    }
 }
 
 /// One session: its tree, cursors, scratchpad, and every cursor's step. It does no IO of its
@@ -568,6 +580,13 @@ impl Session {
         self.shared.remove_label(py, label, None)
     }
 
+    /// Point `cursor`'s reference at `node`, or clear it with `None` (D39). Where the cursor
+    /// stands does not change. Setting the value it has writes nothing. `CursorClosed` if the
+    /// cursor is closed, `NoSuchNode` if `node` is not a node.
+    fn set_reference(&self, py: Python<'_>, cursor: u64, node: Option<u64>) -> PyResult<()> {
+        self.shared.set_reference(py, cursor, node, None)
+    }
+
     // A cursor hook's calls on its own cursor: refused (`NotInHook`) unless a
     // cursor hook job is out for it.
 
@@ -688,6 +707,14 @@ impl Session {
         })
     }
 
+    /// `cursor`'s reference: a node id, or `None` until one is set (D39). A closed cursor
+    /// keeps its own. `NoSuchCursor` if the cursor was never opened.
+    fn reference(&self, py: Python<'_>, cursor: u64) -> PyResult<Option<u64>> {
+        let span = tracing::info_span!("py.reference");
+        self.shared
+            .read(py, span, |i| Ok(i.machine.session.reference(cursor)?))
+    }
+
     /// Drain the `(client, cursor, extension, text)` messages to clients, oldest first: each a
     /// client's input that a `pre_input` hook of `extension` (`None`: not a hook's) halted on
     /// `cursor`.
@@ -765,5 +792,9 @@ impl HandleWrites {
 
     fn remove_label(&self, py: Python<'_>, label: &str) -> PyResult<()> {
         self.shared.remove_label(py, label, self.hook)
+    }
+
+    fn set_reference(&self, py: Python<'_>, cursor: u64, node: Option<u64>) -> PyResult<()> {
+        self.shared.set_reference(py, cursor, node, self.hook)
     }
 }

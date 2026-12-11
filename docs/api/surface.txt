@@ -579,6 +579,7 @@ class CursorState
     property moves: list[Move]
     property moves_since_step: list[Move]
     property next: Next
+    property reference: int | None
 class Draft
     def __new__(cls, body: Body, delivers: Sequence[int], by: Author) -> Draft
     property body: Body
@@ -1336,11 +1337,13 @@ class Session
     def open(self, at: int, by: Author, now: int) -> int
     @staticmethod
     def read(directory: str | PathLike[str]) -> Session
+    def reference(self, cursor: int) -> int | None
     def remove_item(self, id: int) -> None
     def remove_label(self, label: str) -> None
     def send(self, cursor: int, by: Author, text: str, images: Sequence[Image] = ...) -> int
     def set_auto(self, cursor: int, on: bool) -> None
     def set_label(self, label: str, cursor: int) -> None
+    def set_reference(self, cursor: int, node: int | None) -> None
     def step(self, cursor: int, command: bool = False) -> None
     def take_notices(self) -> list[tuple[str, int, str | None, str]]
     property tree: Tree

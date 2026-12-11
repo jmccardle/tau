@@ -401,8 +401,13 @@ pub enum Record {
         label: String,
         cursor: Option<CursorId>,
     },
-    /// A tombstone: the cursor is closed (D17). It keeps its id, its last node
-    /// and its labels; nothing may name it again.
+    /// Set a cursor's reference (D39 §1); no node clears it.
+    Reference {
+        cursor: CursorId,
+        node: Option<NodeId>,
+    },
+    /// A tombstone: the cursor is closed (D17). It keeps its id, its last node,
+    /// its labels and its reference; nothing may name it again.
     Close {
         cursor: CursorId,
     },

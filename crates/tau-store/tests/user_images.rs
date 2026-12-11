@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use tau_core::tree::{Author, Body, Image, ItemData, Record, Session};
-use tau_store::{BASE, Error, HEADER, Store, VERSION, has_image};
+use tau_store::{BASE, Error, HEADER, Store, USER_IMAGES, has_image};
 
 fn png(w: u32, h: u32, salt: u8) -> Vec<u8> {
     let mut d = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
@@ -55,7 +55,7 @@ fn a_session_stays_at_the_base_version_until_a_user_image_is_written() {
     .unwrap();
     s.sync();
     drop(store.save(&mut s).unwrap());
-    assert_eq!(version_of(&d.path().join("log")), VERSION);
+    assert_eq!(version_of(&d.path().join("log")), USER_IMAGES);
     assert!(has_image(d.path(), &image.sha256));
 
     let (_store, again) = Store::open(d.path()).unwrap();
@@ -80,7 +80,7 @@ fn a_pads_images_are_written_before_the_pad_and_only_it_says_3() {
     s.sync();
     store = store.save(&mut s).unwrap();
     assert!(has_image(d.path(), &image.sha256), "before the pad");
-    assert_eq!(version_of(&d.path().join("scratchpad")), VERSION);
+    assert_eq!(version_of(&d.path().join("scratchpad")), USER_IMAGES);
     assert_eq!(
         version_of(&d.path().join("log")),
         BASE,
@@ -109,7 +109,7 @@ fn a_pads_images_are_written_before_the_pad_and_only_it_says_3() {
     s.sync();
     drop(store.save(&mut s).unwrap());
     assert_eq!(version_of(&d.path().join("scratchpad")), BASE);
-    assert_eq!(version_of(&d.path().join("log")), VERSION);
+    assert_eq!(version_of(&d.path().join("log")), USER_IMAGES);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn a_session_created_holding_a_user_image_starts_at_3() {
     assert!(s.outbox.iter().any(|r| matches!(r, Record::Write { .. })));
     let count = s.tree.node_count();
     drop(Store::create(d.path(), &mut s).unwrap());
-    assert_eq!(version_of(&d.path().join("log")), VERSION);
+    assert_eq!(version_of(&d.path().join("log")), USER_IMAGES);
     assert!(has_image(d.path(), &image.sha256));
     let (_store, again) = Store::open(d.path()).unwrap();
     assert_eq!(again.tree.node_count(), count);

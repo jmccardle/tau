@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use tau_core::machine::Machine;
 use tau_core::step::{Answer, Draft, Hook, Job, SampleEnd};
 use tau_core::tree::{Author, Body, Error as CoreError, ItemData, Part, Session, Stop};
-use tau_store::{Error, HEADER, Store, VERSION};
+use tau_store::{BASE, Error, HEADER, Store, USER_IMAGES, VERSION};
 
 /// Input, then auto-step on: what a frontend does to send.
 fn send(m: &mut Machine, cursor: u64, by: Author, text: &str) -> u64 {
@@ -39,6 +39,8 @@ enum Op {
     Reply(usize, bool),
     Go(usize, usize),
     Label(usize, usize),
+    /// Set a cursor's reference to a node, or clear it with `None`.
+    Refer(usize, Option<usize>),
     Input(usize, usize),
     Deliver(usize),
     Close(usize),
@@ -63,6 +65,7 @@ fn op() -> impl Strategy<Value = Op> {
         (n.clone(), any::<bool>()).prop_map(|(c, m)| Op::Reply(c, m)),
         (n.clone(), n.clone()).prop_map(|(c, t)| Op::Go(c, t)),
         (0..3usize, n.clone()).prop_map(|(l, c)| Op::Label(l, c)),
+        (n.clone(), prop::option::of(n.clone())).prop_map(|(c, t)| Op::Refer(c, t)),
         (n.clone(), 0..4usize).prop_map(|(c, a)| Op::Input(c, a)),
         n.clone().prop_map(Op::Deliver),
         n.clone().prop_map(Op::Close),
@@ -101,6 +104,7 @@ fn apply(s: &mut Session, op: &Op) {
         }
         Op::Go(i, t) => s.move_to(cursor(i), node(t), by, 0).unwrap(),
         Op::Label(l, i) => s.set_label(&format!("l{l}"), cursor(i)).unwrap(),
+        Op::Refer(i, t) => s.set_reference(cursor(i), t.map(node)).unwrap(),
         Op::Input(i, a) => {
             let data = ItemData::Input {
                 images: vec![],
@@ -318,6 +322,45 @@ fn a_cut_tail_is_kept_aside() {
         fs::read(d.path().join(format!("dropped-{len}"))).unwrap(),
         b"torn"
     );
+}
+
+fn version_of(dir: &Path) -> u32 {
+    let bytes = fs::read(dir.join("log")).unwrap();
+    u32::from_le_bytes(bytes[8..HEADER].try_into().unwrap())
+}
+
+#[test]
+fn a_log_says_the_newest_version_only_once_it_holds_a_reference() {
+    const {
+        assert!(
+            USER_IMAGES < VERSION,
+            "a reference needs a newer build than a user image"
+        );
+    }
+    let d = dir();
+    let (mut s, c) = Session::create("{}", "sys", 0);
+    let mut store = Store::create(d.path(), &mut s).unwrap();
+    s.set_reference(c, None).unwrap(); // none already: nothing is written
+    s.sync();
+    store = store.save(&mut s).unwrap();
+    assert_eq!(version_of(d.path()), BASE, "an older build still reads it");
+
+    s.set_reference(c, Some(0)).unwrap();
+    s.sync();
+    drop(store.save(&mut s).unwrap());
+    assert_eq!(version_of(d.path()), VERSION);
+    let (store, loaded) = Store::open(d.path()).unwrap();
+    assert_eq!(loaded.reference(c), Ok(Some(0)));
+    assert_eq!(loaded, as_loaded(&s));
+
+    // Cleared, the log still holds the record, so it stays at the newest version.
+    let mut s = loaded;
+    s.set_reference(c, None).unwrap();
+    s.sync();
+    drop(store.save(&mut s).unwrap());
+    assert_eq!(version_of(d.path()), VERSION);
+    let (_, loaded) = Store::open(d.path()).unwrap();
+    assert_eq!(loaded.reference(c), Ok(None));
 }
 
 #[test]

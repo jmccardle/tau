@@ -856,6 +856,7 @@ fn load() {
         ("Label", 0, 0),
         ("Sync", 0, 0),
         ("Close", 0, 0),
+        ("Reference", 0, 0),
     ];
     let mut bodies = 0;
     for (r, e) in records.iter().zip(&encoded) {
@@ -868,6 +869,7 @@ fn load() {
             Record::Label { .. } => 2,
             Record::Sync { .. } => 3,
             Record::Close { .. } => 4,
+            Record::Reference { .. } => 5,
         };
         kinds[k].1 += 1;
         kinds[k].2 += e.len();

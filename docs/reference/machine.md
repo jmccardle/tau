@@ -739,6 +739,16 @@ def remove_label(self, label: str) -> None
 
 Remove `label`. `NoSuchLabel` if it is not set.
 
+### Session.set_reference
+
+```python
+def set_reference(self, cursor: int, node: int | None) -> None
+```
+
+Point `cursor`'s reference at `node`, or clear it with `None` (D39). Where the cursor
+stands does not change. Setting the value it has writes nothing. `CursorClosed` if the
+cursor is closed, `NoSuchNode` if `node` is not a node.
+
 ### Session.hook_move
 
 ```python
@@ -832,6 +842,15 @@ def label(self, label: str) -> int
 ```
 
 The cursor `label` is on.
+
+### Session.reference
+
+```python
+def reference(self, cursor: int) -> int | None
+```
+
+`cursor`'s reference: a node id, or `None` until one is set (D39). A closed cursor
+keeps its own. `NoSuchCursor` if the cursor was never opened.
 
 ### Session.take_notices
 
