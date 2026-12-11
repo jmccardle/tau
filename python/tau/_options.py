@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast, get_type_hints
 
 from tau._config import ConfigError, ModelConfig, Unconfigured, config_fields
 from tau._config_keys import ORDER, TIMEOUTS
-from tau._core import Body, Node, Session
+from tau._core import Body, Config, Node, Session
 from tau._model_sections import build_section, model_options_type
 from tau._values import (
     Context,
@@ -38,7 +38,7 @@ if TYPE_CHECKING:  # _config_layers checks options, so it imports us
 
 
 @dataclass(frozen=True)
-class _Fold:
+class Fold:
     """What the `Config` nodes on one node's walk set, folded: the last `model` named, and per
     extension the options set (each option's last value), since `unset`, the nearest unset
     `Config` on the walk (`None`: there is none)."""
@@ -46,6 +46,33 @@ class _Fold:
     model: str | None = None
     extensions: Mapping[str, Mapping[str, object]] = field(default_factory=lambda: {})
     unset: int | None = None
+
+
+def fold_config(base: Fold, config: Config, node: int | None = None) -> Fold:
+    """`base` with a `Config` (the node `node`) added below it: an unset one starts the fold again
+    (`unset` says where); any other sets its `model` and, option by option, its extensions'
+    options. `ConfigError` for a `config` that is malformed."""
+    if config.data is None:
+        return Fold(unset=node)
+    set_here = config_fields(config)
+    over = set_here.extensions
+    return Fold(
+        base.model if set_here.model is None else set_here.model,
+        {
+            **base.extensions,
+            **{k: {**base.extensions.get(k, {}), **v} for k, v in over.items()},
+        },
+        base.unset,
+    )
+
+
+def fold_nodes(walk: Iterable[Node]) -> Fold:
+    """What the `Config` nodes of `walk` (root first) set, folded as a branch's are."""
+    base = Fold()
+    for here in walk:
+        if isinstance(here.body, Body.Config):
+            base = fold_config(base, here.body.config, here.id)
+    return base
 
 
 def option_fields(extension: str, options: object) -> tuple[Field, ...]:
@@ -175,7 +202,7 @@ class ExtensionOptions:
         self._fields: dict[str, tuple[Field, ...]]
         # Per node, the options its walk's Config nodes set. A node never changes, so each is
         # folded once, from its parent's; a node that is no Config shares its parent's.
-        self._folds: dict[int, _Fold] = {}
+        self._folds: dict[int, Fold] = {}
         self.generation = 0  # up by one at each `reload`: the hub compares the forms only then
         self.reload(extensions)
 
@@ -249,10 +276,10 @@ class ExtensionOptions:
         layered = self._catalog().extensions.get(extension, {})
         return {**layered, **self._fold(node).extensions.get(extension, {})}
 
-    def _fold(self, node: int) -> _Fold:
+    def _fold(self, node: int) -> Fold:
         tree = self._session.tree
         chain: list[Node] = []
-        base = _Fold()
+        base = Fold()
         current: int | None = node
         while current is not None:
             if current in self._folds:
@@ -262,19 +289,8 @@ class ExtensionOptions:
             chain.append(here)
             current = here.parent
         for here in reversed(chain):
-            if isinstance(here.body, Body.Config) and here.body.config.data is None:
-                base = _Fold(unset=here.id)
-            elif isinstance(here.body, Body.Config):
-                set_here = config_fields(here.body.config)
-                over = set_here.extensions
-                base = _Fold(
-                    base.model if set_here.model is None else set_here.model,
-                    {
-                        **base.extensions,
-                        **{k: {**base.extensions.get(k, {}), **v} for k, v in over.items()},
-                    },
-                    base.unset,
-                )
+            if isinstance(here.body, Body.Config):
+                base = fold_config(base, here.body.config, here.id)
             self._folds[here.id] = base
         return base
 

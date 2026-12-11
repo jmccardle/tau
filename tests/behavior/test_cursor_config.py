@@ -9,7 +9,7 @@ import pytest
 from fakes import FAKE_MODEL, FAKE_PROVIDER, FakeProvider
 from harness import Harness, say, scenario
 
-from tau import Author, Body, Config, Ending, ModelCatalog, read_models
+from tau import Author, Body, Config, Cursor, Ending, ModelCatalog, StepLimit, read_models
 
 CHEAP = "cheap"
 OTHER = "other"
@@ -259,3 +259,83 @@ async def test_the_override_survives_a_restart(tmp_path: Path) -> None:
     await ask(again, "after")
     assert models_asked(again) == [CHEAP]
     await again.close()
+
+
+def line_configs(h: Harness) -> list[Body]:
+    """The `Config` bodies on the walk of the cursor's node, root first."""
+    walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
+    return [n.body for n in walk if isinstance(n.body, Body.Config)]
+
+
+async def read_limit(cursor: Cursor) -> str:
+    """The step limit in force where the cursor stands."""
+    return str(cursor.options_of("step_limit").limit)
+
+
+class Reader:
+    name = "reader"
+    commands = (read_limit,)
+
+
+async def with_limit(tmp_path: Path) -> Harness:
+    h = await Harness.create(
+        tmp_path,
+        catalog=three_models(),
+        provider=FakeProvider([say(f"r{i}") for i in range(4)]),
+        extensions=[StepLimit(), Reader()],
+    )
+    await h.configure("step_limit", {"limit": 7})
+    await h.settle()
+    return h
+
+
+@scenario
+async def test_an_override_the_line_already_says_writes_nothing_after_an_unrelated_option(
+    tmp_path: Path,
+) -> None:
+    """The line says model fake, then a later node sets an option: the settings in force are
+    the same with or without the cursor's, so no node is placed."""
+    h = await with_limit(tmp_path)
+    await command(h, "cursor_model", FAKE_MODEL)
+    before = line_configs(h)
+    await ask(h, "go")
+    assert line_configs(h) == before
+    assert models_asked(h) == [FAKE_MODEL]
+    await h.close()
+
+
+@scenario
+async def test_a_model_only_override_keeps_the_options_of_the_line_it_stands_on(
+    tmp_path: Path,
+) -> None:
+    h = await with_limit(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "go")
+    node = h.session.tree.node(h.session.tree.node(h.session.cursor(h.cursor).at).parent)
+    assert isinstance(node.body, Body.Config)
+    assert node.body.config.data == '{"model":"cheap"}', "just the cursor's settings, canonical"
+    assert models_asked(h) == [CHEAP]
+    assert await h.run("read_limit") == "7"
+    await h.close()
+
+
+@scenario
+async def test_a_redundant_model_after_an_unrelated_option_writes_nothing(tmp_path: Path) -> None:
+    h = await with_limit(tmp_path)
+    nodes = len(h.nodes())
+    await command(h, "model", FAKE_MODEL)
+    assert len(h.nodes()) == nodes, "the line's merged settings say it already"
+    await command(h, "model", CHEAP)
+    assert len(h.nodes()) == nodes + 1
+    await command(h, "model", CHEAP)
+    assert len(h.nodes()) == nodes + 1
+    await h.close()
+
+
+@scenario
+async def test_the_configs_this_writes_are_canonical_text(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "model", CHEAP)
+    data = [n.body.config.data for n in h.nodes()[3:] if isinstance(n.body, Body.Config)]
+    assert data == ['{"model":"cheap"}']
+    await h.close()

@@ -4,8 +4,11 @@
 on the experiment branch `exp/TAU-q-cursor-reference` and is not merged. Stage two's core part is
 built there too, also proposed and pending John: section 2 (an unset `Config`, a new session's
 root, τ starting with no model) and core's part of section 3 (a sample where the nearest `Config`
-is unset fails, naming it). A cursor's own config (section 3's steps 1 to 4), `/cursor_model`, the
-first definitions' unset `Config` and the hook points are not built.
+is unset fails, naming it). A cursor's own config (section 3's steps 1 to 4), `/cursor_model` and
+`/model`'s steps are built there too, proposed. Also built there, proposed and pending John: the first definitions' unset `Config`
+and definitions written as values (section 1), and a hook's state (section 4's script bullets;
+D37 §1 and §2 say how). A job's unset `Config` hangs under its `job` node, not where its caller
+stood (section 4, "A job's line stays configured"). The hook points are not built.
 It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
 the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
 
@@ -96,39 +99,53 @@ is unchanged: it finds a node, and that node may say "none".
 
 Proposed 2026-12-11 (John), pending his review of this text. Core's rule does not change: a
 sample uses the nearest `Config` on the walk of `at`, and fails, naming the node, if that is
-unset. A cursor's own config is put on its line before it samples:
+unset. The settings in force at a node are its walk's `Config` nodes merged from the root down,
+a node holding only what it sets, and starting again at an unset one (the fold an extension's
+options and the model are read with). A cursor's own settings are put on its line before it
+samples:
 
-1. The cursor's config is the nearest `Config` on its reference walk, if there is one and it is
-   not unset. A cursor without one samples as it does today.
-2. If that config equals the nearest `Config` on the walk of `at`, nothing is written.
-3. Else, if the node where the cursor stands has a `Config` child equal to it, the cursor moves
-   to that child.
-4. Else a `Config` node holding it is appended where the cursor stands.
+1. The cursor's settings are the `Config` nodes of its reference walk, merged by that same fold
+   from its nearest unset node down. With none (no reference, or nothing set below the unset
+   node) it samples as it does today and nothing is written.
+2. Compare the settings in force where the cursor stands with those that would be in force if a
+   node holding the cursor's settings were added there. If they are the same, nothing is
+   written.
+3. Else, if the node where the cursor stands has a `Config` child equal to a node holding just
+   the cursor's settings, the cursor moves to that child.
+4. Else such a `Config` node is appended where the cursor stands.
 
-The reply is then written under that node. So a cursor's override is `/model` asked each time it
-generates, and no more than that.
+The node holds just the cursor's settings, never the merged result of the line. So an override of
+the model alone inherits every other option from the line the cursor stands on (a cheap
+summarizer stands anywhere and keeps the line's options), and it is `/model` and `/config` asked
+each time the cursor generates, no more. The reply is written under that node.
 
 - **The tree says who wrote what, as it does today.** Usage, price, the context-window check and
   the model a client shows read the nearest `Config` on a reply's walk. A reply records nothing
   new.
+- **A `Config` is written canonically** by `/model`, `/cursor_model` and this step: keys sorted at
+  every level, compact separators, so equal settings are equal text. Equality is read from the
+  parsed values: key order and whitespace never matter, and an older node written with other
+  separators is equal to the same settings.
 - **No point of the tree gets two equal `Config` children.** A cursor that generates again from
   one node, or two cursors with one override, share the node; their replies are siblings under
-  it. Equal means the whole config, each extension's section included.
+  it.
 - The config stays on the line. A cursor without an override that goes on from there uses it,
   and the node shows which config was acting. Two cursors that act at once from one node make
   two children.
 - A line below an unset node is configured from the first reply an overriding cursor writes
   there.
 - Before a cursor's first sample at a place, a client shows the line's config, not the cursor's.
-- An override replaces the whole config. Changing one setting and keeping the rest is layering,
-  and is not decided here.
+- **Known consequence:** the config is placed before any `pre_sample` hook that answers the
+  sample runs, so a cursor with settings and a script hook (or a job) that answers with a draft
+  gets a `Config` node although no model is asked.
 
-- **`/model` sets the line's config, as it does today**, for every cursor on that line, and by
-  the same steps 2 to 4: it writes nothing when the line already has that config, and moves to
-  an equal `Config` child where there is one (John, 2026-12-11). Today it writes a node each
-  time.
-- **`/cursor_model`** appends a `Config` under the cursor's reference and moves the reference to
-  it: this cursor alone, wherever it goes.
+- **`/model X` sets the line's model**, as it does today, for every cursor on that line: it
+  writes nothing when the settings in force at the node already say model X (a later node that
+  sets an unrelated option does not matter), moves to an equal `Config` child where there is
+  one, and otherwise writes one (John, 2026-12-11). Today it writes a node each time.
+- **`/cursor_model X`** writes nothing when the cursor's merged settings already say model X;
+  otherwise it appends, as a value node, a `Config` setting only the model under the cursor's
+  reference and moves the reference to it: this cursor alone, wherever it goes.
 
 ### 4. Definitions: jobs, bots, agents
 
@@ -217,7 +234,6 @@ Each stops for review.
 
 ## Not decided
 
-- Layering: a cursor override that changes one setting of the line's config.
 - Whether `Jobs` refuses a second cursor whose reference is a job's definition, or leaves it to
   the label.
 - Whether a bare step on a batch that another cursor is still running runs it again (core's rule

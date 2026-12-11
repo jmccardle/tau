@@ -14,15 +14,16 @@ one. A cursor's config is the nearest `Config` on its reference walk that is not
 whole config replaces the line's, with no merging of settings.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar
 
 from tau._config import model_config
-from tau._core import Body, Config, Node
+from tau._core import Body, Config
 from tau._handles import Cursor, Subject
+from tau._options import fold_config, fold_nodes
 from tau._sessions import read_name, rename_session
-from tau._value_nodes import same_value, stand_on_value, value_child
+from tau._value_nodes import canonical_config, stand_on_value, value_child
 from tau._values import Model
 
 NAME = "tau"
@@ -35,22 +36,20 @@ PLACE_ORDER = -200
 line a sample is made from."""
 
 
-def _nearest(walk: Sequence[Node]) -> Body.Config | None:
-    """The body of the nearest `Config` on `walk` (it may be unset), or `None`."""
-    return next((n.body for n in reversed(walk) if isinstance(n.body, Body.Config)), None)
-
-
 def place_config(cursor: Cursor) -> None:
-    """Put the cursor's own config on its line (D39 section 3), so the sample is made from it.
-    Its config is the nearest `Config` of its reference walk if that is not unset; nothing if
-    the line's nearest `Config` already equals it, else the cursor stands on an equal `Config`
-    child of its node, else on a new one."""
-    own = _nearest(cursor.reference_walk(cursor.id))
-    if own is None or own.config.data is None:
+    """Put the cursor's own settings on its line (D39 section 3), so the sample is made from
+    them. Its settings are the `Config` nodes of its reference walk folded from the nearest unset
+    one, as a line's are. Nothing is written where adding a node that holds them would leave the
+    line's settings as they are; else the cursor stands on an equal `Config` child of its node,
+    or on a new one holding just its settings."""
+    own = fold_nodes(cursor.reference_walk(cursor.id))
+    if own.model is None and not own.extensions:
         return
-    line = _nearest(cursor.walk())
-    if line is None or not same_value(line, own):
-        stand_on_value(cursor, own)
+    body = canonical_config(own.model, own.extensions)
+    line = fold_nodes(cursor.walk())
+    after = fold_config(line, body.config)
+    if (after.model, after.extensions) != (line.model, line.extensions):
+        stand_on_value(cursor, body)
 
 
 async def model(cursor: Cursor, model: Model) -> None:
@@ -58,30 +57,21 @@ async def model(cursor: Cursor, model: Model) -> None:
 
     Nothing is written where the branch is on it already."""
     cursor.resolved_model(model)
-    wanted = wanted_body(model)
-    line = _nearest(cursor.walk())
-    if line is None or not same_value(line, wanted):
-        stand_on_value(cursor, wanted)
+    if fold_nodes(cursor.walk()).model != model:
+        stand_on_value(cursor, canonical_config(model, {}))
 
 
 async def cursor_model(cursor: Cursor, model: Model) -> None:
     """Switch this cursor alone to a configured model, wherever it goes: its next sample puts the
     model on the line it stands on."""
     cursor.resolved_model(model)
-    wanted = wanted_body(model)
     state = cursor.cursor(cursor.id)
     reference = state.reference
     if reference is None:  # a definition starts with an unset Config where the cursor began
         reference = value_child(cursor, state.moves[0].to, Body.Config(Config(None)))
-    own = _nearest(cursor.reference_walk(cursor.id))
-    if reference == state.reference and own is not None and same_value(own, wanted):
-        return  # its config is this already
-    cursor.set_reference(cursor.id, value_child(cursor, reference, wanted))
-
-
-def wanted_body(model: str) -> Body:
-    """The `Config` body that sets `model` and nothing else."""
-    return Body.Config(model_config(model))
+    elif fold_nodes(cursor.reference_walk(cursor.id)).model == model:
+        return  # its settings say this already
+    cursor.set_reference(cursor.id, value_child(cursor, reference, canonical_config(model, {})))
 
 
 async def config(cursor: Cursor, extension: str, values: Mapping[str, object]) -> None:

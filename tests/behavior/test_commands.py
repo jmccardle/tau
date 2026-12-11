@@ -618,7 +618,7 @@ async def test_model_writes_a_config_node_and_the_next_sample_uses_it(tmp_path: 
     await h.settle()
     config = h.session.tree.node(h.session.cursor(h.cursor).at)
     assert isinstance(config.body, Body.Config)
-    assert config.body.config.data == '{"model": "alt"}'
+    assert config.body.config.data == '{"model":"alt"}'
     assert config.by.__class__.__name__ == "Extension"
     await h.send("two")
     await h.settle()

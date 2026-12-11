@@ -12,9 +12,24 @@ parse is equal only to the same text, in both.
 """
 
 import json
+from collections.abc import Mapping
 
-from tau._core import Body
+from tau._core import Body, Config
 from tau._handles import Cursor, TreeHandle
+
+
+def canonical_config(
+    model: str | None, extensions: Mapping[str, Mapping[str, object]]
+) -> Body.Config:
+    """The `Config` body that sets `model` and the options in `extensions`, and nothing else, as
+    canonical text: keys sorted at every level, compact separators. Equal settings are then equal
+    text. (`model_config` writes the same settings with the default separators.)"""
+    fields: dict[str, object] = {}
+    if model is not None:
+        fields["model"] = model
+    if extensions:
+        fields["extensions"] = extensions
+    return Body.Config(Config(json.dumps(fields, sort_keys=True, separators=(",", ":"))))
 
 
 def _json(text: str) -> tuple[bool, object]:
