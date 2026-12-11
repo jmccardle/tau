@@ -1,28 +1,86 @@
 """The built-in extensions: `tau` (D16 section 2) and `session_name` (D18 section 3).
 
-`tau` is `/model`, and `/config`'s function.
+`tau` is `/model`, `/cursor_model` and `/config`'s function, and the `pre_sample` hook that puts a
+cursor's own config on its line (D39 section 3).
 
-Both write a `Config` node on the cursor's branch as a step of the cursor; the file stays
-`tau config`'s to edit. `/model` is a command like any other. `/config` takes a mapping, which
-the type language has no hint for, so it is not listed: `Commands.configure` runs `config`.
+`/model` and `/config` write a `Config` node on the cursor's branch as a step of the cursor; the
+file stays `tau config`'s to edit. `/model` is a command like any other. `/config` takes a
+mapping, which the type language has no hint for, so it is not listed: `Commands.configure` runs
+`config`.
+
+A `Config` is a value node (`tau._value_nodes`): `/model` and the hook write nothing where the
+line already has that config, and stand on an equal `Config` child of the cursor's node if it has
+one. A cursor's config is the nearest `Config` on its reference walk that is not unset; the
+whole config replaces the line's, with no merging of settings.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import ClassVar
 
 from tau._config import model_config
-from tau._core import Body
-from tau._handles import Cursor
+from tau._core import Body, Config, Node
+from tau._handles import Cursor, Subject
 from tau._sessions import read_name, rename_session
+from tau._value_nodes import same_value, stand_on_value, value_child
 from tau._values import Model
 
 NAME = "tau"
 SESSION_NAME = "session_name"
 
 
+PLACE_ORDER = -200
+"""The order of the hook that places a cursor's config: before every other `pre_sample` hook
+(`GUARD` is -100), since a budget, a count and the compaction limit all read the model of the
+line a sample is made from."""
+
+
+def _nearest(walk: Sequence[Node]) -> Body.Config | None:
+    """The body of the nearest `Config` on `walk` (it may be unset), or `None`."""
+    return next((n.body for n in reversed(walk) if isinstance(n.body, Body.Config)), None)
+
+
+def place_config(cursor: Cursor) -> None:
+    """Put the cursor's own config on its line (D39 section 3), so the sample is made from it.
+    Its config is the nearest `Config` of its reference walk if that is not unset; nothing if
+    the line's nearest `Config` already equals it, else the cursor stands on an equal `Config`
+    child of its node, else on a new one."""
+    own = _nearest(cursor.reference_walk(cursor.id))
+    if own is None or own.config.data is None:
+        return
+    line = _nearest(cursor.walk())
+    if line is None or not same_value(line, own):
+        stand_on_value(cursor, own)
+
+
 async def model(cursor: Cursor, model: Model) -> None:
-    """Switch this branch to a configured model."""
-    cursor.set_model(model)
+    """Switch this branch to a configured model; nothing is written where the branch is on it
+    already."""
+    cursor.resolved_model(model)
+    wanted = wanted_body(model)
+    line = _nearest(cursor.walk())
+    if line is None or not same_value(line, wanted):
+        stand_on_value(cursor, wanted)
+
+
+async def cursor_model(cursor: Cursor, model: Model) -> None:
+    """Switch this cursor alone to a configured model, wherever it goes: its next sample puts the
+    model on the line it stands on."""
+    cursor.resolved_model(model)
+    wanted = wanted_body(model)
+    state = cursor.cursor(cursor.id)
+    reference = state.reference
+    if reference is None:  # a definition starts with an unset Config where the cursor began
+        reference = value_child(cursor, state.moves[0].to, Body.Config(Config(None)))
+    own = _nearest(cursor.reference_walk(cursor.id))
+    if reference == state.reference and own is not None and same_value(own, wanted):
+        return  # its config is this already
+    cursor.set_reference(cursor.id, value_child(cursor, reference, wanted))
+
+
+def wanted_body(model: str) -> Body:
+    """The `Config` body that sets `model` and nothing else."""
+    return Body.Config(model_config(model))
 
 
 async def config(cursor: Cursor, extension: str, values: Mapping[str, object]) -> None:
@@ -32,10 +90,18 @@ async def config(cursor: Cursor, extension: str, values: Mapping[str, object]) -
 
 
 class Tau:
-    """The built-in extension: `/model`."""
+    """The built-in extension: `/model`, `/cursor_model`, and the hook that places a cursor's own
+    config on its line before it samples."""
 
     name = NAME
-    commands = (model,)
+    commands = (model, cursor_model)
+    order: ClassVar[Mapping[str, int]] = {"pre_sample": PLACE_ORDER}
+
+    async def pre_sample(self, cursor: Cursor, subject: Subject) -> None:
+        """Place the cursor's own config on its line, unless an earlier hook has already answered
+        the sample (no model is asked, so no config is needed)."""
+        if subject.draft is None:
+            place_config(cursor)
 
 
 class SessionName:

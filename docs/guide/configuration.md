@@ -144,7 +144,10 @@ that sees it as 1k.
 
 A session records the *name* of its model, not the settings. Editing a model in your config
 therefore changes every session that names it, and a name that no longer resolves fails that
-session's next sample. `/model NAME` in a session switches that branch to another configured model.
+session's next sample. `/model NAME` in a session switches that branch to another configured model: it writes a `Config`
+node, unless the branch is on that model already, and stands on an equal `Config` node the cursor's
+place already has. `/cursor_model NAME` switches this cursor alone, wherever it goes: before each
+sample the cursor puts its model on the line it stands on, as `/model` would.
 
 ### `tau config check`
 

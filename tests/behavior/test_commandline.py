@@ -242,6 +242,7 @@ async def test_command_names_complete_after_a_slash(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, extensions=[Lines()])
     assert await complete(h, "/") == [
         "/model",
+        "/cursor_model",
         "/configure",
         "/tag",
         "/load",
@@ -428,7 +429,7 @@ async def test_completion_offers_bare_names_of_unique_commands_and_qualified_sha
     tmp_path: Path,
 ) -> None:
     h = await Harness.create(tmp_path, extensions=[A(), B()])
-    assert await complete(h, "/") == ["/model", "/a:note", "/only_a", "/b:note"]
+    assert await complete(h, "/") == ["/model", "/cursor_model", "/a:note", "/only_a", "/b:note"]
     assert await complete(h, "/on") == ["/only_a"]
     assert await complete(h, "/a") == ["/a:note"]
     assert await complete(h, "/b:") == ["/b:note"]

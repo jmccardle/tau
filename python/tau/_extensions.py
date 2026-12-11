@@ -673,7 +673,13 @@ def _inspect(inputs: _Inputs, explicit: Sequence[str], discover: bool) -> Inspec
     _load_keys(candidates, inputs, run)
     run.errors += counter_needed(run.extensions, run.counter)
     first = ExtensionSource(
-        tau.name, "always", "built-in", "built-in", None, (tau.name,), ("tau:model",)
+        tau.name,
+        "always",
+        "built-in",
+        "built-in",
+        None,
+        (tau.name,),
+        ("tau:model", "tau:cursor_model"),
     )
     added = ExtensionSource(
         SESSION_NAME,

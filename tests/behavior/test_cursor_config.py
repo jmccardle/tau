@@ -1,0 +1,261 @@
+"""A cursor's own config (D39 section 3): `/cursor_model` sets it on the cursor's reference, and
+the cursor places it on its line before it samples. `/model` follows the same steps: nothing is
+written where the line already has the config, and an equal `Config` child is stood on."""
+
+import json
+from pathlib import Path
+
+import pytest
+from fakes import FAKE_MODEL, FAKE_PROVIDER, FakeProvider
+from harness import Harness, say, scenario
+
+from tau import Author, Body, Config, Ending, ModelCatalog, read_models
+
+CHEAP = "cheap"
+OTHER = "other"
+
+
+def three_models() -> ModelCatalog:
+    names = (FAKE_MODEL, CHEAP, OTHER)
+    return read_models(cli={"models": {n: {"model": n, "provider": FAKE_PROVIDER} for n in names}})
+
+
+async def start(tmp_path: Path, replies: int = 8, *, unconfigured: bool = False) -> Harness:
+    h = await Harness.create(
+        tmp_path,
+        catalog=three_models(),
+        provider=FakeProvider([say(f"r{i}") for i in range(replies)]),
+        unconfigured=unconfigured,
+    )
+    await h.settle()
+    return h
+
+
+def settings(body: Body) -> str | None:
+    """The model a `Config` body names (`unset` for an unset one), else `None`."""
+    if not isinstance(body, Body.Config):
+        return None
+    data = body.config.data
+    return "unset" if data is None else json.loads(data).get("model")
+
+
+def placed(h: Harness) -> list[tuple[int, int | None, str]]:
+    """Every `Config` node that names a model: id, parent, and the model."""
+    return [
+        (n.id, n.parent, m)
+        for n in h.nodes()
+        if (m := settings(n.body)) is not None and m != "unset"
+    ]
+
+
+def models_asked(h: Harness) -> list[str]:
+    return [r.model.model for r in h.provider.requests]
+
+
+def children(h: Harness, parent: int) -> list[int]:
+    return h.session.tree.children(parent)
+
+
+async def command(h: Harness, name: str, model: str, cursor: int | None = None) -> None:
+    await h.run(name, {"model": model}, cursor)
+    await h.settle()
+
+
+async def ask(h: Harness, text: str, cursor: int | None = None) -> None:
+    await h.send(text, cursor)
+    await h.settle()
+    assert (await h.view(cursor)).ending == Ending.Done()
+
+
+@scenario
+async def test_an_overriding_cursors_first_reply_at_a_place_is_preceded_by_one_config(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    before = len(h.nodes())
+    await ask(h, "one")
+    first = placed(h)[-1]
+    assert first[2] == CHEAP
+    assert first[0] >= before
+    after_first = len(placed(h))
+    await ask(h, "two")
+    assert len(placed(h)) == after_first, "its second reply there adds no Config"
+    assert models_asked(h) == [CHEAP, CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_a_move_and_cursor_model_alone_make_no_model_request(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await h.go_to(0)
+    await h.settle()
+    assert h.provider.requests == []
+    assert [m for _, _, m in placed(h)] == [FAKE_MODEL, CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_regenerating_from_the_same_node_reuses_the_config_child(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "question")
+    user = next(n.id for n in h.nodes() if isinstance(n.body, Body.User))
+    node = next(p[0] for p in placed(h) if p[0] > user)
+    await h.go_to(user)
+    await h.settle()
+    await h.step()
+    await h.settle()
+    assert [p for p in placed(h) if p[0] > user] == [(node, user, CHEAP)]
+    assert len(children(h, node)) == 2, "the two replies are siblings under one Config"
+    await h.close()
+
+
+@scenario
+async def test_two_cursors_with_one_override_at_a_node_share_the_config_child(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    at = h.session.append(h.session.cursor(h.cursor).at, Body.User("q"), Author.Tools(), 0)
+    a, b, c = [await h.client.open(at) for _ in range(3)]
+    await h.settle()
+    for cursor, model in ((a, CHEAP), (b, CHEAP), (c, OTHER)):
+        await command(h, "cursor_model", model, cursor)
+    for cursor in (a, b, c):
+        await h.step(cursor)
+        await h.settle()
+    under = [p for p in placed(h) if p[1] == at]
+    assert sorted(m for _, _, m in under) == [CHEAP, OTHER], "equal overrides share, others differ"
+    await h.close()
+
+
+@scenario
+async def test_a_plain_cursor_afterwards_uses_the_placed_config(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "one")
+    other = await h.client.open(h.session.cursor(h.cursor).at)
+    await h.settle()
+    await ask(h, "two", other)
+    assert models_asked(h) == [CHEAP, CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_an_overriding_cursor_samples_under_an_unset_root_and_a_plain_one_fails(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path, unconfigured=True)
+    plain = await h.client.open(h.session.cursor(h.cursor).at)
+    await h.settle()
+    await h.send("plain", plain)
+    await h.settle()
+    failure = (await h.view(plain)).ending
+    assert failure == Ending.Failed(
+        "no model is configured: the Config at node 0 is unset; /model sets one"
+    )
+    assert h.provider.requests == []
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "mine")
+    assert models_asked(h) == [CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_the_override_travels_with_the_cursor(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "one")
+    system = 1
+    await h.go_to(system)
+    count = len(placed(h))
+    await ask(h, "elsewhere")
+    assert len(placed(h)) == count + 1
+    _, parent, model = placed(h)[-1]
+    assert model == CHEAP
+    assert parent is not None
+    assert h.session.tree.node(parent).parent == system, "it follows the new message"
+    assert models_asked(h) == [CHEAP, CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_twice_with_one_model_adds_no_node_and_a_b_a_makes_three(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    once = len(h.nodes())
+    await command(h, "cursor_model", CHEAP)
+    assert len(h.nodes()) == once
+    await command(h, "cursor_model", OTHER)
+    await command(h, "cursor_model", CHEAP)
+    reference = h.session.cursor(h.cursor).reference
+    assert reference is not None
+    walk = [settings(n.body) for n in h.session.tree.walk(reference)]
+    assert [m for m in walk if m is not None] == ["unset", FAKE_MODEL, "unset", CHEAP, OTHER, CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_refuses_a_model_the_catalog_lacks(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    nodes = len(h.nodes())
+    with pytest.raises(ValueError, match=r"configured model, not 'nope'"):
+        await command(h, "cursor_model", "nope")
+    assert len(h.nodes()) == nodes
+    assert h.session.cursor(h.cursor).reference is None
+    await h.close()
+
+
+@scenario
+async def test_model_writes_nothing_on_the_line_and_stands_on_an_equal_child(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    start_at = h.session.cursor(h.cursor).at
+    nodes = len(h.nodes())
+    await command(h, "model", FAKE_MODEL)
+    assert len(h.nodes()) == nodes, "the line is on it already"
+    await command(h, "model", CHEAP)
+    assert len(h.nodes()) == nodes + 1
+    await h.go_to(start_at)
+    await h.settle()
+    await command(h, "model", CHEAP)
+    assert len(h.nodes()) == nodes + 1, "an equal Config child is stood on"
+    assert settings(h.session.tree.node(h.session.cursor(h.cursor).at).body) == CHEAP
+    await h.close()
+
+
+@scenario
+async def test_settings_equal_in_another_key_order_are_equal(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    at = h.session.cursor(h.cursor).at
+    other = await h.client.open(at)
+    written = h.session.append(
+        at,
+        Body.Config(Config('{ "extensions": {}, "model": "cheap" }')),
+        h.session.tree.node(at).by,
+        0,
+    )
+    await h.settle()
+    await command(h, "cursor_model", CHEAP, other)
+    await h.send("go", other)
+    await h.settle()
+    assert [p for p in placed(h) if p[1] == at] == [(written, at, CHEAP)]
+    await h.close()
+
+
+@scenario
+async def test_the_override_survives_a_restart(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await h.settle()
+    await h.close()
+    again = await Harness.load(
+        tmp_path, catalog=three_models(), provider=FakeProvider([say("back")])
+    )
+    await ask(again, "after")
+    assert models_asked(again) == [CHEAP]
+    await again.close()

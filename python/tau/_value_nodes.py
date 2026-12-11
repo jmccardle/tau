@@ -31,11 +31,8 @@ def same_text(a: str, b: str) -> bool:
 
 
 def same_value(a: Body, b: Body) -> bool:
-    """Whether the bodies `a` and `b` are equal values (the module docstring). `TypeError` if
-    either is neither a `Config` nor a `Custom`."""
-    for body in (a, b):
-        if not isinstance(body, Body.Config | Body.Custom):
-            raise TypeError(f"a value node is a Config or a Custom, not {type(body).__name__}")
+    """Whether the bodies `a` and `b` are equal values (the module docstring); a body that is
+    no value is equal to none."""
     match a, b:
         case Body.Config(), Body.Config():
             x, y = a.config.data, b.config.data
@@ -48,10 +45,16 @@ def same_value(a: Body, b: Body) -> bool:
             return False
 
 
+def _need_value(body: Body) -> None:
+    if not isinstance(body, Body.Config | Body.Custom):
+        raise TypeError(f"a value node is a Config or a Custom, not {type(body).__name__}")
+
+
 def value_child(handle: TreeHandle, parent: int, body: Body) -> int:
     """The first child of `parent` whose body is equal to `body`; if there is none, `body`
     appended under `parent` (as `TreeHandle.append` does: no cursor moves). Returns its id.
-    `NoSuchNode` for a `parent` that is not a node, `TypeError` for a body that is no value."""
+    `NoSuchNode` for a `parent` that is not a node, `TypeError` for a `body` that is no value."""
+    _need_value(body)
     tree = handle.tree
     for child in tree.children(parent):
         if same_value(tree.node(child).body, body):
@@ -62,7 +65,8 @@ def value_child(handle: TreeHandle, parent: int, body: Body) -> int:
 def stand_on_value(cursor: Cursor, body: Body) -> int:
     """Stand `cursor` on a child of its node whose body is equal to `body`: move onto it if there
     is one, else `Cursor.write` `body` (append and move in one record). Returns the id of the
-    node it stands on."""
+    node it stands on. `TypeError` for a `body` that is no value."""
+    _need_value(body)
     tree = cursor.tree
     here = cursor.cursor(cursor.id).at
     for child in tree.children(here):
