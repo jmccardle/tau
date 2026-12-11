@@ -671,7 +671,9 @@ def value(text: str, schema: Json) -> object
 ```
 
 The decoded JSON `text` stands for under `schema`: a command's argument, or the answer
-to a question. `ValueError` if it stands for none.
+to a question. `ValueError` if it stands for none. The word `none` stands for `None` where the
+parameter can be (`T | None`) and `none` is not a text it takes as itself (a plain `str`, or
+a `Literal` that lists it): `/cursor_model none`.
 
 ## tau.commandline.values
 

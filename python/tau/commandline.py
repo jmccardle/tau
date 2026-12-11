@@ -123,9 +123,13 @@ def _scalar(word: str, schema: Json) -> object:
 
 def value(text: str, schema: Json) -> object:
     """The decoded JSON `text` stands for under `schema`: a command's argument, or the answer
-    to a question. `ValueError` if it stands for none."""
+    to a question. `ValueError` if it stands for none. The word `none` stands for `None` where the
+    parameter can be (`T | None`) and `none` is not a text it takes as itself (a plain `str`, or
+    a `Literal` that lists it): `/cursor_model none`."""
     alternatives = cast("list[Json] | None", schema.get("anyOf"))
     if alternatives is not None:
+        if text == "none" and _none_is_null(alternatives):
+            return None
         problems: list[str] = []
         for alternative in alternatives:
             if alternative.get("type") == "null":
@@ -147,6 +151,18 @@ def value(text: str, schema: Json) -> object:
         items = cast("Json", schema["items"])
         return [value(w.strip(), items) for w in text.split(",")] if text else []
     return _scalar(text, schema)
+
+
+def _none_is_null(alternatives: list[Json]) -> bool:
+    """Whether the word `none` is the null of `alternatives` (`value`): there is a null, and no
+    alternative is a plain string or lists `none`."""
+    if not any(a.get("type") == "null" for a in alternatives):
+        return False
+    for a in alternatives:
+        plain = a.get("type") == "string" and "format" not in a and "enum" not in a
+        if plain or "none" in cast("list[object]", a.get("enum", [])):
+            return False
+    return True
 
 
 def _array_hint(text: str, schema: Json) -> str:

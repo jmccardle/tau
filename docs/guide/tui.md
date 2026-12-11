@@ -69,7 +69,8 @@ command with `[draft]` in it, is drawn as it is: square brackets are never style
   one in use says `(current)`. `/model NAME` switches without asking. The model is the cursor's: a
   `Config` node on its branch, written once under a node: it writes none if the branch is on that
   model already. **`/cursor_model NAME`** is this cursor's own model, wherever it goes (D39,
-  proposed): its next sample puts that model on the line it stands on.
+  proposed): its next sample puts that model on the line it stands on. `/cursor_model none`
+  removes it, and the cursor follows its line again.
 - **`/config`** opens a picker of the extensions that have options, then the options of the one
   you pick: a form with each option showing its value now. Apply sends only what you changed, as
   a `Config` node, so it holds **on this branch**. Turn on *save for every session* to write the

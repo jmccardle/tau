@@ -591,3 +591,20 @@ async def test_usage_json_is_typed_as_a_word_or_as_format_json(tmp_path: Path) -
     assert parse("/usage format=text", infos).args == {"format": "text"}
     with pytest.raises(ValueError, match="format"):
         parse("/usage yaml", infos)
+
+
+@scenario
+async def test_the_word_none_is_null_for_a_nullable_parameter_that_is_not_plain_text(
+    tmp_path: Path,
+) -> None:
+    """`/cursor_model none`: a `Model | None` takes `none` as `None`; a `str | None` keeps it as
+    the text, and any other word is read as before."""
+    h = await Harness.create(tmp_path, extensions=[Lines()])
+    forms = {form.name: form for form in await commands(h)}
+    model_form = next(f for f in await commands(h) if f.name == "cursor_model")
+    model_schema = model_form.schema["properties"]["model"]  # type: ignore[index]
+    assert value("none", model_schema) is None
+    assert value("fake", model_schema) == "fake"
+    note_schema = forms["load"].schema["properties"]["note"]  # type: ignore[index]
+    assert value("none", note_schema) == "none"
+    await h.close()

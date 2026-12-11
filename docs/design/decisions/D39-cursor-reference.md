@@ -147,6 +147,15 @@ each time the cursor generates, no more. The reply is written under that node.
 - **`/cursor_model X`** writes nothing when the cursor's merged settings already say model X;
   otherwise it appends, as a value node, a `Config` setting only the model under the cursor's
   reference and moves the reference to it: this cursor alone, wherever it goes.
+- **`/cursor_model none`** removes the cursor's own settings (John, 2026-12-11; proposed, pending
+  his review of this text): it appends an unset `Config`, as a value node, under the cursor's
+  reference and moves the reference to it, so the cursor follows its line again and nothing is
+  placed before its samples. Config merging starts again at every unset node, so the rest of the
+  reference walk is as it was. It writes nothing for a cursor with no reference or with no settings of
+  its own. The command's `model` is a `Model | None`, and `none` is the command line's word for
+  `None` where a parameter is nullable and `none` is not a text it takes as itself
+  (`tau.commandline.value`): a model named `none` is therefore not one `/cursor_model` can be
+  typed, and a bare `/cursor_model` removes the override too.
 
 ### 4. Definitions: jobs, bots, agents
 

@@ -56,7 +56,7 @@ def children(h: Harness, parent: int) -> list[int]:
     return h.session.tree.children(parent)
 
 
-async def command(h: Harness, name: str, model: str, cursor: int | None = None) -> None:
+async def command(h: Harness, name: str, model: str | None, cursor: int | None = None) -> None:
     await h.run(name, {"model": model}, cursor)
     await h.settle()
 
@@ -390,4 +390,49 @@ async def test_a_setting_equal_to_the_lines_in_another_key_order_is_not_placed(
     await h.client.set_reference(other, own)
     await ask(h, "go", other)
     assert after(h, other, line) == [], "nothing placed: the line says it already"
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_none_makes_the_cursor_follow_its_line_again(tmp_path: Path) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "one")
+    assert models_asked(h) == [CHEAP]
+    await command(h, "cursor_model", None)
+    await command(h, "model", OTHER)
+    configs = len(placed(h))
+    await ask(h, "two")
+    assert models_asked(h) == [CHEAP, OTHER], "the line's model, not the override"
+    assert len(placed(h)) == configs, "no Config naming the old override is placed"
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_none_twice_writes_nothing_and_a_model_works_again(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    await command(h, "cursor_model", None)
+    await command(h, "cursor_model", CHEAP)
+    await command(h, "cursor_model", None)
+    nodes, reference = len(h.nodes()), h.session.cursor(h.cursor).reference
+    await command(h, "cursor_model", None)
+    assert len(h.nodes()) == nodes
+    assert h.session.cursor(h.cursor).reference == reference
+    await command(h, "cursor_model", CHEAP)
+    await ask(h, "go")
+    assert models_asked(h) == [CHEAP]
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_none_on_a_cursor_with_no_reference_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    nodes = len(h.nodes())
+    await command(h, "cursor_model", None)
+    assert len(h.nodes()) == nodes
+    assert h.session.cursor(h.cursor).reference is None
     await h.close()

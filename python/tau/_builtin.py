@@ -1,7 +1,8 @@
 """The built-in extensions: `tau` (D16 section 2) and `session_name` (D18 section 3).
 
-`tau` is `/model`, `/cursor_model` and `/config`'s function, and the `pre_sample` hook that puts a
-cursor's own config on its line (D39 section 3).
+`tau` is `/model`, `/cursor_model` (`/cursor_model none` removes the cursor's own settings) and
+`/config`'s function, and the `pre_sample` hook that puts a cursor's own config on its line
+(D39 section 3).
 
 `/model` and `/config` write a `Config` node on the cursor's branch as a step of the cursor; the
 file stays `tau config`'s to edit. `/model` is a command like any other. `/config` takes a
@@ -63,12 +64,22 @@ async def model(cursor: Cursor, model: Model) -> None:
         stand_on_value(cursor, canonical_config(model, {}))
 
 
-async def cursor_model(cursor: Cursor, model: Model) -> None:
+async def cursor_model(cursor: Cursor, model: Model | None) -> None:
     """Switch this cursor alone to a configured model, wherever it goes: its next sample puts the
-    model on the line it stands on."""
-    cursor.resolved_model(model)
+    model on the line it stands on. With none (`/cursor_model none`, or no model) it removes the
+    cursor's own settings instead: it follows its line again.
+
+    Nothing is written where its settings already say so."""
     state = cursor.cursor(cursor.id)
     reference = state.reference
+    if model is None:
+        if reference is not None:
+            own = fold_nodes(cursor.reference_walk(cursor.id))
+            if own.model is not None or own.extensions:
+                unset = value_child(cursor, reference, Body.Config(Config(None)))
+                cursor.set_reference(cursor.id, unset)
+        return
+    cursor.resolved_model(model)
     if reference is None:  # a definition starts with an unset Config where the cursor began
         reference = value_child(cursor, state.moves[0].to, Body.Config(Config(None)))
     elif fold_nodes(cursor.reference_walk(cursor.id)).model == model:
