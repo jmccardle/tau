@@ -1,8 +1,10 @@
-"""A job's line stays configured (D39 section 4) in a session that started with no model and
-had one set by `/model` after the `System` node: the job's line carries the caller's model."""
+"""Where a job hangs (D36 section 3, proposed): beside the reply that asked for it, so its line is
+the conversation that led to it, with the model in force there, including in a session that
+started with no model and had one set by `/model` (D39 section 4)."""
 
 from pathlib import Path
 
+import pytest
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Gate
 from harness import Harness, say, scenario
 from test_jobs_edges import asks, call, let_go, script, users
@@ -166,6 +168,8 @@ async def test_a_job_started_by_a_job_hangs_beside_the_reply_that_asked(tmp_path
 async def test_a_job_started_in_the_batch_of_the_script_that_defined_what_it_uses(
     tmp_path: Path,
 ) -> None:
+    if Harness.eager:
+        pytest.skip("a batch's calls start together on an eager loop: the job may run first")
     provider = FakeProvider(
         [
             asks(
@@ -186,6 +190,8 @@ async def test_a_job_started_in_the_batch_of_the_script_that_defined_what_it_use
 async def test_what_the_starters_batch_left_wins_over_an_older_state_on_the_jobs_line(
     tmp_path: Path,
 ) -> None:
+    if Harness.eager:
+        pytest.skip("a batch's calls start together on an eager loop: the job may run first")
     provider = FakeProvider(
         [
             script(STARTER),
