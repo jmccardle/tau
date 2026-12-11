@@ -59,6 +59,19 @@ and never the reference.
   where its creator stood: the cursor of the client, tool or agent that opened it. Where there
   is no such cursor, it is the root. Later nodes are
   read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
+- **Settings are values, and a value is written once under a node** (John, 2026-12-11; proposed,
+  pending his review of this text). A message is an event: two with the same text are two
+  nodes, and their times matter. A `Config` node, an unset one, and a definition node that an
+  extension says is a value (an agent's tools, a script's hooks, a hook's state) are values:
+  writing one under a node that already has an equal child writes nothing and gives that child.
+  Equal means the same kind and the same settings, however their text is ordered. A node that
+  belongs to one event (a `job` node, the mark that a job made its call) is not a value.
+- **Cursors that are the same agent may share a reference walk**, and one that changes branches
+  it, as context does: the change is written under the shared node and only that cursor's
+  reference moves. Two cursors that make the same changes in the same order find each node
+  already there and advance along it; the same changes in another order are other nodes. An
+  extension that wants one definition for the whole session hangs it under the root, not at the
+  place of creation.
 - `open(at)` gives the new cursor no reference: it copies no one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
   new session copies a walk and no reference.
 - Who may set it: a hook, for its own cursor; an extension, through its tree handle; a client.
