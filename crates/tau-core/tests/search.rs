@@ -31,7 +31,7 @@ fn words_are_runs_of_letters_and_digits_lowercased_and_longer_than_one() {
 
 #[test]
 fn the_best_match_is_first_and_a_node_without_the_words_is_never_found() {
-    let (mut s, c) = Session::create("{}", "the harbour office", 0);
+    let (mut s, c) = Session::create(None, "the harbour office", 0);
     let root = s.at(c).unwrap();
     let tides = say(
         &mut s,
@@ -68,7 +68,7 @@ fn the_best_match_is_first_and_a_node_without_the_words_is_never_found() {
 
 #[test]
 fn between_equal_matches_the_newer_node_is_first() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let root = s.at(c).unwrap();
     let a = say(&mut s, root, "red fox");
     let b = say(&mut s, a, "red fox");
@@ -77,7 +77,7 @@ fn between_equal_matches_the_newer_node_is_first() {
 
 #[test]
 fn every_kind_of_text_is_found_and_a_custom_node_is_not() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let root = s.at(c).unwrap();
     let reply = Body::Assistant {
         parts: vec![
@@ -113,7 +113,7 @@ fn every_kind_of_text_is_found_and_a_custom_node_is_not() {
 
 #[test]
 fn a_history_leaves_out_another_branch_and_follows_what_a_node_was_made_from() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let root = s.at(c).unwrap();
     let old = say(&mut s, root, "the fox in the old line");
     let kept = say(&mut s, old, "a fox worth keeping");
@@ -144,7 +144,7 @@ fn a_history_leaves_out_another_branch_and_follows_what_a_node_was_made_from() {
 
 #[test]
 fn an_index_used_before_finds_what_a_new_one_does() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut used = Index::default();
     let mut nodes = vec![s.at(c).unwrap()];
     for i in 0..40u64 {
@@ -186,7 +186,7 @@ fn an_index_used_before_finds_what_a_new_one_does() {
 
 #[test]
 fn tuning_changes_what_a_repeat_and_a_long_text_are_worth() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let root = s.at(c).unwrap();
     let long = say(
         &mut s,

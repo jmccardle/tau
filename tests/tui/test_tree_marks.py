@@ -120,8 +120,8 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         source = h.session.tree.node(tip or 0).derived_from
         assert source is not None
         text = detail(app)
-        assert f"derived from node {source}\nwalk before: 8 nodes, ≤1.0k tokens\n" in text
-        assert "walk after: 6 nodes, ≤149 tokens\n" in text
+        assert f"derived from node {source}\nwalk before: 9 nodes, ≤1.0k tokens\n" in text
+        assert "walk after: 7 nodes, ≤149 tokens\n" in text
         await press(pilot, "p")
         await until(pilot, lambda: highlighted(app).node.id == source)
         assert f"node {source}  ·  by" in detail(app)

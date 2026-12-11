@@ -4,8 +4,8 @@ report covers yet.
 
 The server here bills by a rule the test knows (`tok`: a quarter of a token a character and 4 a
 message, over a hidden overhead), and reports `cached` as a server that found the whole previous
-request in its cache does, so every span is proved. Node ids: 0 the config, 1 the system text,
-then message k is node 2k and its reply node 2k + 1.
+request in its cache does, so every span is proved. Node ids: 0 the unset root config, 1 the config,
+2 the system text, then message k is node 2k + 1 and its reply node 2k + 2.
 """
 
 import hashlib
@@ -126,7 +126,7 @@ async def test_it_learns_from_proved_spans_then_counts_what_is_not_sent_yet(
     def before(k: int) -> tuple[Count, str | None]:
         """How message k was counted before its request went out, and why."""
         counted = probe.counted[k - 1]
-        return counted.nodes[2 * k], counted.why
+        return counted.nodes[2 * k + 1], counted.why
 
     for k in (1, 5, 11):  # reply k - 1 proved span k - 2
         count, why = before(k)
@@ -208,7 +208,7 @@ async def test_without_tokens_nothing_is_written_and_counts_are_ceilings(tmp_pat
     await talk(h, 1, 14)
     assert not home.exists()
     assert not list(tmp_path.rglob("calibration"))
-    assert probe.counted[13].nodes[28] == Count(0, Basis.CEILING, len(said(14)) + 16)
+    assert probe.counted[13].nodes[29] == Count(0, Basis.CEILING, len(said(14)) + 16)
     assert probe.counted[13].why is None
     await h.close()
 
@@ -346,7 +346,7 @@ async def test_a_record_that_cannot_be_used_is_said_and_counts_stay_ceilings(
     )
     await talk(h, 1, 3)
     counted = probe.counted[2]
-    assert counted.nodes[6].basis is Basis.CEILING
+    assert counted.nodes[7].basis is Basis.CEILING
     assert counted.why is not None
     assert "from a newer tau" in counted.why
     assert "tau tokens reset" in counted.why

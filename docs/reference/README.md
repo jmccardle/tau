@@ -14,7 +14,7 @@ One page per group of the public surface (`docs/api/README.md` says who each is 
 - [Embedding tau](driver.md): 5 names
 - [Providers](providers.md): 12 names
 - [The step machine](machine.md): 8 names
-- [Configuration and context](config.md): 34 names
+- [Configuration and context](config.md): 35 names
 - [Errors](errors.md): 23 names
 - [The terminal UI](tui.md): 9 names
 - [Tracing](diagnostics.md): 4 names

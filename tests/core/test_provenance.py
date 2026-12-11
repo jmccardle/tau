@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 
 import tau
-from tau import Author, Body, Config, Part, Session, Stop
+from tau import Author, Body, Part, Session, Stop
 
 
 def new(directory: Path | None = None) -> tuple[Session, int]:
-    session = Session.create(Config("{}"), "sys", 0, directory)
+    session = Session.create(None, "sys", 0, directory)
     return session, session.cursors()[0]
 
 

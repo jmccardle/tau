@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Annotated, ClassVar, Literal
 
-from tau._config import ConfigError, model_config
+from tau._config import ConfigError, configured, model_config
 from tau._core import Author, Body, CursorClosed, Ending, Node, NoSuchLabel, Part, Stop
 from tau._counts import (
     NONE,
@@ -400,8 +400,11 @@ class Compaction:
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> None:
         """The hard limit: compact first, interrupting the turn, if the branch would not fit the
-        model's window."""
+        model's window. Where no model is configured (D39) it does nothing: the sample fails
+        saying so."""
         if cursor.id in self._summarizers or not cursor.options().auto:
+            return
+        if configured(cursor.model) is None:
             return
         limits = _limits(cursor, cursor.options())
         if limits.hard is None:

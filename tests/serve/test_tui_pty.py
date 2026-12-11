@@ -81,8 +81,8 @@ def test_the_cursor_keys_reach_the_app_in_a_terminal(served: World) -> None:
         if isinstance(n.body, Body.User)
     ]
     assert [(n.parent, n.body.text) for n in users if isinstance(n.body, Body.User)] == [
-        (1, "edit me"),
-        (1, "edit me!"),
+        (2, "edit me"),
+        (2, "edit me!"),
     ]
     session.close()
 

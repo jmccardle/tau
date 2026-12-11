@@ -13,7 +13,7 @@ from tuikit import SIZE, press, rest, running, say, shows, type_line, until
 from tau import Part, Progress, Stop, TextDelta
 from tau.tui import TauApp
 
-SYS = 1  # the system prompt's node: a cursor opened here has an empty walk
+SYS = 2  # the system prompt's node (unset root 0, Config 1): an opened cursor has no walk
 
 
 async def turns(tmp_path: Path, count: int, *extra: Reply, **kwargs: object) -> Harness:

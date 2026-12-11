@@ -264,7 +264,10 @@ a view · retires session header, side-completion sessions
 A node with no parent; always a `Config`, because it is made only by
 `append_root`. Any root after the first is **detached**: one-off work outside
 the conversation. Replay refuses a logged root that is not a `Config`
-(`BadRecord`).
+(`BadRecord`). A new session's root is an **unset** `Config` (D39 §2, proposed, pending John):
+`Session.create(config, system, now)` writes it, then `config` under it when one is given
+(`None`: a session with no model), then the `System`. A session written before that has a root
+`Config` with a value, and loads as it was.
 
 ### side node
 a view · new
@@ -873,7 +876,32 @@ node when it is added (`Session::configs`), so it costs the same at any depth; c
 nothing in it. The driver therefore **folds the walk** itself: the model is the last one
 named on it (`ExtensionOptions.model(node)`; `ConfigError`, so a failed sample, if none names one), and
 an option is the last one set on it (`ExtensionOptions`), each node adding to those before
-it. The model resolves in the `ModelCatalog` at each sample.
+it. The model resolves in the `ModelCatalog` at each sample. An **unset** `Config` (below)
+starts the fold again.
+
+### unset (a config), Unconfigured, configured
+core `Config { data: None }`, `Config::unset`, `Config::is_unset`; Python `Config(None)`,
+`Config.data` `None`; `tau.Unconfigured` (module `tau._config`), `configured` (`tau._config`,
+private) · D39 §2 · new · proposed, pending John
+
+A `Config` node that holds no config: still a `Config` (the search for the nearest `Config` is
+unchanged), and its `data` is `None` (`null` in a record and on the wire). On a context walk it
+means nothing is configured from there down: the fold of the walk (the model, each extension's
+options from the branch) starts again at the nearest unset `Config`, and the config files' layers
+still apply. A new session's root is one (see *root*). A log that holds an unset `Config` is
+store version 5 (`VERSION`; a `Reference` alone is `REFERENCE`, 4), written only once a log holds
+one, so a session from before keeps its version. `config_fields` refuses an unset config
+(`ConfigError`: it sets nothing); a fold checks for it first. **`Unconfigured(node)`** (a
+`ConfigError`, so a `ValueError`) is what `ExtensionOptions.model` and so `handle.model()` raise
+where no `Config` below the nearest unset one names a model; `node` is that unset node. A sample
+there fails as any sample that cannot be made does: core writes a `sample_error`, the step ends
+`Failed`, auto-step goes off, and the error says `/model sets one` (the driver adds that; core
+has no commands). A walk with no unset `Config` and no model (a session from before D13) is a
+plain `ConfigError`, as before. **`configured(read)`** calls a model reader (`cursor.model`) and
+gives `None` for `Unconfigured`: for a reader with something to do where none is configured (the
+budget, the router, an agent's prefix, compaction's and `token_calls`' `pre_sample`, which then
+do nothing, so the sample's own failure is what the client sees). `CursorView.model` is `None`
+there; clients show it, and an unset node, as `unset`.
 
 ### ModelConfig, ConfigError
 `tau.ModelConfig`, `tau.ConfigError` (module `tau._config`) · new
@@ -1262,7 +1290,8 @@ module `tau._startup` (`Ask` is a callable from a question to a `bool`); `termin
 
 `select_model(catalog, requested=None, *, pick)` returns one qualified name:
 `requested` (`--model`), else `catalog.default_model`, else a `ConfigError` that
-says to pass `--model` or set `default_model`. A name with `:` is exact; a bare
+says to pass `--model` or set `default_model`. `start_session` calls it only when one of those
+is given: without either a new session starts with no model (D39, proposed, pending John). A name with `:` is exact; a bare
 name with one match is that match; with several, `pick` (a **`Pick`**: a callable
 from the qualified names to one of them) chooses, and with no `pick` the
 `ConfigError` lists them; with none, the `ConfigError` suggests close names
@@ -1432,7 +1461,8 @@ yield, so a template cannot take `/model` or `/name`.
 D24 section 1 · new (8E-1)
 
 The root `Config` and the `System` nodes before the first other message, with any `Config` between
-them (a model chosen before the first message); it ends at the last of those `System` nodes. It
+them (a model chosen before the first message; a new session's own config, under its unset root,
+D39); it ends at the last of those `System` nodes. It
 holds the system prompt, the context files and the skills list, so it is also the prompt-cache
 prefix every cursor of a session shares. `/compact`, `/prune` and `/clear` hang their new line
 under its last node (`prefix_length`).
@@ -2493,7 +2523,9 @@ absolute; (1) `os.chdir` into the session's working directory (a new
 session's is the resolved `cwd`), before anything reads the config or `cwd`, and for an existing
 session take its lease, so `Leased` comes before a trust question or an extension's import; (2) `load_config`,
 `load_extensions` (`-e`, `--no-extensions`), the `session_name` extension (added after the loaded
-ones, for a session with a directory) and `select_model` (a new session only: another records its model in its `Config` node, so `--model` on
+ones, for a session with a directory) and `select_model` (a new session only, and only when
+`--model` or `default_model` names one, else it has none: D39; another records its model, or
+none, in its `Config` nodes, so `--model` on
 it is a `ConfigError` naming `/model`); (3) for a **new**
 session only, `system(cwd, loaded)` (**`SystemText`**) is the text of its `System` node; by
 default `tau.system_prompt` with the prompt flags (see *system prompt*), and a program with its own

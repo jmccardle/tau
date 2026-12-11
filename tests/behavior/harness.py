@@ -209,13 +209,17 @@ class Harness:
         gates: Sequence[Gate] = (),
         user_config: UserConfig | None = None,
         wrap: Callable[[FakeProvider], Provider] | None = None,
+        unconfigured: bool = False,
     ) -> "Harness":
         """A new session in `tmp_path`. `gates` are any beyond the fakes' own that
         extensions wait at; `user_config` is the file the extensions may save options to; `wrap`
-        is what the driver's provider is built from the fake (a `RetryProvider` around it)."""
+        is what the driver's provider is built from the fake (a `RetryProvider` around it).
+        `unconfigured`: the session is created with no config (D39), its `System` under the
+        unset root; else `config` (default `FAKE_CONFIG`) is under the root, then the `System`."""
         clock = clock or FakeClock()
         directory = tmp_path / "session"
-        session = Session.create(config or FAKE_CONFIG, system, clock.now(), directory)
+        given = None if unconfigured else config or FAKE_CONFIG
+        session = Session.create(given, system, clock.now(), directory)
         h = cls(
             directory,
             session,

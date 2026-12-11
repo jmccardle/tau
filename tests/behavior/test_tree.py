@@ -26,8 +26,8 @@ from tau import (
     Subject,
 )
 
-SYSTEM = [Body.Config(FAKE_CONFIG), Body.System("sys")]
-SYS = 1  # the system node's id: a new session is Config 0, System 1
+SYSTEM = [Body.Config(Config(None)), Body.Config(FAKE_CONFIG), Body.System("sys")]
+SYS = 2  # the system node's id: the unset root 0, the Config 1, the System 2 (D39)
 
 Hookfn = Callable[[Cursor, Subject], Awaitable[str | None]]
 
@@ -72,11 +72,11 @@ async def test_a_pre_reply_move_chooses_where_the_reply_lands(tmp_path: Path) ->
     await h.send("hi")
     await h.settle()
     assert h.bodies() == [*SYSTEM, Body.Assistant([Part.Text("hello")], Stop.End)]
-    assert h.nodes()[2].body == Body.User("hi"), "the input is a side node now"
-    assert h.nodes()[3].parent == SYS, "a branch: a sibling of the input"
+    assert h.nodes()[3].body == Body.User("hi"), "the input is a side node now"
+    assert h.nodes()[4].parent == SYS, "a branch: a sibling of the input"
     moves = [(m.from_, m.to, m.by) for m in h.session.cursor(h.cursor).moves]
-    assert (2, SYS, Author.Extension("nav")) in moves
-    assert [(m.to, m.by) for m in seen[0] if m.from_ == 2] == [(SYS, Author.Extension("nav"))], (
+    assert (3, SYS, Author.Extension("nav")) in moves
+    assert [(m.to, m.by) for m in seen[0] if m.from_ == 3] == [(SYS, Author.Extension("nav"))], (
         "a later hook sees the move in the same step"
     )
 
@@ -123,7 +123,7 @@ async def test_an_extension_writes_a_custom_node_that_delivers_its_item(tmp_path
     item = await h.add_item("notes", "remember")
     await h.settle()
     assert h.bodies() == [*SYSTEM, Body.Custom("note", "remember")]
-    node = h.nodes()[2]
+    node = h.nodes()[3]
     assert node.by == Author.Extension("notes")
     assert node.delivers == [item]
     assert h.session.cursor(h.cursor).items == []
@@ -330,7 +330,7 @@ async def test_a_hook_may_leave_the_draft_and_cursor_as_it_likes(tmp_path: Path)
     )
     await h.send("hi")
     await h.settle()
-    assert provider.requests[0].walk == (0, 1), "I1: `at` as it stood when the sample started"
+    assert provider.requests[0].walk == (0, 1, SYS), "I1: `at` as it stood when the sample started"
     assert h.bodies() == [*SYSTEM, Body.Assistant([Part.Text("fresh")], Stop.End)]
 
 
@@ -358,7 +358,7 @@ async def test_a_tool_hook_writes_through_its_node_handle(tmp_path: Path) -> Non
     audit = h.session.tree.node(wrote[0])
     assert audit.body == Body.Custom("audit", "echo")
     assert audit.by == Author.Extension("audit")
-    assert audit.parent == 3, "under the Assistant node holding the batch"
+    assert audit.parent == 4, "under the Assistant node holding the batch"
     assert audit.id not in [n.id for n in h.session.tree.walk(h.session.cursor(h.cursor).at)], (
         "a side node"
     )
@@ -474,8 +474,8 @@ async def test_a_post_reply_note_does_not_strand_the_tool_batch(tmp_path: Path) 
     await h.send("go")
     await h.settle()
     assert not h.session.cursor(h.cursor).busy
-    assert batch_nodes == [3], "the handle names the Assistant node, not the note"
-    assert h.session.tree.node(3).body == Body.Assistant([Part.Call("1", "echo", "{}")], Stop.Tools)
+    assert batch_nodes == [4], "the handle names the Assistant node, not the note"
+    assert h.session.tree.node(4).body == Body.Assistant([Part.Call("1", "echo", "{}")], Stop.Tools)
     assert h.bodies()[-5:] == [  # the hook writes a note after each reply
         Body.Assistant([Part.Call("1", "echo", "{}")], Stop.Tools),
         Body.Custom("note", "n"),
@@ -574,7 +574,7 @@ async def test_an_input_a_hook_delivered_itself_is_not_delivered_twice(tmp_path:
     assert h.bodies() == [*SYSTEM, Body.Custom("seen", "")]
     assert h.session.cursor(h.cursor).items == []
     assert provider.requests == []
-    assert [n.delivers for n in h.nodes()[2:]] == [[0]]
+    assert [n.delivers for n in h.nodes()[3:]] == [[0]]
 
 
 @scenario
@@ -600,10 +600,10 @@ async def test_a_lost_pre_hook_write_is_lost_with_its_commit(tmp_path: Path) -> 
     await h.send("hi")
     await h.settle()
     assert gate.held == 1
-    assert len(h.session.tree) == 4, "in memory: system, the input, and the note"
+    assert len(h.session.tree) == 5, "in memory: root, config, system, the input, and the note"
     await h.crash()
     await h.settle()
-    assert len(h.session.tree) == 2, "neither the note nor the input survived"
+    assert len(h.session.tree) == 3, "neither the note nor the input survived"
     assert h.bodies() == SYSTEM
 
 
@@ -626,10 +626,11 @@ async def test_handles_and_the_driver_read_children_counts_and_labels(tmp_path: 
     await h.client.set_label(h.cursor, "main")
     await h.step()
     await h.settle()
-    assert seen == {"children": [2, 3], "count": 4, "labels": ["main"]}
-    assert h.driver.session.tree.children(SYS) == [2, 3]
-    assert h.driver.session.tree.children(0) == [SYS]
-    assert len(h.driver.session.tree) == 4 == len(h.nodes())
+    assert seen == {"children": [3, 4], "count": 5, "labels": ["main"]}
+    assert h.driver.session.tree.children(SYS) == [3, 4]
+    assert h.driver.session.tree.children(0) == [1]
+    assert h.driver.session.tree.children(1) == [SYS]
+    assert len(h.driver.session.tree) == 5 == len(h.nodes())
     assert dict(h.driver.session.labels()) == {"main": h.cursor}
 
 

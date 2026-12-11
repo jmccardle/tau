@@ -4,13 +4,16 @@
 never reads; glossary: config): `{"model": "<qualified name>"}`, and for a branch's
 extensions `{"extensions": {"<name>": {"<option>": value}}}` (D16 section 4). Core's
 `config_at` is the nearest `Config` only, so a node holds just what it changes and a reader
-folds the walk: the model is the last one named, an option the last one set. `ModelConfig`
+folds the walk: the model is the last one named, an option the last one set. An **unset**
+`Config` (`Config(None)`, D39) sets nothing and starts the fold again: nothing above it counts
+from there down, and a sample where nothing below it names a model fails (`Unconfigured`). A new
+session's root is one. `ModelConfig`
 is the resolved model a provider is handed. `read_models` and `check_config` (in
 `config_layers`) read the layered files: user, project, CLI overrides.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import cast
@@ -24,6 +27,24 @@ class ConfigError(ValueError):
     invalid resolved model, a key that cannot be read, or options that do not fit their
     extension: an extension with none, an unknown option, a wrong type, a missing required
     one, or a refusal by the options type's own `__post_init__`."""
+
+
+class Unconfigured(ConfigError):
+    """No model is configured at a node: the nearest unset `Config` on its walk (`node`, D39) has
+    no `Config` below it that names one. A sample there fails with it; `/model` sets one."""
+
+    def __init__(self, node: int) -> None:
+        super().__init__(f"no model is configured: the Config at node {node} is unset")
+        self.node = node
+
+
+def configured(read: Callable[[], str]) -> str | None:
+    """What `read` gives (a model's name: `cursor.model`, say), or `None` where it raises
+    `Unconfigured`: for a reader that has something to do where no model is configured (D39)."""
+    try:
+        return read()
+    except Unconfigured:
+        return None
 
 
 def _text(value: object, key: str) -> str:
@@ -185,9 +206,12 @@ class ConfigFields:
 
 
 def config_fields(config: Config) -> ConfigFields:
-    """What `config` sets. `ConfigError` for any other shape: not JSON, not an object, a key
-    other than `model` and `extensions`, a `model` that is not a non-empty string, or
-    `extensions` that are not an object of objects."""
+    """What `config` sets. `ConfigError` for an unset config (it sets nothing: a fold starts
+    again there) and for any other shape: not JSON, not an object, a key other than `model` and
+    `extensions`, a `model` that is not a non-empty string, or `extensions` that are not an
+    object of objects."""
+    if config.data is None:
+        raise ConfigError("an unset Config sets nothing; a fold starts again at it")
     try:
         data: object = json.loads(config.data)
     except ValueError as e:

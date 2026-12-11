@@ -198,7 +198,7 @@ proptest! {
     /// I7: at every sync, a load of what is on disk equals the state then.
     #[test]
     fn reload_at_any_sync_equals_the_state_at_that_sync(ops in prop::collection::vec(op(), 0..80)) {
-        let (mut s, _) = Session::create("{}", "sys", 0);
+        let (mut s, _) = Session::create(None, "sys", 0);
         s.sync();
         let mut synced = vec![as_loaded(&s)];
         for op in &ops {
@@ -218,7 +218,7 @@ proptest! {
     /// delivered twice.
     #[test]
     fn an_older_scratchpad_never_redelivers(ops in prop::collection::vec(op(), 0..80)) {
-        let (mut s, _) = Session::create("{}", "sys", 0);
+        let (mut s, _) = Session::create(None, "sys", 0);
         s.sync();
         let mut pads = vec![Scratchpad::default()];
         for op in &ops {
@@ -244,7 +244,7 @@ proptest! {
 
 #[test]
 fn a_record_out_of_sequence_is_refused_with_its_position() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     s.write(c, Body::user("a"), vec![], Author::Core, 0)
         .unwrap();
     let mut log = s.outbox.clone();
@@ -263,7 +263,7 @@ fn a_record_out_of_sequence_is_refused_with_its_position() {
 
 #[test]
 fn a_reference_record_naming_no_open_cursor_or_no_node_is_refused() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(0, Author::Core, 0).unwrap();
     s.close(d).unwrap();
     s.sync();
@@ -297,7 +297,7 @@ fn a_reference_record_naming_no_open_cursor_or_no_node_is_refused() {
 
 #[test]
 fn labels_survive_a_reload() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     s.set_label("main", c).unwrap();
     s.set_label("scout", c).unwrap();
@@ -367,7 +367,7 @@ fn until(
 
 #[test]
 fn crash_during_a_sample_loses_the_unsynced_input_node_and_redelivers_its_item() {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "hi");
     until(&mut m, c, |j| *j == Job::Sample, |j| vec![echo(j)]);
@@ -402,7 +402,7 @@ fn crash_during_a_sample_loses_the_unsynced_input_node_and_redelivers_its_item()
 
 #[test]
 fn crash_mid_batch_rests_at_the_batch_after_a_real_reload() {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "look");
     let call = |id: &str| Part::Call {
@@ -467,7 +467,7 @@ fn sampled(d: Draft) -> Answer {
 
 /// A session with cursors 0 and 1 where 1 is closed, and its records.
 fn with_a_closed_cursor() -> (Session, Vec<Record>) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     s.set_label("scout", d).unwrap();
     s.close(d).unwrap();
@@ -531,7 +531,7 @@ fn replay_refuses_a_record_that_names_a_closed_cursor_with_its_position() {
 
 #[test]
 fn a_crash_after_the_close_but_before_the_scratchpad_never_brings_back_its_items() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     let item = ItemData::Input {
         images: vec![],

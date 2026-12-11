@@ -11,7 +11,7 @@ from tuikit import press, running, say, shows, type_line, until
 
 from tau import Attachments, Body
 
-SYS = 1  # the system node: a new session is Config 0, System 1
+SYS = 2  # the system node: the unset root 0, the Config 1, the System 2 (D39)
 
 
 @scenario

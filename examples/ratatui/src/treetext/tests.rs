@@ -50,6 +50,10 @@ fn nodes_have_a_tag_and_a_line() {
         &json!({"Config": {"data": "{\"model\": \"m\", \"extensions\": {\"gate\": {\"n\": 3}}}"}}),
     );
     assert_eq!(describe(&config).2, "model: m  gate: n=3");
+    // An unset config (D39), as a new session's root is: shown as such, not as an empty one.
+    let unset = node(&json!({"Config": {"data": null}}));
+    assert_eq!(describe(&unset).2, "unset");
+    assert_eq!(describe(&node(&json!({"Config": {}}))).2, "unset");
 }
 
 #[test]

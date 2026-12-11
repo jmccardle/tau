@@ -112,9 +112,9 @@ async def test_with_no_report_every_node_is_a_ceiling_of_its_bytes(tmp_path: Pat
     (counted,) = probe.counted
     assert counted.base_nodes == 0
     assert counted.nodes == {
-        1: Count(0, Basis.CEILING, len("sys") + 16),
-        2: Count(0, Basis.CEILING, len("hello") + 16),
-        3: Count(0, Basis.CEILING, len("hi") + 16),
+        2: Count(0, Basis.CEILING, len("sys") + 16),
+        3: Count(0, Basis.CEILING, len("hello") + 16),
+        4: Count(0, Basis.CEILING, len("hi") + 16),
     }
     assert counted.total == Count(0, Basis.CEILING, 3 + 5 + 2 + 3 * 16)
     await h.close()
@@ -130,15 +130,15 @@ async def test_reports_give_the_total_the_base_and_a_lump_for_each_proved_span(
     (counted,) = probe.counted
     assert counted.total == Count(6000, Basis.REPORTED)
     assert counted.base == Count(1000, Basis.HEURISTIC), "a run of one character takes nothing out"
-    assert counted.base_nodes == 3, "the root, the system text and the first message"
-    # nodes: 0 root, 1 system, 2 user, 3 reply, 4 user, 5 reply, 6 user, 7 reply
-    assert counted.nodes[3] == Count(2000, Basis.REPORTED), "the reply and the next input"
-    assert 4 not in counted.nodes, "inside a lump a node has no count of its own"
-    assert counted.nodes[5] == Count(2000, Basis.REPORTED)
-    assert 6 not in counted.nodes
-    assert counted.nodes[7] == Count(1000, Basis.REPORTED), "the newest reply: its output"
-    assert counted.nodes[2].basis is Basis.CEILING, "the base holds it; its bytes cap it"
-    assert counted.nodes[2].upper == 4000 + 16
+    assert counted.base_nodes == 4, "the root, its config, the system text and the first message"
+    # nodes: 0 root, 1 config, 2 system, 3 user, 4 reply, 5 user, 6 reply, 7 user, 8 reply
+    assert counted.nodes[4] == Count(2000, Basis.REPORTED), "the reply and the next input"
+    assert 5 not in counted.nodes, "inside a lump a node has no count of its own"
+    assert counted.nodes[6] == Count(2000, Basis.REPORTED)
+    assert 7 not in counted.nodes
+    assert counted.nodes[8] == Count(1000, Basis.REPORTED), "the newest reply: its output"
+    assert counted.nodes[3].basis is Basis.CEILING, "the base holds it; its bytes cap it"
+    assert counted.nodes[3].upper == 4000 + 16
     await h.close()
 
 
@@ -149,9 +149,9 @@ async def test_a_span_the_second_request_does_not_prove_is_a_ceiling(tmp_path: P
     h = await run(tmp_path, replies, probe)
     await h.run("probe")
     (counted,) = probe.counted
-    assert counted.nodes[3] == Count(1000, Basis.REPORTED), "the reply's own output"
-    assert counted.nodes[4] == Count(0, Basis.CEILING, 4000 + 16)
-    assert counted.nodes[5] == Count(2000, Basis.REPORTED), "the next span is proved"
+    assert counted.nodes[4] == Count(1000, Basis.REPORTED), "the reply's own output"
+    assert counted.nodes[5] == Count(0, Basis.CEILING, 4000 + 16)
+    assert counted.nodes[6] == Count(2000, Basis.REPORTED), "the next span is proved"
     assert counted.total == Count(6000, Basis.REPORTED), "the total is still the bill"
     await h.close()
 
@@ -204,6 +204,7 @@ async def test_a_copy_that_holds_a_whole_lump_takes_its_originals_count(tmp_path
         False,
         False,
         False,
+        False,
         True,
         True,
         True,
@@ -228,19 +229,19 @@ async def test_a_counter_fills_what_no_report_covers_and_nothing_else(tmp_path: 
     await h.run("probe")
     (counted,) = probe.counted
     (job,) = counter.jobs
-    assert set(job.unreported) == {1, 2}, "the system text and the first message"
-    assert set(job.known) == {3, 5, 7}
-    assert counted.nodes[2] == Count(7, Basis.HEURISTIC, 1)
-    assert counted.nodes[3] == Count(2000, Basis.REPORTED), "a report is never replaced"
+    assert set(job.unreported) == {2, 3}, "the system text and the first message"
+    assert set(job.known) == {4, 6, 8}
+    assert counted.nodes[3] == Count(7, Basis.HEURISTIC, 1)
+    assert counted.nodes[4] == Count(2000, Basis.REPORTED), "a report is never replaced"
     assert counted.total == Count(6000, Basis.REPORTED), "nothing is after the newest report"
     await h.close()
 
 
 @scenario
 async def test_a_counter_that_counts_a_reported_node_fails_the_count(tmp_path: Path) -> None:
-    probe = Probe(Fills(also=(3,)))
+    probe = Probe(Fills(also=(4,)))
     h = await run(tmp_path, proved_turns(), probe)
-    with pytest.raises(CommandFailed, match=r"probe.*counted node 3"):
+    with pytest.raises(CommandFailed, match=r"probe.*counted node 4"):
         await h.run("probe")
     await h.close()
 
@@ -377,15 +378,15 @@ async def test_the_counter_is_shown_every_reply_that_reports_its_usage(tmp_path:
     h = await run(tmp_path, replies, Probe(counter))
     first, second, third = counter.seen  # the fourth reply reported no usage: not shown
     assert (first.kind, first.model, first.resolved.model) == ("reply", "a", "a")
-    assert first.walk == (0, 1, 2, 3)
+    assert first.walk == (0, 1, 2, 3, 4)
     assert first.usage == {"input": 1000, "output": 1000}
     assert first.span is None, "the first reply has no request before it"
     assert first.markers == {}
-    assert first.time == h.session.tree.node(3).time
+    assert first.time == h.session.tree.node(4).time
     assert second.span is not None
-    assert ([n.id for n in second.span.nodes], second.span.cost) == ([3, 4], 2000)
+    assert ([n.id for n in second.span.nodes], second.span.cost) == ([4, 5], 2000)
     assert third.span is not None
-    assert ([n.id for n in third.span.nodes], third.span.proof) == ([5, 6], "cache")
+    assert ([n.id for n in third.span.nodes], third.span.proof) == ([6, 7], "cache")
     assert third.markers == {"model": "a-2026", "system_fingerprint": "fp1", "build_info": "b7"}
     assert len(first.tools) == 16
     assert first.tools == second.tools == third.tools, "one tool set, one digest"

@@ -1,7 +1,11 @@
 # D39: A cursor's reference, and a config that is unset
 
 **Status:** proposed 2026-12-11, pending John. Stage one (the reference; "Order of work") is built
-on the experiment branch `exp/TAU-q-cursor-reference` and is not merged; nothing else is built.
+on the experiment branch `exp/TAU-q-cursor-reference` and is not merged. Stage two's core part is
+built there too, also proposed and pending John: section 2 (an unset `Config`, a new session's
+root, τ starting with no model) and core's part of section 3 (a sample where the nearest `Config`
+is unset fails, naming it). A cursor's own config (section 3's steps 1 to 4), `/cursor_model`, the
+first definitions' unset `Config` and the hook points are not built.
 It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
 the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
 

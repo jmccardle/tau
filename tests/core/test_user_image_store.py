@@ -11,7 +11,6 @@ from pngs import png
 from tau import (
     Author,
     Body,
-    Config,
     Image,
     ItemData,
     MissingImage,
@@ -38,20 +37,19 @@ def test_a_user_body_holds_its_images_after_its_text() -> None:
     assert ItemData.Input(ME, "hi").images == []
 
 
-def test_an_input_keeps_its_images_before_the_pad_and_3_only_once_delivered(
+def test_an_input_keeps_its_images_before_the_pad_which_says_3(
     tmp_path: Path,
 ) -> None:
     directory = tmp_path / "s"
-    session = Session.create(Config("{}"), "sys", 0, directory)
-    assert _version(directory) == 2, "a new session opens on a 0.17 build"
+    session = Session.create(None, "sys", 0, directory)
+    assert _version(directory) == 5, "its root is an unset Config (D39): the newest version"
     session.input(0, ME, "look", [Image(PICTURE)])
     assert (directory / "images" / Image(PICTURE).sha256).read_bytes() == PICTURE
     assert _version(directory, "scratchpad") == 3
-    assert _version(directory) == 2, "no record needs 3 yet"
     [item] = session.cursor(0).items
     at = session.cursor(0).at
     session.append(at, Body.User("look", [Image(PICTURE)]), ME, 1)
-    assert _version(directory) == 3
+    assert _version(directory) == 5
     session.close()
     loaded = Session.load(directory)
     [user] = [n for n in loaded.tree.walk(len(loaded.tree) - 1) if n.body.images]
@@ -62,7 +60,7 @@ def test_an_input_keeps_its_images_before_the_pad_and_3_only_once_delivered(
 
 
 def test_image_named_finds_a_nodes_or_an_inputs_image_with_its_bytes(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     sha = Image(PICTURE).sha256
     with pytest.raises(MissingImage):
         session.tree.image_named(sha)
@@ -78,12 +76,12 @@ def test_image_named_finds_a_nodes_or_an_inputs_image_with_its_bytes(tmp_path: P
 
 
 def test_an_input_naming_an_image_the_session_lacks_is_refused(tmp_path: Path) -> None:
-    first = Session.create(Config("{}"), "sys", 0, tmp_path / "a")
+    first = Session.create(None, "sys", 0, tmp_path / "a")
     first.append(first.cursor(0).at, Body.User("x", [Image(PICTURE)]), ME, 1)
     first.close()
     loaded = Session.load(tmp_path / "a")
     reference = loaded.tree.node(len(loaded.tree) - 1).body.images[0]
-    other = Session.create(Config("{}"), "sys", 0, tmp_path / "b")
+    other = Session.create(None, "sys", 0, tmp_path / "b")
     with pytest.raises(MissingImage):
         other.input(0, ME, "x", [reference])
     assert other.cursor(0).items == []
@@ -93,7 +91,7 @@ def test_an_input_naming_an_image_the_session_lacks_is_refused(tmp_path: Path) -
 
 
 def test_a_fork_takes_a_users_images_with_it(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = session.append(session.cursor(0).at, Body.User("x", [Image(PICTURE)]), ME, 1)
     session.close()
     loaded = Session.load(tmp_path / "s")
@@ -102,5 +100,5 @@ def test_a_fork_takes_a_users_images_with_it(tmp_path: Path) -> None:
     shutil.rmtree(tmp_path / "s")
     tip = fork.cursor(0).at
     assert fork.tree.walk(tip, images=True)[-1].body.images[0].data == PICTURE
-    assert _version(tmp_path / "f") == 3
+    assert _version(tmp_path / "f") == 5, "the copied root is unset (D39)"
     fork.close()

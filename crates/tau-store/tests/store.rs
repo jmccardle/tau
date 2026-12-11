@@ -7,8 +7,8 @@ use std::path::Path;
 use proptest::prelude::*;
 use tau_core::machine::Machine;
 use tau_core::step::{Answer, Draft, Hook, Job, SampleEnd};
-use tau_core::tree::{Author, Body, Error as CoreError, ItemData, Part, Session, Stop};
-use tau_store::{BASE, Error, HEADER, Store, USER_IMAGES, VERSION};
+use tau_core::tree::{Author, Body, Config, Error as CoreError, ItemData, Part, Session, Stop};
+use tau_store::{BASE, Error, HEADER, REFERENCE, Store, USER_IMAGES, VERSION};
 
 /// Input, then auto-step on: what a frontend does to send.
 fn send(m: &mut Machine, cursor: u64, by: Author, text: &str) -> u64 {
@@ -159,7 +159,7 @@ proptest! {
         garbage in prop::collection::vec(any::<u8>(), 0..40),
     ) {
         let d = dir();
-        let (mut s, _) = Session::create("{}", "sys", 0);
+        let (mut s, _) = Session::create(None, "sys", 0);
         let mut store = Store::create(d.path(), &mut s).unwrap();
         let mut synced = vec![disk(d.path(), &s)];
         for op in &ops {
@@ -200,7 +200,7 @@ proptest! {
 #[test]
 fn a_session_reopens_as_it_was_synced() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     s.set_label("main", c).unwrap();
     let data = ItemData::Input {
@@ -228,7 +228,7 @@ fn a_session_reopens_as_it_was_synced() {
 #[test]
 fn one_save_over_many_syncs_reopens_as_the_last() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let input = |text: &str| ItemData::Input {
         images: vec![],
@@ -258,7 +258,7 @@ fn one_save_over_many_syncs_reopens_as_the_last() {
 #[test]
 fn the_log_never_holds_items() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(d.path(), &mut s).unwrap();
     let data = ItemData::Input {
         images: vec![],
@@ -278,7 +278,7 @@ fn the_log_never_holds_items() {
 #[test]
 fn the_lease_admits_one_store() {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     let store = Store::create(d.path(), &mut s).unwrap();
     assert!(matches!(Store::open(d.path()), Err(Error::Leased)));
     drop(store);
@@ -289,9 +289,9 @@ fn the_lease_admits_one_store() {
 #[test]
 fn create_refuses_an_existing_session() {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
-    let (mut other, _) = Session::create("{}", "other", 0);
+    let (mut other, _) = Session::create(None, "other", 0);
     assert!(matches!(
         Store::create(d.path(), &mut other),
         Err(Error::Exists)
@@ -308,7 +308,7 @@ fn create_refuses_an_existing_session() {
 #[test]
 fn a_cut_tail_is_kept_aside() {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
     let log = d.path().join("log");
     let len = fs::metadata(&log).unwrap().len();
@@ -324,21 +324,33 @@ fn a_cut_tail_is_kept_aside() {
     );
 }
 
+/// A session shaped as one written before D39 §2: its root a `Config` with a value, the
+/// `System` under it, a cursor there.
+fn configured_root(system: &str) -> (Session, u64) {
+    let mut s = Session::default();
+    let root = s.append_root(Author::Core, Config::from("{}"), 0);
+    let sys = s
+        .append(root, Author::Core, Body::System(system.into()), vec![], 0)
+        .unwrap();
+    let c = s.open(sys, Author::Core, 0).unwrap();
+    (s, c)
+}
+
 fn version_of(dir: &Path) -> u32 {
     let bytes = fs::read(dir.join("log")).unwrap();
     u32::from_le_bytes(bytes[8..HEADER].try_into().unwrap())
 }
 
 #[test]
-fn a_log_says_the_newest_version_only_once_it_holds_a_reference() {
+fn a_log_says_version_4_only_once_it_holds_a_reference() {
     const {
         assert!(
-            USER_IMAGES < VERSION,
-            "a reference needs a newer build than a user image"
+            USER_IMAGES < REFERENCE && REFERENCE < VERSION,
+            "a reference needs a newer build than a user image, an unset config a newer still"
         );
     }
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = configured_root("sys");
     let mut store = Store::create(d.path(), &mut s).unwrap();
     s.set_reference(c, None).unwrap(); // none already: nothing is written
     s.sync();
@@ -348,25 +360,72 @@ fn a_log_says_the_newest_version_only_once_it_holds_a_reference() {
     s.set_reference(c, Some(0)).unwrap();
     s.sync();
     drop(store.save(&mut s).unwrap());
-    assert_eq!(version_of(d.path()), VERSION);
+    assert_eq!(version_of(d.path()), REFERENCE);
     let (store, loaded) = Store::open(d.path()).unwrap();
     assert_eq!(loaded.reference(c), Ok(Some(0)));
     assert_eq!(loaded, as_loaded(&s));
 
-    // Cleared, the log still holds the record, so it stays at the newest version.
+    // Cleared, the log still holds the record, so it stays at version 4.
     let mut s = loaded;
     s.set_reference(c, None).unwrap();
     s.sync();
     drop(store.save(&mut s).unwrap());
-    assert_eq!(version_of(d.path()), VERSION);
+    assert_eq!(version_of(d.path()), REFERENCE);
     let (_, loaded) = Store::open(d.path()).unwrap();
     assert_eq!(loaded.reference(c), Ok(None));
 }
 
 #[test]
+fn a_new_sessions_log_is_the_newest_version_and_an_old_one_is_not_rewritten() {
+    // A new session's root is an unset `Config` (D39 §2): an older build refuses it by name.
+    let d = dir();
+    let (mut s, c) = Session::create(Some(Config::from("{}")), "sys", 0);
+    assert_eq!(s.tree.config_at(0), Ok(&Config::unset()));
+    drop(Store::create(d.path(), &mut s).unwrap());
+    assert_eq!(version_of(d.path()), VERSION);
+    let (_, loaded) = Store::open(d.path()).unwrap();
+    assert_eq!(loaded, as_loaded(&s));
+    assert_eq!(
+        loaded.tree.config_at(loaded.at(c).unwrap()),
+        Ok(&Config::from("{}"))
+    );
+
+    // A log written before it (its root a `Config` with a value) loads as it was, and appends
+    // and moves leave its version alone.
+    let old = dir();
+    let (mut s, c) = configured_root("sys");
+    let mut store = Store::create(old.path(), &mut s).unwrap();
+    s.write(c, Body::user("hi"), vec![], Author::Core, 1)
+        .unwrap();
+    s.sync();
+    store = store.save(&mut s).unwrap();
+    drop(store);
+    assert_eq!(version_of(old.path()), BASE);
+    let (store, mut loaded) = Store::open(old.path()).unwrap();
+    assert_eq!(loaded.tree.config_at(0), Ok(&Config::from("{}")));
+    loaded
+        .write(c, Body::user("again"), vec![], Author::Core, 2)
+        .unwrap();
+    loaded.sync();
+    drop(store.save(&mut loaded).unwrap());
+    assert_eq!(version_of(old.path()), BASE);
+
+    // An unset `Config` appended to it raises it to the newest.
+    let (store, mut loaded) = Store::open(old.path()).unwrap();
+    loaded
+        .write(c, Body::Config(Config::unset()), vec![], Author::Core, 3)
+        .unwrap();
+    loaded.sync();
+    drop(store.save(&mut loaded).unwrap());
+    assert_eq!(version_of(old.path()), VERSION);
+    let (_, again) = Store::open(old.path()).unwrap();
+    assert_eq!(again, as_loaded(&loaded));
+}
+
+#[test]
 fn files_that_are_not_sessions_are_refused() {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
     let log = d.path().join("log");
     let good = fs::read(&log).unwrap();
@@ -393,7 +452,7 @@ fn files_that_are_not_sessions_are_refused() {
 #[test]
 fn a_turn_saved_after_every_call_reopens_at_its_reply() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "hi");
@@ -444,7 +503,7 @@ fn a_turn_saved_after_every_call_reopens_at_its_reply() {
 #[test]
 fn a_damaged_record_is_cut_not_believed() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let before = as_loaded(&s);
     s.write(c, Body::user("hello"), vec![], Author::Core, 0)
@@ -464,7 +523,7 @@ fn a_damaged_record_is_cut_not_believed() {
 #[test]
 fn open_and_add_item_outside_a_step_are_durable_on_return() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let mut m = Machine::new(s);
     let sys = m.session.at(c).unwrap();
@@ -486,7 +545,7 @@ fn open_and_add_item_outside_a_step_are_durable_on_return() {
 #[test]
 fn load_wakes_a_cursor_with_input_pending_for_its_hooks_only() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "hi");
@@ -529,7 +588,7 @@ fn load_wakes_a_cursor_with_input_pending_for_its_hooks_only() {
 #[test]
 fn a_failed_save_consumes_the_store_and_the_session_reopens_as_last_synced() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(d.path(), &mut s).unwrap();
     let synced = as_loaded(&s);
     // The store cannot create its temporary scratchpad file here.
@@ -560,7 +619,7 @@ fn with_checksum(payload: &[u8]) -> Vec<u8> {
 /// A session with one synced log; returns the directory and the log's bytes.
 fn synced_log() -> (tempfile::TempDir, Vec<u8>) {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
     let bytes = fs::read(d.path().join("log")).unwrap();
     (d, bytes)
@@ -623,7 +682,7 @@ fn a_record_from_before_meta_loads_with_none() {
         out
     }
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
     let old = r#"{"Write":{"node":{"id":2,"parent":1,"time":0,"by":"Provider","body":{"Assistant":{"parts":[{"Text":"hi"}],"stop":"End","finish_reason":"stop"}},"delivers":[]},"mv":null}}"#;
     let log = d.path().join("log");
@@ -650,7 +709,7 @@ fn a_record_from_before_meta_loads_with_none() {
 fn provenance_survives_a_reload() {
     use tau_core::tree::Provenance;
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(d.path(), &mut s).unwrap();
     let a = s
         .write(c, Body::user("a"), vec![], Author::Core, 1)
@@ -678,7 +737,7 @@ fn provenance_survives_a_reload() {
 
 #[test]
 fn a_fork_written_to_a_store_reloads_as_it_was() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     s.write(c, Body::user("a"), vec![], Author::Core, 3)
         .unwrap();
     let (mut copy, _) = s.fork(2, 9).unwrap();
@@ -691,7 +750,7 @@ fn a_fork_written_to_a_store_reloads_as_it_was() {
 
 /// A holder's session on disk with a user message `text` at cursor 0, and the store.
 fn held(d: &Path, text: &str) -> (Session, Store) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(d, &mut s).unwrap();
     s.write(c, Body::user(text), vec![], Author::Core, 0)
         .unwrap();
@@ -739,7 +798,7 @@ fn read_cuts_nothing_and_writes_nothing() {
 #[test]
 fn read_with_a_scratchpad_older_than_the_log_drops_what_the_log_delivered() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let item = s.add_item(
         c,
@@ -775,7 +834,7 @@ fn read_refuses_what_open_refuses() {
 #[test]
 fn first_user_reads_only_as_far_as_the_first_user_node() {
     let d = dir();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut store = Store::create(d.path(), &mut s).unwrap();
     assert_eq!(Store::first_user(d.path()).unwrap(), None);
     for text in ["one", "two"] {
@@ -797,7 +856,7 @@ fn first_user_reads_only_as_far_as_the_first_user_node() {
 #[test]
 fn first_user_ends_at_a_torn_record() {
     let d = dir();
-    let (mut s, _) = Session::create("{}", "sys", 0);
+    let (mut s, _) = Session::create(None, "sys", 0);
     drop(Store::create(d.path(), &mut s).unwrap());
     let log = d.path().join("log");
     let mut bytes = fs::read(&log).unwrap();

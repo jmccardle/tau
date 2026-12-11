@@ -89,7 +89,7 @@ fn body_bytes(b: &Body) -> usize {
                 Outcome::Interrupted => 0,
             })
             .sum(),
-        Body::Config(c) => c.data.len(),
+        Body::Config(c) => c.data.as_ref().map_or(0, String::len),
         Body::Custom { data, .. } => data.len(),
     }
 }
@@ -253,7 +253,7 @@ impl Agent {
 
 impl Rig {
     fn new(shape: Shape, read: Read) -> (Self, CursorId) {
-        let (session, cursor) = Session::create("{}", "You are a bench.", 0);
+        let (session, cursor) = Session::create(None, "You are a bench.", 0);
         let rig = Self {
             m: Machine::new(session),
             store: None,

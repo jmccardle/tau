@@ -336,19 +336,19 @@ pub fn is_leased(py: Python<'_>, directory: PathBuf) -> PyResult<bool> {
 
 #[pymethods]
 impl Session {
-    /// A new session with a `Config` root, a `System` node, and cursor 0 on
-    /// it. In `directory` (created if missing) when given, else in memory.
+    /// A new session: an unset `Config` root (D39), `config` under it if given, a `System` node,
+    /// and cursor 0 on it. In `directory` (created if missing) when given, else in memory.
     #[staticmethod]
     #[pyo3(signature = (config, system, now, directory = None))]
     #[allow(clippy::needless_pass_by_value)] // pyo3 extracts `PathBuf`; only `&Path` is used
     fn create(
         py: Python<'_>,
-        config: Config,
+        config: Option<Config>,
         system: &str,
         now: u64,
         directory: Option<PathBuf>,
     ) -> PyResult<Self> {
-        let (session, _) = tree::Session::create(tree::Config::from(config), system, now);
+        let (session, _) = tree::Session::create(config.map(tree::Config::from), system, now);
         stored(py, session, directory)
     }
 

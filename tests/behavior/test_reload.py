@@ -204,7 +204,7 @@ async def test_a_config_node_an_extension_can_no_longer_read_fails_when_read(
     assert len(h.session.tree) == nodes, "the tree is not rewritten"
     config = h.session.tree.node(h.session.cursor(h.cursor).at).body
     assert isinstance(config, Body.Config)
-    assert json.loads(config.config.data) == {"extensions": {"thing": {"size": 7}}}
+    assert json.loads(config.config.data or "") == {"extensions": {"thing": {"size": 7}}}
     with pytest.raises(ConfigError, match="has no options"):
         await h.client.options(h.cursor, "thing")
 

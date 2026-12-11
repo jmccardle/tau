@@ -267,16 +267,33 @@ pub enum Body {
     },
 }
 
-/// A config snapshot. `data` is opaque to core and typed by the driver.
+/// A config snapshot. `data` is opaque to core and typed by the driver; `None` is an **unset**
+/// config (D39 §2): this node configures nothing, whatever is above it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Config {
-    pub data: String,
+    pub data: Option<String>,
+}
+
+impl Config {
+    /// The unset config: a `Config` node that holds none.
+    #[must_use]
+    pub const fn unset() -> Self {
+        Self { data: None }
+    }
+
+    /// Whether this config is unset.
+    #[must_use]
+    pub const fn is_unset(&self) -> bool {
+        self.data.is_none()
+    }
 }
 
 impl From<&str> for Config {
     fn from(data: &str) -> Self {
-        Self { data: data.into() }
+        Self {
+            data: Some(data.into()),
+        }
     }
 }
 

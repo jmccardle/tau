@@ -138,22 +138,23 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session with a `Config` root, a `System` under it, and one cursor there.
+    /// A session whose root is an unset `Config` (D39 §2), then `config` under it when one is
+    /// given, then a `System`, and one cursor there.
     ///
     /// # Panics
     ///
-    /// Never: a root has nothing to refuse, and that child passes V2.
-    pub fn create(config: impl Into<Config>, system: &str, time: u64) -> (Self, CursorId) {
+    /// Never: a root has nothing to refuse, and those children pass V2.
+    #[must_use]
+    pub fn create(config: Option<Config>, system: &str, time: u64) -> (Self, CursorId) {
         let mut s = Self::default();
-        let root = s.append_root(Author::Core, config.into(), time);
+        let mut top = s.append_root(Author::Core, Config::unset(), time);
+        if let Some(config) = config {
+            top = s
+                .append(top, Author::Core, Body::Config(config), vec![], time)
+                .unwrap();
+        }
         let sys = s
-            .append(
-                root,
-                Author::Core,
-                Body::System(system.into()),
-                vec![],
-                time,
-            )
+            .append(top, Author::Core, Body::System(system.into()), vec![], time)
             .unwrap();
         let cursor = s.open(sys, Author::Core, time).unwrap();
         (s, cursor)
@@ -678,7 +679,7 @@ impl Tree {
     }
 
     /// The nearest `Config` on `walk(n)`; always defined, since every root is
-    /// one. Constant time: each node records its own when added.
+    /// one. It may be unset (D39 §2). Constant time: each node records its own when added.
     ///
     /// # Errors
     ///

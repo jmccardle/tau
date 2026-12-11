@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tau import Answer, Author, Body, Busy, Config, ItemData, Job, Session, WrongAnswer
+from tau import Answer, Author, Body, Busy, ItemData, Job, Session, WrongAnswer
 
 FREE_THREADED = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
 THREADS = 16
@@ -31,7 +31,7 @@ def test_import_keeps_gil_disabled() -> None:
 
 @pytest.mark.parametrize("on_disk", [False, True], ids=["memory", "directory"])
 def test_threads_share_one_session(tmp_path: Path, on_disk: bool) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s" if on_disk else None)
+    session = Session.create(None, "sys", 0, tmp_path / "s" if on_disk else None)
     root = session.cursor(session.cursors()[0]).at
     cursors = [session.open(root, Author.Core(), 0) for _ in range(THREADS)]
 
@@ -132,7 +132,7 @@ def test_threads_drive_one_cursor_without_deadlock_or_corruption(
     that loses the race gets a typed refusal; none hangs, and what is left is a
     consistent session that reloads as it stands."""
     directory = tmp_path / "s" if on_disk else None
-    session = Session.create(Config("{}"), "sys", 0, directory)
+    session = Session.create(None, "sys", 0, directory)
     cursor = session.cursors()[0]
     root = session.cursor(cursor).at
     lost_race = (Busy, WrongAnswer)
@@ -179,7 +179,7 @@ import sys, tempfile, threading
 from pathlib import Path
 from tau import Config, Session, trace
 
-session = Session.create(Config("{}"), "sys", 0)
+session = Session.create(None, "sys", 0)
 
 running = True
 errors = []

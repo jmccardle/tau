@@ -541,15 +541,15 @@ session may be shared across threads. A closed session raises `Closed`.
 ```python
 @staticmethod
 def create(
-    config: Config,
+    config: Config | None,
     system: str,
     now: int,
     directory: str | PathLike[str] | None = None,
 ) -> Session
 ```
 
-A new session with a `Config` root, a `System` node, and cursor 0 on
-it. In `directory` (created if missing) when given, else in memory.
+A new session: an unset `Config` root (D39), `config` under it if given, a `System` node,
+and cursor 0 on it. In `directory` (created if missing) when given, else in memory.
 
 ### Session.load
 

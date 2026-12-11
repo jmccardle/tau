@@ -89,8 +89,10 @@ def _said(kind: str, data: str) -> str:
     return data if marker is None else marker.label
 
 
-def config_line(data: str) -> str:
-    """What a `Config` node changed, in one line."""
+def config_line(data: str | None) -> str:
+    """What a `Config` node changed, in one line; `unset` for an unset one (D39)."""
+    if data is None:
+        return "unset"
     fields = json.loads(data)
     parts: list[str] = []
     if "model" in fields:

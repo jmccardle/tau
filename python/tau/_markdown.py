@@ -101,7 +101,8 @@ def _node(node: Node, thinking: bool, tools: dict[str, str]) -> list[str]:
                 blocks += _outcome(call, outcome, author, tools)
             return blocks
         case Body.Config(config=config):
-            return ["*Config: " + " ".join(config.data.split()) + "*"]
+            said = "unset" if config.data is None else " ".join(config.data.split())
+            return [f"*Config: {said}*"]
         case _:
             return []
 

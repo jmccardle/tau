@@ -93,8 +93,8 @@ async def test_the_model_is_offered_the_tool_and_the_agent_answers_in_a_fresh_co
 async def test_the_agent_opens_at_the_prefix_so_the_cache_prefix_is_shared(tmp_path: Path) -> None:
     h = await start(tmp_path, [delegating(agent("a", "t")), say("r"), say("done")])
     parent, child = h.provider.requests[0].walk, h.provider.requests[1].walk
-    assert child[:2] == parent[:2], "the root Config and the system prompt"
-    assert len(child) == 3
+    assert child[:3] == parent[:3], "the unset root, the Config and the system prompt"
+    assert len(child) == 4
     await h.close()
 
 

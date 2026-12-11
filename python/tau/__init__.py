@@ -19,7 +19,7 @@ from tau._code_mode import CodeMode
 from tau._command_hooks import CommandHooks
 from tau._commands import CommandFailed
 from tau._compaction import Compaction
-from tau._config import ConfigError, ModelConfig, model_config
+from tau._config import ConfigError, ModelConfig, Unconfigured, model_config
 from tau._config_layers import (
     Layer,
     LayerText,
@@ -392,6 +392,7 @@ __all__ = [
     "TreeHandle",
     "TrustError",
     "Trusted",
+    "Unconfigured",
     "Undecodable",
     "UndoMarker",
     "UnknownCommand",

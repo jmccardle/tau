@@ -47,7 +47,7 @@ async def test_a_long_walk_draws_its_last_four_turns_and_counts_the_rest(tmp_pat
     async with running(h, tmp_path) as (app, _pilot):
         text = app.screen_text()
         assert [drawn(text, t) for t in range(1, 8)] == [False] * 3 + [True] * 4
-        assert "⋯ 8 earlier nodes" in text
+        assert "⋯ 9 earlier nodes" in text
         assert "turn 1" in text.splitlines()[0], "the header's title is the walk's first message"
         assert "⋯" not in text.split("] turn 7")[1], "nothing is hidden below"
     await h.close()
@@ -77,7 +77,7 @@ async def test_scrolling_against_the_top_slides_the_window_back_one_turn(tmp_pat
             True,
             False,
         ]
-        assert "⋯ 6 earlier nodes" in text
+        assert "⋯ 7 earlier nodes" in text
         assert "⋯ 2 later nodes" in text
         await press(pilot, "ctrl+down")  # at the bottom of the page the window slides forward
         await press(pilot, "ctrl+down")
@@ -125,7 +125,7 @@ async def test_the_window_trims_its_head_as_turns_arrive(tmp_path: Path) -> None
         await type_line(pilot, "turn 5")
         await press(pilot, "enter")
         await shows(pilot, app, "[Assistant] re 5")
-        await until(pilot, lambda: "⋯ 4 earlier nodes" in app.screen_text())
+        await until(pilot, lambda: "⋯ 5 earlier nodes" in app.screen_text())
         text = app.screen_text()
         assert not drawn(text, 1)
         assert drawn(text, 2)

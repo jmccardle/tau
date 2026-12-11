@@ -18,8 +18,9 @@ regex are checked when the options are set. With no table it routes nothing but 
 import json
 import re
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
+from tau._config import configured
 from tau._core import Author, Body, Draft, Node, Stop
 from tau._handles import Cursor, Subject
 from tau._values import Model
@@ -61,13 +62,17 @@ class Options:
 
 
 def model_on(walk: list[Node], skip: Author | None = None) -> str | None:
-    """The model the walk's `Config` nodes set last, ignoring those authored by `skip`."""
-    models = (
-        json.loads(n.body.config.data).get("model")
-        for n in reversed(walk)
-        if isinstance(n.body, Body.Config) and n.by != skip
-    )
-    return next((m for m in models if m), None)
+    """The model the walk's `Config` nodes set last, ignoring those authored by `skip`; `None`
+    if none does below the nearest unset one (D39)."""
+    for n in reversed(walk):
+        if not isinstance(n.body, Body.Config) or n.by == skip:
+            continue
+        if n.body.config.data is None:
+            return None
+        model = json.loads(n.body.config.data).get("model")
+        if model:
+            return cast("str", model)
+    return None
 
 
 class Router:
@@ -86,10 +91,10 @@ class Router:
 
     def _switch(self, cursor: Cursor, model: str, why: str) -> bool:
         """Put the branch on `model` (writes nothing if it is on it); False if it is not a
-        configured model."""
+        configured model. A branch with none configured (D39) is put on it."""
         if model not in cursor.models():
             return False
-        if cursor.model() != model:
+        if configured(cursor.model) != model:
             cursor.set_model(Model(model))
             cursor.write(Body.Custom(KIND, json.dumps({"model": model, "why": why})))
             cursor.tell(f"now on {model} ({why})")  # the notice names the extension
@@ -115,6 +120,6 @@ class Router:
             return None
         if reply.body.stop != Stop.Tools:  # a tool batch is still the same turn
             home = model_on(cursor.walk(), skip=cursor.by)
-            if home and home != cursor.model():
+            if home and home != configured(cursor.model):
                 cursor.set_model(Model(home))
         return None

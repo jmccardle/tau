@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from tau import trace
-from tau._config import ConfigError, ModelConfig
+from tau._config import ConfigError, ModelConfig, Unconfigured, configured
 from tau._config_layers import ModelCatalog
 from tau._core import (
     Answer,
@@ -274,8 +274,12 @@ class SampleRun:
     def _ready(self) -> tuple[ModelConfig, Provider]:
         """The model and provider of this sample, checked: the model resolves, its provider is
         here and finds no problem with it, and the walk's images can go to it (D30 section 6:
-        failing early, before any request). `SampleError` otherwise."""
-        name = self._model_at(self._at)
+        failing early, before any request). `SampleError` otherwise, and where no model is
+        configured (`Unconfigured`, D39) one that says `/model` sets one."""
+        try:
+            name = self._model_at(self._at)
+        except Unconfigured as e:
+            raise SampleError(f"{e}; /model sets one") from e
         try:
             model = self._catalog.resolve(name)
         except ConfigError as e:
@@ -698,12 +702,15 @@ def image_gate(
     in force there, from `catalog`'s models, or `None`. A call's images (`call_gate`) and a
     user's (D31, at `input`/`send` and after the `pre_input` hooks) are held to it. Nothing is
     resolved for no images. An image without its bytes (taken from a node loaded from disk) is
-    checked with the bytes the session keeps for it."""
+    checked with the bytes the session keeps for it. Where no model is configured (D39) there is
+    no rule yet: the sample is held to it once one is."""
 
     def problem(node: int, images: Sequence[Image]) -> str | None:
         if not images:
             return None
-        name = model_at(node)
+        name = configured(lambda: model_at(node))
+        if name is None:
+            return None
         try:
             model = catalog().resolve(name)
         except ConfigError as e:

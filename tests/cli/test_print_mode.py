@@ -291,11 +291,26 @@ def test_a_word_that_names_a_subcommand_is_a_message_after_p(configured: World) 
 
 def test_a_start_error_is_one_message_and_exit_1(world: World) -> None:
     world.user_config({"models": {"m": {"model": "m", "provider": "mock"}}})
+    result = p(world, "--model", "nosuch", "hello")
+    assert result.code == 1
+    assert result.out == ""
+    assert result.err.startswith("tau: model 'nosuch' is not in your config")
+    assert sessions(world) == []
+
+
+def test_with_no_model_configured_the_sample_fails_saying_model_sets_one(world: World) -> None:
+    """D39: τ starts with no default model. The run is a failed sample, not a start error."""
+    world.user_config({"models": {"m": {"model": "m", "provider": "mock"}}})
     result = p(world, "hello")
     assert result.code == 1
     assert result.out == ""
-    assert result.err.startswith("tau: no model chosen")
-    assert sessions(world) == []
+    assert result.err == (
+        "tau: failed: no model is configured: the Config at node 0 is unset; /model sets one\n"
+    )
+    assert len(sessions(world)) == 1
+    again = p(world, "-c", "/model m")
+    assert again.code == 0, again.err
+    assert p(world, "-c", "hello again").out == "mock: hello again\n"
 
 
 def test_model_picks_the_model_of_a_new_session(world: World) -> None:
@@ -309,7 +324,9 @@ def test_model_picks_the_model_of_a_new_session(world: World) -> None:
     )
     assert p(world, "-m", "b", "hi").out == "from b\n"
     assert p(world, "--model", "a", "hi").out == "from a\n"
-    assert p(world, "hi").code == 1, "no default_model: the start says so"
+    none = p(world, "hi")
+    assert none.code == 1, "no default_model: the sample says none is configured"
+    assert "no model is configured" in none.err
 
 
 # -- exit statuses
@@ -579,7 +596,7 @@ def test_a_command_that_wakes_the_cursor_is_waited_for_until_the_model_finishes(
     result = p(configured, "-e", ext(configured, "cmds", COMMANDS), "--verbose", "/wake")
     assert result.code == 0, result.err
     assert result.out == "sent\nmock: woken\n", "the command's result, then the reply it caused"
-    assert 'node 2 User: "woken"' in result.err
+    assert 'node 3 User: "woken"' in result.err
     assert 'Assistant: "mock: woken"' in result.err, "the run ended after the model's answer"
 
 
@@ -759,7 +776,7 @@ def test_json_failure_ends_with_an_error_line_and_stderr_still_tells(configured:
 
 def test_json_start_error_is_only_the_error_line(world: World) -> None:
     world.user_config({"models": {"m": {"model": "m", "provider": "mock"}}})
-    result = p(world, "--json", "hi")
+    result = p(world, "--json", "--model", "nosuch", "hi")
     assert result.code == 1
     (line,) = objects(result)
     assert line["error"]["type"] == "ConfigError"  # type: ignore[index]
@@ -794,8 +811,8 @@ def test_verbose_reports_the_start_before_the_run_on_stderr(configured: World) -
 
 def test_verbose_follows_the_run_node_by_node(configured: World) -> None:
     err = p(configured, "--verbose", "hi").err
-    assert 'tau: node 2 User: "hi"' in err
-    assert 'tau: node 3 Assistant: "mock: hi"' in err
+    assert 'tau: node 3 User: "hi"' in err
+    assert 'tau: node 4 Assistant: "mock: hi"' in err
     assert "tau: step ended: Done" in err
 
 
@@ -816,7 +833,7 @@ def test_verbose_prints_what_an_extension_shows_when_it_changes(configured: Worl
     assert "tau: shows: plan mode on\n" in err
     assert err.count("tau: shows: ") == 1, "a line is printed when it changes, not on every view"
     assert "tau: usage: 1 in · 0% cached · 2 out\n" in err, "any extension's, usage included"
-    assert err.index("node 3 Assistant") < err.index("tau: usage: ")
+    assert err.index("node 4 Assistant") < err.index("tau: usage: ")
 
 
 def test_without_verbose_a_shown_line_is_not_printed(configured: World) -> None:
@@ -1149,7 +1166,7 @@ def test_verbose_says_one_call_not_1_calls(world: World) -> None:
         server.shutdown()
         server.server_close()
     assert result.code == 0, result.err
-    assert "tau: node 3 Assistant: 1 call: bash" in result.err
+    assert "tau: node 4 Assistant: 1 call: bash" in result.err
     assert "calls" not in result.err
 
 

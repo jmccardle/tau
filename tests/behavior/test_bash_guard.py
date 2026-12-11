@@ -381,7 +381,7 @@ async def test_always_is_saved_to_the_users_file_for_every_session(tmp_path: Pat
         "extensions": {"bash_guard": {"allow": [r"\bfind\s+/(?:\s|$)"]}}
     }
     configs = [b.config.data for b in h.bodies() if isinstance(b, Body.Config)]
-    assert not any("bash_guard" in data for data in configs), "no node: the file is global"
+    assert not any("bash_guard" in (data or "") for data in configs), "no node: the file is global"
     options = await h.client.options(h.cursor, "bash_guard")
     allowed = options.schema["properties"]["allow"]["default"]  # type: ignore[index]
     assert allowed == [r"\bfind\s+/(?:\s|$)"]

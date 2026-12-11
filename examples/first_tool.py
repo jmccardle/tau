@@ -40,7 +40,7 @@ def text(body: Body) -> str:
         case Body.Results(outcomes=outcomes):
             return "; ".join(f"{call}: {outcome}" for call, outcome, _ in outcomes)
         case Body.Config(config=config):
-            return config.data
+            return "unset" if config.data is None else config.data
         case _:
             return str(getattr(body, "text", body))
 

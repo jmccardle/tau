@@ -33,7 +33,7 @@ from tau import (
 )
 
 CALL = Part.Call("c1", "work", "{}")
-BATCH = 3  # the Assistant node holding the calls: Config 0, System 1, User 2, Assistant 3
+BATCH = 4  # the Assistant node with the calls: root 0, Config 1, System 2, User 3 (D39)
 
 
 def calling(*tool_calls: Part) -> FakeProvider:

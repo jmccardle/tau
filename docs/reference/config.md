@@ -4,7 +4,7 @@
 
 Models, the config files, trust, extension loading, the system prompt.
 
-Names: `Ask`, `ConfigError`, `ConfigProblem`, `ContextFileError`, `DotenvError`, `ExtensionLoadError`, `ExtensionSource`, `Layer`, `LayerText`, `LoadedConfig`, `ModelCatalog`, `ModelConfig`, `Origin`, `Pick`, `PromptSource`, `Prompts`, `ResolvedModel`, `Severity`, `SourceKind`, `SourceState`, `SystemPrompt`, `TrustError`, `Trusted`, `UntrustedProject`, `UserConfig`, `check_config`, `list_extensions`, `load_config`, `load_extensions`, `model_config`, `prompts`, `read_models`, `select_model`, `system_prompt`
+Names: `Ask`, `ConfigError`, `ConfigProblem`, `ContextFileError`, `DotenvError`, `ExtensionLoadError`, `ExtensionSource`, `Layer`, `LayerText`, `LoadedConfig`, `ModelCatalog`, `ModelConfig`, `Origin`, `Pick`, `PromptSource`, `Prompts`, `ResolvedModel`, `Severity`, `SourceKind`, `SourceState`, `SystemPrompt`, `TrustError`, `Trusted`, `Unconfigured`, `UntrustedProject`, `UserConfig`, `check_config`, `list_extensions`, `load_config`, `load_extensions`, `model_config`, `prompts`, `read_models`, `select_model`, `system_prompt`
 
 ## Ask
 
@@ -418,6 +418,21 @@ def read_models(
 
 `read_models(user, <the approved project config>, cli)`: the project layer is
 the text that was approved, not whatever the file says now.
+
+## Unconfigured
+
+```python
+class Unconfigured(ConfigError)
+```
+
+No model is configured at a node: the nearest unset `Config` on its walk (`node`, D39) has
+no `Config` below it that names one. A sample there fails with it; `/model` sets one.
+
+### Unconfigured.__init__
+
+```python
+def __init__(self, node: int) -> None
+```
 
 ## UntrustedProject
 

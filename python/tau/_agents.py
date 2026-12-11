@@ -29,7 +29,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Annotated, cast
 
-from tau._config import model_config
+from tau._config import configured, model_config
 from tau._core import Body, CursorClosed, Ending, Node, NoSuchLabel, Part
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._lines import prefix_length
@@ -156,11 +156,13 @@ class Agents:
                 await node.close_cursor(child)
 
     def _start(self, node: NodeHandle, model: str | None) -> tuple[int, str]:
-        """A new agent: a cursor at the end of the prefix, on `model` (the branch's own if none),
-        labelled `agent:P:N` for the calling cursor `P` and the first `N` it has not used."""
+        """A new agent: a cursor at the end of the prefix, on `model` (the branch's own if none;
+        a `Config` naming it is written there unless the prefix is on it already, as it is not
+        where none is configured, D39), labelled `agent:P:N` for the calling cursor `P` and the
+        first `N` it has not used."""
         at = self._prefix_end(node)
         wanted = model or node.model()
-        if wanted != node.model(at=at):
+        if wanted != configured(lambda: node.model(at=at)):
             at = node.append(at, Body.Config(model_config(wanted)))
         child = node.open(at)
         number = 1

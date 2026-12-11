@@ -77,7 +77,7 @@ async def test_a_function_that_is_a_tool_and_a_command_tells_the_client(tmp_path
     await h.settle()
     assert h.notices() == [], "the result comes back from the call, not as a notice"
     assert h.session.cursor(h.cursor).busy is False
-    assert len(h.nodes()) == 2, "a command that touches nothing writes nothing"
+    assert len(h.nodes()) == 3, "a command that touches nothing writes nothing"
 
 
 @scenario

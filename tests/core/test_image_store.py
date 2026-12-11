@@ -12,7 +12,6 @@ from tau import (
     Author,
     BadImage,
     Body,
-    Config,
     Image,
     MissingImage,
     Node,
@@ -65,7 +64,7 @@ def test_from_path_reads_the_file_now(tmp_path: Path) -> None:
 
 
 def test_a_session_keeps_the_bytes_beside_its_log_and_reads_them_back(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = batch(session, [Image(PICTURE)])
     assert (tmp_path / "s" / "images" / Image(PICTURE).sha256).read_bytes() == PICTURE
     session.close()
@@ -84,13 +83,13 @@ def test_a_session_keeps_the_bytes_beside_its_log_and_reads_them_back(tmp_path: 
 def test_a_reference_the_session_does_not_keep_is_refused_before_it_is_written(
     tmp_path: Path,
 ) -> None:
-    source = Session.create(Config("{}"), "sys", 0, tmp_path / "a")
+    source = Session.create(None, "sys", 0, tmp_path / "a")
     node = batch(source, [Image(PICTURE)])
     source.close()
     reference = images_of(Session.load(tmp_path / "a").tree.node(node))[0]
     assert reference.data is None
 
-    other = Session.create(Config("{}"), "sys", 0)
+    other = Session.create(None, "sys", 0)
     before = len(other.tree)
     with pytest.raises(MissingImage, match=reference.sha256):
         batch(other, [reference])
@@ -98,7 +97,7 @@ def test_a_reference_the_session_does_not_keep_is_refused_before_it_is_written(
 
 
 def test_a_copy_within_the_session_needs_no_bytes(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = batch(session, [Image(PICTURE)])
     session.close()
     session = Session.load(tmp_path / "s")
@@ -108,13 +107,13 @@ def test_a_copy_within_the_session_needs_no_bytes(tmp_path: Path) -> None:
 
 
 def test_in_memory_the_nodes_hold_the_bytes() -> None:
-    session = Session.create(Config("{}"), "sys", 0)
+    session = Session.create(None, "sys", 0)
     node = batch(session, [Image(PICTURE)])
     assert images_of(session.tree.walk(node, images=True)[-1])[0].data == PICTURE
 
 
 def test_a_fork_takes_its_images_with_it(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = batch(session, [Image(PICTURE)])
     session.close()
     loaded = Session.load(tmp_path / "s")
@@ -126,7 +125,7 @@ def test_a_fork_takes_its_images_with_it(tmp_path: Path) -> None:
 
 
 def test_a_missing_image_file_is_named_when_the_walk_is_read(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = batch(session, [Image(PICTURE)])
     session.close()
     shutil.rmtree(tmp_path / "s" / "images")
@@ -174,19 +173,19 @@ def test_a_newer_version_is_refused_by_name(tmp_path: Path) -> None:
     log = bytearray((directory / "log").read_bytes())
     log[8:12] = (9).to_bytes(4, "little")
     (directory / "log").write_bytes(bytes(log))
-    with pytest.raises(Version, match="version 9; this build reads 1 to 4"):
+    with pytest.raises(Version, match="version 9; this build reads 1 to 5"):
         Session.load(directory)
 
 
 def test_tree_image_gives_a_loaded_image_its_bytes(tmp_path: Path) -> None:
-    session = Session.create(Config("{}"), "sys", 0, tmp_path / "s")
+    session = Session.create(None, "sys", 0, tmp_path / "s")
     node = batch(session, [Image(PICTURE)])
     session.close()
     loaded = Session.load(tmp_path / "s")
     reference = images_of(loaded.tree.node(node))[0]
     assert reference.data is None
     assert loaded.tree.image(reference).data == PICTURE
-    other = Session.create(Config("{}"), "sys", 0)
+    other = Session.create(None, "sys", 0)
     with pytest.raises(MissingImage):
         other.tree.image(reference)
     loaded.close()

@@ -508,7 +508,8 @@ async def pre_sample(self, cursor: Cursor, subject: Subject) -> None
 ```
 
 The hard limit: compact first, interrupting the turn, if the branch would not fit the
-model's window.
+model's window. Where no model is configured (D39) it does nothing: the sample fails
+saying so.
 
 ### Compaction.pre_step
 
@@ -1701,7 +1702,8 @@ hard limit (`tokens <= hard < upper`), an estimate that cannot say whether the r
 async def pre_sample(self, cursor: Cursor, subject: Subject) -> None
 ```
 
-Ask the server to count the request about to be sent, when `when` says to.
+Ask the server to count the request about to be sent, when `when` says to; nothing
+where no model is configured (D39): no request will be sent.
 
 ## Tokenizers
 
@@ -1911,7 +1913,8 @@ def model(self, at: int | None = None) -> str
 The qualified name of the model the branch at node `at` is on: the last one a `Config`
 on the walk to `at` names, which a sample from there uses. `at` defaults to the cursor's
 node (a `Cursor`) or the batch's (a `NodeHandle`); a tree handle must give it
-(`ValueError`). `ConfigError` if no `Config` names a model, or one on the walk is
+(`ValueError`). `Unconfigured` (a `ConfigError`) if no `Config` below the nearest unset
+one names a model (D39); `ConfigError` if none names one at all, or one on the walk is
 malformed. A reply's own node is where the model it was sampled with is read.
 
 ### TreeHandle.resolved_model

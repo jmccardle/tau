@@ -377,19 +377,20 @@ impl From<Author> for tree::Author {
 }
 
 /// How a step runs from this node on: the text of a JSON object with at most two keys, `"model"`
-/// and `"extensions"` (the options). The constructor does not check the text, and core stores it
-/// without reading it.
+/// and `"extensions"` (the options), or `None`: an **unset** config, which configures nothing
+/// from this node on, whatever is above it (D39). The constructor does not check the text, and
+/// core stores it without reading it.
 #[pyclass(frozen, eq, hash, get_all, from_py_object, module = "tau._core")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Config {
-    /// The JSON object text, as given.
-    data: String,
+    /// The JSON object text, as given; `None` for an unset config.
+    data: Option<String>,
 }
 
 #[pymethods]
 impl Config {
     #[new]
-    fn new(data: String) -> Self {
+    fn new(data: Option<String>) -> Self {
         Self { data }
     }
 

@@ -279,8 +279,8 @@ async def test_named_types_complete_through_the_client(tmp_path: Path) -> None:
     assert await complete(h, "/tag k") == ["keep"]
     assert await complete(h, "/tag keep ") == [str(h.cursor), str(other), "new"]
     assert await complete(h, "/tag keep n") == ["new"]
-    assert await complete(h, "/tag keep new ") == ["3", "2", "1", "0"]
-    assert await complete(h, "/tag keep new 4,") == ["4,3", "4,2", "4,1", "4,0"]
+    assert await complete(h, "/tag keep new ") == ["4", "3", "2", "1", "0"]
+    assert await complete(h, "/tag keep new 4,") == ["4,4", "4,3", "4,2", "4,1", "4,0"]
     assert await complete(h, "/tag keep new 4,3") == ["4,3"]
     assert await complete(h, "/model ") == ["fake"]
     assert await complete(h, "/model f") == ["fake"]
@@ -510,8 +510,9 @@ async def test_a_node_is_detailed_with_its_kind_and_first_line(tmp_path: Path) -
         "User · fix the parser",
         "System",
         "Config · model fake",
+        "Config · unset",  # the unset root (D39)
     ]
-    assert [c.value for c in found] == ["3", "2", "1", "0"]
+    assert [c.value for c in found] == ["4", "3", "2", "1", "0"]
     assert {c.label for c in found} == {None}
     await h.close()
 
@@ -522,7 +523,7 @@ async def test_an_undo_marker_is_detailed_with_its_label(tmp_path: Path) -> None
     read is named by its kind alone."""
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     by = h.session.tree.node(0).by
-    marker = h.session.append(1, UndoMarker("/clear", 1, "clear").body(), by, 0)
+    marker = h.session.append(2, UndoMarker("/clear", 2, "clear").body(), by, 0)
     h.session.append(marker, Body.Custom("undo", "not json"), by, 0)
     await h.go_to(marker + 1)
     await h.settle()
@@ -549,6 +550,7 @@ async def test_a_list_item_is_labelled_alone_and_its_value_is_the_whole_text(
     await h.settle()
     found = await items(h, "/tag keep new 4,")
     assert [(c.value, c.label) for c in found] == [
+        ("4,4", "4"),
         ("4,3", "3"),
         ("4,2", "2"),
         ("4,1", "1"),

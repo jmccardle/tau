@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use tau_core::tree::{Author, Body, Image, ItemData, Record, Session};
+use tau_core::tree::{Author, Body, Config, Image, ItemData, Record, Session};
 use tau_store::{BASE, Error, HEADER, Store, USER_IMAGES, has_image};
 
 fn png(w: u32, h: u32, salt: u8) -> Vec<u8> {
@@ -20,6 +20,18 @@ fn version_of(file: &Path) -> u32 {
     u32::from_le_bytes(bytes[8..HEADER].try_into().unwrap())
 }
 
+/// A session shaped as one written before D39 §2: its root a `Config` with a value, the
+/// `System` under it, a cursor there.
+fn configured_root(system: &str) -> (Session, u64) {
+    let mut s = Session::default();
+    let root = s.append_root(Author::Core, Config::from("{}"), 0);
+    let sys = s
+        .append(root, Author::Core, Body::System(system.into()), vec![], 0)
+        .unwrap();
+    let c = s.open(sys, Author::Core, 0).unwrap();
+    (s, c)
+}
+
 fn input(text: &str, images: Vec<Image>) -> ItemData {
     ItemData::Input {
         by: Author::Frontend("t".into()),
@@ -31,7 +43,7 @@ fn input(text: &str, images: Vec<Image>) -> ItemData {
 #[test]
 fn a_session_stays_at_the_base_version_until_a_user_image_is_written() {
     let d = tempfile::tempdir().unwrap();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = configured_root("sys");
     let mut store = Store::create(d.path(), &mut s).unwrap();
     assert_eq!(version_of(&d.path().join("log")), BASE);
 
@@ -73,7 +85,7 @@ fn a_session_stays_at_the_base_version_until_a_user_image_is_written() {
 #[test]
 fn a_pads_images_are_written_before_the_pad_and_only_it_says_3() {
     let d = tempfile::tempdir().unwrap();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = configured_root("sys");
     let mut store = Store::create(d.path(), &mut s).unwrap();
     let image = Image::from_bytes(png(5, 5, 2)).unwrap();
     let item = s.add_item(c, input("see", vec![image.clone()]));
@@ -115,7 +127,7 @@ fn a_pads_images_are_written_before_the_pad_and_only_it_says_3() {
 #[test]
 fn a_pad_naming_an_image_it_has_no_bytes_for_is_refused() {
     let d = tempfile::tempdir().unwrap();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(d.path(), &mut s).unwrap();
     let image = Image::from_bytes(png(5, 5, 3)).unwrap().reference();
     s.add_item(c, input("see", vec![image.clone()]));
@@ -132,7 +144,7 @@ fn a_pad_naming_an_image_it_has_no_bytes_for_is_refused() {
 fn a_session_created_holding_a_user_image_starts_at_3() {
     // A fork's copy of a walk is created whole.
     let d = tempfile::tempdir().unwrap();
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = configured_root("sys");
     let image = Image::from_bytes(png(2, 2, 4)).unwrap();
     s.write(
         c,

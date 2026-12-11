@@ -318,15 +318,15 @@
       ]
     },
     "Config": {
-      "description": "A config snapshot. `data` is opaque to core and typed by the driver.",
+      "description": "A config snapshot. `data` is opaque to core and typed by the driver; `None` is an **unset**\nconfig (D39 §2): this node configures nothing, whatever is above it.",
       "properties": {
         "data": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "data"
-      ],
       "type": "object"
     },
     "CursorGone": {
@@ -352,7 +352,7 @@
       ]
     },
     "CursorView": {
-      "description": "One cursor as a client sees it, whole: where it is (`at`), whether a step is running\n(`busy`), `auto`-step, its open `questions` (oldest first), its pending `items` (an\n`ItemData.Input` says who wrote it: its `by`), and how its last step ended (`ending`) with the\n`hook_error` that ended it, if a cursor hook failed in\nit. Both are `None` from the start of a step until it ends, and after a reload. `model` is the\nqualified name of the model the cursor's branch is on (what its next sample uses), `None` if\nno `Config` on the branch names one or one is unreadable (a sample says which). `shown` is\nwhat each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in\nextension-name order; it is not in the log, so it is empty after a reload. `reference` is the\nnode the cursor's reference is set to, `None` if it has none (D39).",
+      "description": "One cursor as a client sees it, whole: where it is (`at`), whether a step is running\n(`busy`), `auto`-step, its open `questions` (oldest first), its pending `items` (an\n`ItemData.Input` says who wrote it: its `by`), and how its last step ended (`ending`) with the\n`hook_error` that ended it, if a cursor hook failed in\nit. Both are `None` from the start of a step until it ends, and after a reload. `model` is the\nqualified name of the model the cursor's branch is on (what its next sample uses), `None` if\nnone is configured (no `Config` below the nearest unset one names one, D39; a client shows\nit as unset) or one is unreadable (a sample says which). `shown` is\nwhat each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in\nextension-name order; it is not in the log, so it is empty after a reload. `reference` is the\nnode the cursor's reference is set to, `None` if it has none (D39).",
       "type": "object",
       "properties": {
         "kind": {

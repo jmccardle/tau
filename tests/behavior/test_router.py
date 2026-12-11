@@ -115,6 +115,7 @@ async def test_each_input_is_routed_by_its_text_and_a_node_is_written_only_on_a_
         await say_to(h, text)
     assert used(provider) == ["cheap", "cheap", "think", "coder", "main", "cheap"]
     assert story(h) == [
+        "Core config None",  # the unset root (D39)
         'Core config {"model": "main"}',
         "System",
         'Extension config {"model": "cheap"}',
@@ -230,7 +231,13 @@ async def test_a_later_gate_that_refuses_the_input_leaves_the_routers_nodes_behi
     )
     await say_to(h, "prove it")
     assert "not today" in h.notices()
-    assert [line.split()[0] for line in story(h)] == ["Core", "System", "Extension", "custom"]
+    assert [line.split()[0] for line in story(h)] == [
+        "Core",
+        "Core",
+        "System",
+        "Extension",
+        "custom",
+    ]
     assert not [n for n in h.nodes() if isinstance(n.body, Body.User)], "no input was delivered"
     await h.close()
 
@@ -256,7 +263,7 @@ async def test_once_puts_the_branch_back_after_the_turns_last_reply(tmp_path: Pa
     assert story(h)[-3:] == ["Results", "assistant", 'Extension config {"model": "main"}']
     await say_to(h, "tell me a long story about the sea")
     assert used(provider) == ["think", "think", "main"]
-    assert len([line for line in story(h) if "config" in line]) == 3, "root, go, back"
+    assert len([line for line in story(h) if "config" in line]) == 4, "unset root, root, go, back"
     await h.close()
 
 

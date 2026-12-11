@@ -344,14 +344,15 @@ class Next:
 @final
 class Config:
     """How a step runs from this node on: the text of a JSON object with at most two keys, `"model"`
-    and `"extensions"` (the options). The constructor does not check the text, and core stores it
-    without reading it.
+    and `"extensions"` (the options), or `None`: an **unset** config, which configures nothing
+    from this node on, whatever is above it (D39). The constructor does not check the text, and
+    core stores it without reading it.
     """
 
-    def __new__(cls, data: str) -> Config: ...
+    def __new__(cls, data: str | None) -> Config: ...
     @property
-    def data(self) -> str:
-        """The JSON object text, as given."""
+    def data(self) -> str | None:
+        """The JSON object text, as given; `None` for an unset config."""
     def __hash__(self) -> int: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __repr__(self) -> str: ...
@@ -1063,7 +1064,9 @@ class Tree:
         """The children of `node`, in append order."""
     def __len__(self) -> int: ...
     def config_at(self, node: int) -> Config:
-        """The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent."""
+        """The `Config` in force at `node`: the nearest one on its walk, which may be unset (its
+        `data` `None`, D39). `NoSuchNode` if absent.
+        """
     def search(
         self, query: str, at: int | None = None, *, limit: int = 5, k1: float = 1.2, b: float = 0.75
     ) -> list[int]:
@@ -1164,10 +1167,10 @@ class Session:
 
     @staticmethod
     def create(
-        config: Config, system: str, now: int, directory: str | PathLike[str] | None = None
+        config: Config | None, system: str, now: int, directory: str | PathLike[str] | None = None
     ) -> Session:
-        """A new session with a `Config` root, a `System` node, and cursor 0 on
-        it. In `directory` (created if missing) when given, else in memory.
+        """A new session: an unset `Config` root (D39), `config` under it if given, a `System` node,
+        and cursor 0 on it. In `directory` (created if missing) when given, else in memory.
         """
     @staticmethod
     def load(directory: str | PathLike[str]) -> Session:

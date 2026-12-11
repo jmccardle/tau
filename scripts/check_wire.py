@@ -59,6 +59,7 @@ def core_values() -> list[object]:
         tau.Body.Assistant(parts, tau.Stop.Tools, "tool_use", '{"usage": 1}'),
         tau.Body.Results([("1", o, tau.Author.Tools()) for o in outcome]),
         tau.Body.Config(tau.Config("{}")),
+        tau.Body.Config(tau.Config(None)),  # unset (D39): `{"Config": {"data": null}}`
         tau.Body.Custom("kind", "data"),
         tau.Author.Provider(),
         tau.Author.Core(),

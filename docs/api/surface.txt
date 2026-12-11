@@ -569,8 +569,8 @@ class Body
         property text: str
     property images: list[Image]
 class Config
-    def __new__(cls, data: str) -> Config
-    property data: str
+    def __new__(cls, data: str | None) -> Config
+    property data: str | None
 class CursorState
     property at: int
     property auto: bool
@@ -928,7 +928,7 @@ class Started
     directory: Path | None
     driver: Driver
     loaded: LoadedConfig
-    model: str
+    model: str | None
     property never_used: bool
     prompt: SystemPrompt | None
     providers: Mapping[str, Provider]
@@ -1311,7 +1311,7 @@ class Session
     def closed(self) -> list[tuple[int, int]]
     @staticmethod
     def create(
-        config: Config,
+        config: Config | None,
         system: str,
         now: int,
         directory: str | PathLike[str] | None = None,
@@ -1467,6 +1467,8 @@ class Trusted
     ) -> ModelCatalog
     root: Path
     system_md: bytes | None
+class Unconfigured(ConfigError)
+    def __init__(self, node: int) -> None
 class UntrustedProject(TrustError)
     def __init__(self, root: Path, message: str, layer: LayerText | None) -> None
 @dataclass(frozen=True)

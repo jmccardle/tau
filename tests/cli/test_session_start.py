@@ -175,9 +175,10 @@ def test_a_new_sessions_system_comes_from_the_seam_called_with_its_working_direc
     work.mkdir()
     started = start(configured, cwd=work)
     try:
-        root, node = started.session.tree.walk(started.session.cursor(0).at)
+        unset, config, node = started.session.tree.walk(started.session.cursor(0).at)
         assert node.body == Body.System(f"You work in {work.resolve()}.")
-        assert root.body == Body.Config(model_config("m"))
+        assert config.body == Body.Config(model_config("m"))
+        assert unset.body == Body.Config(Config(None))
     finally:
         stop(started)
 
@@ -489,10 +490,27 @@ def test_an_extension_that_fails_to_load_stops_the_start_before_anything_is_writ
 def test_a_model_that_cannot_be_chosen_stops_the_start_before_anything_is_written(
     world: World,
 ) -> None:
-    world.user_config({"models": MOCK["models"]})  # no default_model
-    with pytest.raises(ConfigError, match="no model chosen"):
-        start(world)
+    with pytest.raises(ConfigError, match="'nosuch' is not in your config"):
+        run(
+            start_session(
+                parse(), environ=world.environ, cwd=world.home, system=system, model="nosuch"
+            )
+        )
     assert sessions_of(world) == []
+
+
+def test_with_no_model_chosen_a_new_session_starts_with_none(world: World) -> None:
+    """D39: no `--model` and no `default_model` is no error at the start. The session's root is
+    an unset `Config` with the `System` under it; a sample there fails saying so."""
+    world.user_config({"models": MOCK["models"]})  # no default_model
+    started = start(world, "--no-session")
+    try:
+        assert started.model is None
+        walk = started.session.tree.walk(started.session.cursor(0).at)
+        assert [type(n.body) for n in walk] == [Body.Config, Body.System]
+        assert walk[0].body == Body.Config(Config(None))
+    finally:
+        stop(started)
 
 
 def test_no_extensions_does_not_remove_the_session_name_command(configured: World) -> None:
@@ -555,8 +573,8 @@ def test_a_session_in_memory_has_no_name_command(configured: World) -> None:
 
 
 def source_with_branches(world: World, cwd: Path) -> Path:
-    """OLD: System (1), "one" (2), a reply (3), "other" (4, a branch from 2) and "two" (5, after
-    the reply), cursor 0 on "two"."""
+    """OLD: an unset Config (0), the model's Config (1), System (2), "one" (3), a reply (4),
+    "other" (5, a branch from 3) and "two" (6, after the reply), cursor 0 on "two"."""
 
     def build(session: Session, tip: int) -> int:
         one = session.append(tip, Body.User("one"), Author.Frontend("t"), 1)
@@ -577,23 +595,23 @@ def test_fork_copies_the_first_cursors_walk_into_a_new_session_that_records_its_
     configured: World,
 ) -> None:
     source = source_with_branches(configured, configured.home)
-    wanted = bodies(Session.read(source), 5)
+    wanted = bodies(Session.read(source), 6)
     started = start(configured, "--fork", OLD, "-n", "a copy")
     try:
         assert started.created
         assert started.directory not in (None, source)
-        assert bodies(started.session, 4) == wanted
-        assert len(started.session.tree) == 5, "the other branch is not copied"
+        assert bodies(started.session, 5) == wanted
+        assert len(started.session.tree) == 6, "the other branch is not copied"
         assert started.session.cursors() == [0]
-        assert started.session.cursor(0).at == 4
+        assert started.session.cursor(0).at == 5
         assert started.directory is not None
         info = json.loads((started.directory / "info.json").read_text(encoding="utf-8"))
         assert info == {
             "cwd": str(configured.home),
             "name": "a copy",
-            "forked_from": {"session": OLD, "node": 5},
+            "forked_from": {"session": OLD, "node": 6},
         }
-        assert len(Session.read(source).tree) == 6, "the source is as it was"
+        assert len(Session.read(source).tree) == 7, "the source is as it was"
     finally:
         stop(started)
 
@@ -616,13 +634,13 @@ def test_a_session_whose_newest_config_only_sets_options_reopens_on_the_model_be
 
 def test_a_ref_node_forks_that_walk(configured: World) -> None:
     source = source_with_branches(configured, configured.home)
-    wanted = bodies(Session.read(source), 4)
-    started = start(configured, "--fork", f"{OLD}:4", "-n", "x")
+    wanted = bodies(Session.read(source), 5)
+    started = start(configured, "--fork", f"{OLD}:5", "-n", "x")
     try:
-        assert bodies(started.session, 3) == wanted
+        assert bodies(started.session, 4) == wanted
         assert started.directory is not None
         info = json.loads((started.directory / "info.json").read_text(encoding="utf-8"))
-        assert info["forked_from"] == {"session": OLD, "node": 4}
+        assert info["forked_from"] == {"session": OLD, "node": 5}
     finally:
         stop(started)
 
@@ -648,7 +666,7 @@ def test_a_fork_of_a_session_another_process_holds_works_and_leaves_it_alone(
         started = start(configured, "--fork", OLD)
         assert started.directory != path
         stop(started)
-        assert len(holder.tree) == 6
+        assert len(holder.tree) == 7
     finally:
         holder.close()
 
@@ -824,17 +842,43 @@ def test_a_fork_whose_source_has_no_open_cursor_copies_the_closed_ones_last_node
     stop(opened)
     started = start(configured, "--fork", OLD)
     try:
-        assert started.session.cursor(0).at == 4, "walk(5) copied: five nodes, ids 0-4"
+        assert started.session.cursor(0).at == 5, "walk(6) copied: six nodes, ids 0-5"
         info = json.loads((started.directory / "info.json").read_text(encoding="utf-8"))  # type: ignore[union-attr]
-        assert info["forked_from"]["node"] == 5
+        assert info["forked_from"]["node"] == 6
     finally:
         stop(started)
 
 
-def test_model_config_names_the_model_of_a_new_sessions_root(configured: World) -> None:
+def test_a_session_with_no_model_resumes_and_forks_with_none(world: World) -> None:
+    """D39: a session that records no model continues and forks as one that does; the fork's
+    copied root is unset too, and `/model` is how either gets one."""
+    world.user_config({"models": MOCK["models"]})  # no default_model
+    started = start(world)
+    assert started.directory is not None
+    source = started.directory.name
+    at = started.session.cursor(0).at
+    started.session.append(at, Body.User("hello"), Author.Frontend("t"), 1)  # used: it stays
+    stop(started)
+    again = start(world, "--session", source)
+    try:
+        assert again.model is None
+    finally:
+        stop(again)
+    forked = start(world, "--fork", source)
+    try:
+        assert forked.model is None
+        assert forked.session.tree.node(0).body == Body.Config(Config(None))
+        assert forked.directory is not None
+        assert forked.directory.name != source
+    finally:
+        stop(forked)
+
+
+def test_model_config_names_the_model_under_a_new_sessions_unset_root(configured: World) -> None:
     started = start(configured, "--no-session")
     try:
-        assert started.session.tree.node(0).body == Body.Config(model_config("m"))
+        assert started.session.tree.node(0).body == Body.Config(Config(None))
+        assert started.session.tree.node(1).body == Body.Config(model_config("m"))
     finally:
         stop(started)
 

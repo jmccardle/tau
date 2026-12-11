@@ -5,7 +5,8 @@
   last node of the cursor's prefix (`prefix_length`, where `/compact` and `/prune` hang theirs), so
   the prompt the model is sent starts with the same bytes and its cache stays warm. If the
   branch's settings (the model, and the extension options its `Config` nodes set, folded along the
-  walk) differ from those the prefix folds to, one `Config` carrying them comes first; then an
+  walk; an unset `Config` starts the fold again, D39) differ from those the prefix folds to, one
+  `Config` carrying them comes first (after an unset one, if the branch passed one); then an
   undo marker that returns to where the cursor was. The cursor moves onto the marker and rests
   there. There is still one root.
 - `/branch [label]` opens a new cursor on the node this one is on (a branch of the conversation
@@ -31,7 +32,7 @@ from typing import Annotated
 from tau._commands import CommandFailed
 from tau._complete import node_summary
 from tau._config import config_fields, model_config
-from tau._core import Body, Node, NoSuchLabel, Tree
+from tau._core import Body, Config, Node, NoSuchLabel, Tree
 from tau._handles import Cursor, TreeHandle
 from tau._lines import Planned, prefix_length, write_line
 from tau._markdown import to_markdown
@@ -43,11 +44,14 @@ Settings = tuple[str | None, Mapping[str, Mapping[str, object]]]
 
 
 def folded(walk: list[Node]) -> Settings:
-    """The settings the `Config` nodes of `walk` add up to, each a delta over the ones before."""
+    """The settings the `Config` nodes of `walk` add up to, each a delta over the ones before; an
+    unset `Config` (D39) drops those before it."""
     model: str | None = None
     extensions: dict[str, dict[str, object]] = {}
     for node in walk:
-        if isinstance(node.body, Body.Config):
+        if isinstance(node.body, Body.Config) and node.body.config.data is None:
+            model, extensions = None, {}
+        elif isinstance(node.body, Body.Config):
             fields = config_fields(node.body.config)
             model = fields.model if fields.model is not None else model
             for name, options in fields.extensions.items():
@@ -98,7 +102,11 @@ class SessionCommands:
         planned: list[Planned] = []
         model, extensions = folded(walk)
         if (model, extensions) != folded(walk[:prefix]):
-            planned.append(Planned(Body.Config(model_config(model, extensions or None))))
+            after = walk[prefix:]
+            if any(isinstance(n.body, Body.Config) and n.body.config.data is None for n in after):
+                planned.append(Planned(Body.Config(Config(None))))
+            if model is not None or extensions:
+                planned.append(Planned(Body.Config(model_config(model, extensions or None))))
         planned.append(Planned(UndoMarker("/clear", here, "clear").body()))
         ids = write_line(cursor, walk[prefix - 1].id, planned)
         cursor.move(ids[-1])

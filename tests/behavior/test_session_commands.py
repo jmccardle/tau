@@ -63,16 +63,16 @@ async def test_clear_hangs_a_new_line_under_the_system_node_and_rests(tmp_path: 
     assert result is not None
     assert result.startswith("cleared: a new line under the system prompt")
     walk = h.session.tree.walk(at(h))
-    assert [type(n.body) for n in walk] == [Body.Config, Body.System, Body.Custom]
-    assert walk[2].parent == 1, "under the System node the session already has"
-    assert UndoMarker.of(walk[2].body) == UndoMarker("/clear", before, "clear")
+    assert [type(n.body) for n in walk] == [Body.Config, Body.Config, Body.System, Body.Custom]
+    assert walk[3].parent == 2, "under the System node the session already has"
+    assert UndoMarker.of(walk[3].body) == UndoMarker("/clear", before, "clear")
     assert sum(n.parent is None for n in h.nodes()) == 1, "one root"
     view = await h.view()
     assert not view.busy
     assert len(h.provider.requests) == 1, "clearing asks the model nothing"
     await talk(h, "hello")
     first, second = h.provider.requests
-    assert second.walk[:2] == first.walk[:2], "the same root and System node: a warm cache"
+    assert second.walk[:3] == first.walk[:3], "the same roots and System node: a warm cache"
     await h.close()
 
 
@@ -85,11 +85,17 @@ async def test_clear_keeps_the_branch_settings_in_one_config(tmp_path: Path) -> 
     await h.run("clear")
     await h.settle()
     walk = h.session.tree.walk(at(h))
-    assert [type(n.body) for n in walk] == [Body.Config, Body.System, Body.Config, Body.Custom]
-    config = walk[2].body
+    assert [type(n.body) for n in walk] == [
+        Body.Config,
+        Body.Config,
+        Body.System,
+        Body.Config,
+        Body.Custom,
+    ]
+    config = walk[3].body
     assert isinstance(config, Body.Config)
     assert config.config == model_config("b"), "the folded settings, which differ from the root"
-    assert walk[2].parent == 1
+    assert walk[3].parent == 2
     await h.close()
 
 
@@ -179,17 +185,18 @@ async def test_tree_draws_branches_and_cursors_as_text(tmp_path: Path) -> None:
     drawn = await h.run("tree")
     assert drawn is not None
     assert drawn.splitlines() == [
-        "0 Config · model fake",
-        "1 System",
-        "├─ 2 User · hello",
-        "│  3 Assistant · one",
-        "└─ 4 Custom · undo /clear",
-        "   5 User · again",
-        "   6 Assistant · two  ◂ 0",
+        "0 Config · unset",
+        "1 Config · model fake",
+        "2 System",
+        "├─ 3 User · hello",
+        "│  4 Assistant · one",
+        "└─ 5 Custom · undo /clear",
+        "   6 User · again",
+        "   7 Assistant · two  ◂ 0",
     ]
-    below = await h.run("tree", {"at": 4})
+    below = await h.run("tree", {"at": 5})
     assert below is not None
-    assert below.splitlines()[0] == "4 Custom · undo /clear"
+    assert below.splitlines()[0] == "5 Custom · undo /clear"
     await h.close()
 
 

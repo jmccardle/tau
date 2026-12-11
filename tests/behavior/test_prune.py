@@ -103,12 +103,12 @@ def shown(node: Node) -> str:
 
 
 def line(h: Harness) -> list[Node]:
-    """The pruned line after the root Config and the System prefix, without the undo marker it
-    ends in (when it was pruned)."""
+    """The pruned line after the prefix (the unset root Config, the Config and the System text),
+    without the undo marker it ends in (when it was pruned)."""
     walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
     if UndoMarker.of(walk[-1].body) is not None:
         walk = walk[:-1]
-    return walk[2:]
+    return walk[3:]
 
 
 @scenario
@@ -187,7 +187,7 @@ async def test_the_new_line_records_what_it_copied_and_what_it_computed(tmp_path
     assert results.copied_from is None
     assert results.derived_from is not None
     assert results.by == Author.Extension("prune")
-    assert new[0].parent == 1, "the new line hangs from the end of the prefix"
+    assert new[0].parent == 2, "the new line hangs from the end of the prefix"
     await h.close()
 
 
@@ -262,7 +262,7 @@ async def test_prune_keeps_the_config_nodes_it_passes(tmp_path: Path) -> None:
             await h.configure("prune", {"auto": False})
             await h.settle()
     old = h.session.tree.walk(h.session.cursor(h.cursor).at)
-    configs = [n.id for n in old[2:] if isinstance(n.body, Body.Config)]
+    configs = [n.id for n in old[3:] if isinstance(n.body, Body.Config)]
     assert configs, "the test needs a Config node in an old turn"
     await prune(h)
     copied = [n.copied_from for n in line(h) if isinstance(n.body, Body.Config)]

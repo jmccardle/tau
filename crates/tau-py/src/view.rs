@@ -111,7 +111,8 @@ impl Tree {
             })
     }
 
-    /// The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent.
+    /// The `Config` in force at `node`: the nearest one on its walk, which may be unset (its
+    /// `data` `None`, D39). `NoSuchNode` if absent.
     fn config_at(&self, py: Python<'_>, node: u64) -> PyResult<Config> {
         self.shared
             .read(py, tracing::info_span!("py.tree.config_at"), |i| {

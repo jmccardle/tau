@@ -95,7 +95,7 @@ fn ending(jobs: &[Job]) -> Ending {
 }
 
 fn machine() -> (Machine, u64) {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     (Machine::new(s), c)
 }
 
@@ -359,7 +359,7 @@ fn a_feed_that_answers_nothing_is_refused_and_changes_nothing() {
 
 #[test]
 fn loading_wakes_every_cursor_for_pre_step_and_post_step_only() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let sys = s.at(c).unwrap();
     let d = s.open(sys, Author::Core, 0).unwrap();
     s.auto.insert(c, false);

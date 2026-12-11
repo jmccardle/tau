@@ -647,9 +647,15 @@ def stop(started: Started) -> None:
 
 
 def prompt_of(session: Session) -> str:
-    body = session.tree.walk(session.cursor(0).at)[1].body
-    assert isinstance(body, Body.System)
-    return body.text
+    return system_of(session).text
+
+
+def system_of(session: Session) -> Body.System:
+    systems = [
+        n.body for n in session.tree.walk(session.cursor(0).at) if isinstance(n.body, Body.System)
+    ]
+    assert len(systems) == 1
+    return systems[0]
 
 
 def use(started: Started) -> None:
@@ -753,9 +759,7 @@ def test_the_recorded_prompt_survives_a_reload_and_a_continue_unchanged(
         continued = start(configured, *flags)
         try:
             assert prompt_of(continued.session) == recorded
-            assert continued.session.tree.walk(continued.session.cursor(0).at)[1].body == (
-                Body.System(recorded)
-            )
+            assert system_of(continued.session) == Body.System(recorded)
         finally:
             stop(continued)
 

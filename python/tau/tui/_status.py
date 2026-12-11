@@ -47,7 +47,7 @@ def status_lines(view: CursorView, retrying: Retrying | None = None) -> list[str
     state = ["working…" if view.busy else "idle"]
     if view.auto:
         state.append("auto")
-    head = [f"model: {view.model or '(none)'}", *state]
+    head = [f"model: {view.model or 'unset'}", *state]
     ended = ending_text(view.ending)
     if ended:
         head.append(ended)

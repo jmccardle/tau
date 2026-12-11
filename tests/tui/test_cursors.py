@@ -12,7 +12,7 @@ from tuikit import Gatekeeper, answer, click, press, rest, running, say, shows, 
 
 from tau import Attachments, Author, Body, ItemData, Part, Stop, TextDelta
 
-SYS = 1  # the system node: a new session is Config 0, System 1
+SYS = 2  # the system node: the unset root 0, the Config 1, the System 2 (D39)
 
 
 def users(h: Harness) -> list[tuple[int | None, str, Author]]:
@@ -390,7 +390,7 @@ async def test_o_in_the_tree_opens_a_cursor_at_the_node(tmp_path: Path) -> None:
         await shows(pilot, app, "[0] 1 ")
         views = [e for e in h.heard if getattr(e, "cursor", None) == 1]
         assert views, "the session has a second cursor"
-        assert (await h.view(1)).at == 2, "at the user message"
+        assert (await h.view(1)).at == SYS + 1, "at the user message"
         assert app.cursor == h.cursor, "opening does not move the view"
     await h.close()
 

@@ -40,7 +40,7 @@ The top-level keys:
 | key | what |
 |---|---|
 | `models` | your models, in groups (below) |
-| `default_model` | the qualified name used when a program is not told which |
+| `default_model` | the qualified name used when a program is not told which; without it a new session has no model until `/model` sets one |
 | `extensions` | per-extension options: `{"step_limit": {"limit": 30}}`, and three keys that are not options but how τ runs the extension: `order` (its hook order), `start_timeout` and `stop_timeout` (seconds its `start` and `stop` may take: 30 and 5 unless set) |
 | `load` | which extension sources are on: `{"shouter": false}` |
 | `system_prompt` | the base text of the system prompt |

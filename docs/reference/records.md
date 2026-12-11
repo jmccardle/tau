@@ -297,22 +297,23 @@ class Config
 ```
 
 How a step runs from this node on: the text of a JSON object with at most two keys, `"model"`
-and `"extensions"` (the options). The constructor does not check the text, and core stores it
-without reading it.
+and `"extensions"` (the options), or `None`: an **unset** config, which configures nothing
+from this node on, whatever is above it (D39). The constructor does not check the text, and
+core stores it without reading it.
 
 ### Config.__new__
 
 ```python
-def __new__(cls, data: str) -> Config
+def __new__(cls, data: str | None) -> Config
 ```
 
 ### Config.data
 
 ```python
-property data: str
+property data: str | None
 ```
 
-The JSON object text, as given.
+The JSON object text, as given; `None` for an unset config.
 
 ## CursorState
 
@@ -993,7 +994,8 @@ def __len__(self) -> int
 def config_at(self, node: int) -> Config
 ```
 
-The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent.
+The `Config` in force at `node`: the nearest one on its walk, which may be unset (its
+`data` `None`, D39). `NoSuchNode` if absent.
 
 ### Tree.search
 

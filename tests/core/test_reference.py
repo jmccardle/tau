@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 
 import tau
-from tau import Author, Body, Config, Session
+from tau import Author, Body, Session
 
 
 def new(directory: Path | None = None) -> tuple[Session, int]:
-    session = Session.create(Config("{}"), "sys", 0, directory)
+    session = Session.create(None, "sys", 0, directory)
     return session, session.cursors()[0]
 
 
@@ -65,20 +65,19 @@ def test_a_closed_cursor_keeps_its_reference_and_takes_no_other() -> None:
     assert session.reference(other) == 0
 
 
-def test_a_reference_is_saved_and_the_log_needs_a_newer_build_only_once_it_holds_one(
-    tmp_path: Path,
-) -> None:
+def test_a_reference_is_saved_and_reloaded(tmp_path: Path) -> None:
+    """A new session's log is the newest version from the start (its root is an unset `Config`,
+    D39); the store's own tests hold an older log, which a reference raises only to 4."""
     directory = tmp_path / "s"
     session, cursor = new(directory)
     other = session.open(session.cursor(cursor).at, Author.Core(), 1)
     session.set_reference(other, None)  # already none: nothing written
-    old = _version(directory)
-    assert old == 2, "a session with no reference opens on an older build"
+    assert _version(directory) == 5, "an unset root: an older build refuses it by name"
     session.set_reference(cursor, 1)
     session.set_reference(other, 0)
     to_rest(session, other)  # opening woke it
     session.close_cursor(other)
-    assert _version(directory) > old
+    assert _version(directory) == 5
     session.close()
     loaded = Session.load(directory)
     assert loaded.reference(cursor) == 1

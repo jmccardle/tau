@@ -39,7 +39,7 @@ def sample_errors(session: Session) -> list[str]:
 
 def test_a_config_names_a_model_and_nothing_else() -> None:
     config = model_config("free_tokens:gpt")
-    assert json.loads(config.data) == {"model": "free_tokens:gpt"}
+    assert json.loads(config.data or "") == {"model": "free_tokens:gpt"}
 
 
 def test_an_empty_name_cannot_be_written() -> None:

@@ -174,9 +174,9 @@ async def test_the_tail_is_cut_after_the_summary_so_the_line_fits(tmp_path: Path
     users = [n.id for n in before if isinstance(n.body, Body.User) and n.body.text == K]
     replies = [n.id for n in before if isinstance(n.body, Body.Assistant)][:6]
     line = walk(h)
-    assert [n.copied_from for n in line[3:-1]] == [replies[4], users[5], replies[5]]
+    assert [n.copied_from for n in line[4:-1]] == [replies[4], users[5], replies[5]]
     assert UndoMarker.of(line[-1].body) is not None, "the line ends in its undo marker"
-    source = h.session.tree.node(line[2].derived_from or 0)
+    source = h.session.tree.node(line[3].derived_from or 0)
     assert isinstance(source.body, Body.Assistant), "the summarizer's reply"
     assert source.body.parts == [Part.Text("S" * 20_000)]
     (notice,) = told(h, "compacted")

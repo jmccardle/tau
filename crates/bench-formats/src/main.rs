@@ -208,7 +208,7 @@ fn strings(body: &Body) -> Vec<&str> {
                 Outcome::Interrupted => "",
             })
             .collect(),
-        Body::Config(c) => vec![&c.data],
+        Body::Config(c) => c.data.iter().map(String::as_str).collect(),
         Body::Custom { data, .. } => vec![data],
     }
 }
@@ -250,7 +250,7 @@ fn main() {
         chars: corpus(&dirs),
         at: 0,
     };
-    let (mut s, c) = Session::create("{}", "You are a coding agent.", 0);
+    let (mut s, c) = Session::create(None, "You are a coding agent.", 0);
     let mut calls = 0;
     for _ in 0..CYCLES {
         for _ in 0..TURNS {

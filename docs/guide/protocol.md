@@ -553,7 +553,8 @@ One cursor as a client sees it, whole: where it is (`at`), whether a step is run
 `hook_error` that ended it, if a cursor hook failed in
 it. Both are `null` from the start of a step until it ends, and after a reload. `model` is the
 qualified name of the model the cursor's branch is on (what its next sample uses), `null` if
-no `Config` on the branch names one or one is unreadable (a sample says which). `shown` is
+none is configured (no `Config` below the nearest unset one names one, D39; a client shows
+it as unset) or one is unreadable (a sample says which). `shown` is
 what each extension shows on the cursor (`Cursor.show`), as `(extension, text)` pairs in
 extension-name order; it is not in the log, so it is empty after a reload. `reference` is the
 node the cursor's reference is set to, `null` if it has none (D39).
@@ -736,11 +737,12 @@ with `…`.
 
 ### Config
 
-A config snapshot. `data` is opaque to core and typed by the driver.
+A config snapshot. `data` is opaque to core and typed by the driver; `null` is an **unset**
+config (D39 §2): this node configures nothing, whatever is above it.
 
 | field | type | notes |
 |---|---|---|
-| `data` | `string` |  |
+| `data` | `string` or `null` | optional |
 
 ### Ending
 

@@ -19,7 +19,7 @@ from tau import (
     TextDelta,
 )
 
-SYS = 1  # the system node's id: a new session is Config 0, System 1
+SYS = 2  # the system node's id: the unset root 0, the Config 1, the System 2 (D39)
 
 
 async def until_labels(client: Client) -> list[Event]:

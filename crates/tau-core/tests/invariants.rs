@@ -317,8 +317,8 @@ fn apply(m: &mut Machine, driver: &mut Driver, op: &Op) -> Result<(), TestCaseEr
     Ok(())
 }
 
-fn config() -> impl Strategy<Value = Config> {
-    Just(Config::from("{}"))
+fn config() -> impl Strategy<Value = Option<Config>> {
+    prop_oneof![Just(None), Just(Some(Config::from("{}")))]
 }
 
 proptest! {
@@ -447,7 +447,7 @@ proptest! {
     fn appends_check_only_types(
         steps in prop::collection::vec((0..12u64, body(), any::<bool>()), 0..60),
     ) {
-        let (mut s, c) = Session::create("{}", "sys", 0);
+        let (mut s, c) = Session::create(None, "sys", 0);
         for (parent, body, write) in steps {
             let (old, queued, at) = (nodes(&s), s.outbox.len(), s.at(c).unwrap());
             let (want, got) = if write {

@@ -81,7 +81,7 @@ def gist(node: Node, width: int = 48) -> str:
     elif isinstance(body, Body.Results):
         what = "Results " + ",".join(type(o).__name__ for _, o, _ in body.outcomes)
     elif isinstance(body, Body.Config):
-        what = f"Config {body.config.data[:width]}"
+        what = f"Config {(body.config.data or 'unset')[:width]}"
     elif isinstance(body, Body.Custom):
         what = f"Custom {body.kind} {body.data[:width]!r}"
     else:

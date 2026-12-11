@@ -61,8 +61,10 @@ async def harness(tmp_path: Path) -> Harness:
 
 
 def configs(h: Harness) -> list[str]:
-    """The `Config` nodes written since the session began (its own first one names the model)."""
-    return [n.body.config.data for n in h.nodes() if isinstance(n.body, Body.Config)][1:]
+    """The `Config` nodes written since the session began (its unset root, then the one that names
+    the model, D39)."""
+    written = [n.body.config.data for n in h.nodes() if isinstance(n.body, Body.Config)][2:]
+    return [data or "unset" for data in written]
 
 
 @scenario
