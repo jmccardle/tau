@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Annotated, cast
 
 from tau._code_hooks import HOOK_CALL, extend, first_place, groups_on, hook_names
+from tau._config import configured, model_config
 from tau._core import (
     Author,
     Body,
@@ -298,12 +299,17 @@ class Jobs:
 
     def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
         """A new job for the call: its node under the prefix (made from the batch's node, so a
-        script it runs starts with that branch's variables), a cursor on it labelled
-        `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its definition
-        starts there, off its line), and the message that makes it step. Returns the label and
-        the cursor."""
+        script it runs starts with that branch's variables; a `Config` naming the caller's model is
+        written first where none is in force at the prefix's end, as `Agents` does, so the job's
+        line stays configured, and none where the caller has no model either), a cursor on it
+        labelled `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its
+        definition starts there, off its line), and the message that makes it step. Returns the
+        label and the cursor."""
         walk = node.walk()
         prefix = walk[prefix_length(walk) - 1].id
+        wanted = configured(node.model)
+        if wanted is not None and wanted != configured(lambda: node.model(at=prefix)):
+            prefix = node.append(prefix, Body.Config(model_config(wanted)))
         to = reply_to(node)
         number = 1
         while self._labelled(node, f"{PREFIX}{to}:{number}"):

@@ -53,7 +53,9 @@ and the node is in the tree, so a reload joins them again with no state in the e
 
 `Jobs.pre_tool` (order 100, after the guards) reads `background`. For `true`:
 
-1. it appends a **`job`** node (`Custom`) under the session's prefix, holding the tool, the
+1. it appends a **`job`** node (`Custom`) under the session's prefix (under a `Config` naming the
+   caller's model, appended there first, when no model is in force at the prefix's end: D39 §4),
+   holding the tool, the
    arguments, the cursor that asked, and a label; `derived_from` is the batch's node;
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
    reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
