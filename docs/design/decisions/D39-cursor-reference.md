@@ -1,0 +1,157 @@
+# D39: A cursor's reference, and a config that is unset
+
+**Status:** proposed 2026-12-11, pending John. Nothing here is built. It changes core, the log
+and the wire, so it is written before any code.
+It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
+the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
+
+## Context
+
+A cursor can be moved onto any node. Three things nevertheless decide what a cursor *is* by
+reading where it *stands*:
+
+- `Jobs` finds a job by a `job` node on the cursor's walk. The user's own cursor, moved onto a
+  job's line, was refused as a "copy" (TAU-o), and under the rule that replaced it (TAU-p) a job's
+  cursor moved off its line runs nothing.
+- A script's hooks (D37) are `code_hooks` nodes read from the walk. A cursor on a bot's line runs
+  the bot's hook; a bot moved to another line leaves its hook behind
+  (`tests/behavior/test_jobs_identity.py` pins both).
+- The model a cursor samples is the nearest `Config` on its walk, so two cursors on one line
+  cannot use two models, and an agent on another model needs a `Config` node written into its
+  line.
+
+A fourth keeps it nowhere: `Agents` holds an agent's offered tools in memory by cursor id, so an
+agent cut off by a restart is offered every tool.
+
+John, 2026-12-10 and 2026-12-11, in short: hooks are a property of the cursor, and a bot that is
+moved keeps them; moving a cursor is inert; the label is the job, because it is how the caller
+finds it; a cursor may hold its own overrides, so a cheap summarizer or a planning cursor can
+stand anywhere. Two behaviours he wants to work:
+
+- A watcher: at rest, a message arrives, it is written where the watcher stands, the watcher
+  acts and rests. Something moves it each hour or day. Where it stood becomes a folder of that
+  period's messages, and a summarizer cursor can be pointed at any folder's last node.
+- The user's cursor put on a job's branch, asking the assistant to interpret the tool's result.
+
+## Decision
+
+### 1. A cursor has a reference
+
+A cursor holds two node ids: **`at`**, where it stands, and a **reference**. The walk of `at` is
+what a model reads. The walk of the reference, the **reference walk**, is what the cursor is: an
+extension reads it for the cursor's program, hooks, tools and config. Moving a cursor changes `at`
+and never the reference.
+
+- Core saves it as a record of its own (as a move and a label are saved) and replays it. A node
+  is never removed, so the reference always names a node.
+- A reference walk is read differently from a context walk: it is never sent to a model. Its
+  messages mean nothing; its `Custom` and `Config` nodes are the content.
+- It composes by appending. An extension that wants to add to a cursor's definition appends a
+  node under the cursor's reference and points the reference at the new node. Later nodes are
+  read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
+- `open(at)` gives the new cursor the session's root as its reference (section 2): it copies no
+  one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
+  new session copies a walk and no reference.
+- Who may set it: a hook, for its own cursor; an extension, through its tree handle; a client.
+
+### 2. A config may be unset
+
+A `Config` node may hold no config. It is **unset**. It is a `Config` node, not a `Custom` one
+(core reads no `Custom` node) and not a new kind of node, so the search for the nearest `Config`
+is unchanged: it finds a node, and that node may say "none".
+
+- On a reference walk, an unset means: this definition names no config, whatever is above it.
+  A definition can then hang anywhere in the tree.
+- On a context walk, an unset means: nothing is configured from here down. A sample there needs a
+  `Config` below it, or a cursor whose reference walk has one.
+- **A new session's root is an unset `Config`.** The config the session starts with, if there is
+  one, is a `Config` node under it, then the `System` node. So τ starts with no default model: a
+  sample fails saying none is configured and that `/model` sets one. "Every root is a `Config`"
+  (Q5) still holds.
+- A client shows an unset node as "unset", not as an empty config.
+
+### 3. Which config a sample uses
+
+1. the nearest `Config` on the cursor's reference walk, if it is not unset;
+2. else the nearest `Config` on the walk of `at`, if it is not unset;
+3. else the sample fails, naming the unset node.
+
+A reply records the config that wrote it, since its walk may no longer say. A config from the
+reference walk replaces the whole config, each extension's section included, as a `Config` node
+does today. Changing one setting and keeping the rest is layering, and is not decided here.
+
+- **`/model` does what it does today**: it writes a `Config` node on the line, for every cursor on
+  that line.
+- **`/cursor_model`** appends a `Config` under the cursor's reference and moves the reference to
+  it: this cursor alone, wherever it goes.
+
+### 4. Definitions: jobs, bots, agents
+
+- **The label is the job.** `job:P:N` is unique in core and is how the caller, `jobs()` and
+  `cancel` find it. Other cursors, on the job's line or anywhere, are not the job.
+- **The `job` node is the job's definition**, and the job's cursor refers to it. `Jobs` reads the
+  program from the reference walk of the cursor that carries the label. Where that cursor stands
+  means nothing to `Jobs`: a watcher that is moved goes on working.
+- **A job's line stays configured.** `Jobs` puts no unset node on it, so the user's cursor there
+  is answered by the session's model.
+- **A script's hooks are on the reference walk**: the `code_hooks` node is appended under the
+  cursor's reference. A cursor on a bot's line no longer runs the bot's hook, and a bot that is
+  moved keeps it.
+- **A script's variables stay on the context walk** (D35 §4, unchanged). So a hook's function may
+  be missing where a moved cursor now stands. The definition therefore carries the hook's source,
+  and it is run again where the function is not found.
+- **An agent's tools** are a node on its reference walk, read at each sample.
+- An extension reads the reference walk at each step, as it reads the walk today. Nothing is
+  registered in memory, so nothing is restored after a restart.
+
+### 5. Hook points
+
+**For a script** (D37 left these open): `pre_input`, `pre_tool`, `post_step`, beside
+`pre_sample`. The list of each is on the reference walk.
+
+**For a cursor**, outside any step, which is new for core:
+
+| point | when | notes |
+|---|---|---|
+| `post_open` | a cursor was opened or reopened | |
+| `post_move` | a cursor was moved by a client or another extension | a hook's own move of its cursor does not run it again |
+| `pre_close` | a cursor is about to be closed | the hook can still write under it |
+
+**For the session**: an extension's `start` is told how the session came up (new, resumed, or
+resumed after an exit that was not clean), and `stop` is the clean exit. Every `start` returns
+before any cursor steps (the driver already does this), so an extension can read each cursor's
+reference walk, set up its own state, and write to the tree, the disk or the network first. A
+crash runs no hook: the next `start` is how an extension learns of it.
+
+### 6. Sessions written before this
+
+Their root is a `Config` with a value and their cursors have no reference. A cursor with no
+reference has an empty reference walk and no override: it behaves as it does today. Nothing is
+migrated.
+
+## What it costs
+
+- "Every node has a config" becomes "a sample needs one". Each reader of the nearest config
+  handles none: sampling, usage and price, the context-window check, the model a client shows.
+- Every built-in that opens a cursor (compaction's summarizer, `Agents`, `Jobs`) is checked for a
+  line below an unset node.
+- The cursor view and the protocol gain the reference, and a call to set it.
+- Cursor hooks outside a step are a new job for the driver to hand out.
+
+## Order of work
+
+1. The reference: the record, the handles, the wire. `Jobs`, script hooks and `Agents` read it.
+   The TAU-p branch is reworked onto it.
+2. Unset, the root, and which config a sample uses; `/cursor_model`.
+3. The hook points.
+
+Each stops for review.
+
+## Not decided
+
+- Layering: a cursor override that changes one setting of the line's config.
+- Whether `Jobs` refuses a second cursor whose reference is a job's definition, or leaves it to
+  the label.
+- Whether a bare step on a batch that another cursor is still running runs it again (core's rule
+  today, and how a job cut off by a restart is resumed). Moving and opening run nothing.
+- A cursor moved while auto-step is on: not tested.
