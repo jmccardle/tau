@@ -18,7 +18,7 @@ from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, say, scenario
 from test_jobs_edges import asks, call, let_go, outcomes, script, users
 
-from tau import Body, CodeMode, Ending, Jobs, Outcome, Stop
+from tau import Body, CodeMode, Jobs, Outcome, Stop
 
 N = 8
 """How many jobs run together."""
@@ -532,7 +532,7 @@ async def test_two_hundred_starts_and_cancels_leak_no_task_thread_or_descriptor(
 @scenario
 async def test_a_fork_at_the_first_message_never_makes_the_call_again(tmp_path: Path) -> None:
     slow = FakeTool("slow", "slow done", gate=Gate())
-    provider = FakeProvider([asks(call("slow", background=True)), say("started"), *pool(4)])
+    provider = FakeProvider([asks(call("slow", background=True)), say("started"), *pool(6)])
     h = await Harness.create(tmp_path, provider=provider, tools=[slow], extensions=[Jobs()])
     await h.send("go")
     await h.until(lambda: len(slow.calls) == 1)
@@ -550,7 +550,7 @@ async def test_a_fork_at_the_first_message_never_makes_the_call_again(tmp_path: 
 
 
 @scenario
-async def test_halting_a_fork_leaves_the_job_running_and_its_result_delivered(
+async def test_a_message_to_a_fork_leaves_the_job_running_and_its_result_delivered(
     tmp_path: Path,
 ) -> None:
     slow = FakeTool("slow", "slow done", gate=Gate())
@@ -583,6 +583,7 @@ async def test_jobs_lists_only_the_labelled_cursor_and_cancel_ends_that_one(
         [
             asks(call("slow", background=True)),
             say("started"),
+            say("the fork is an ordinary cursor: a model answers it"),
             asks(call("jobs", "c2")),
             asks(call("cancel", "c3", job="job:0:1")),
             *pool(4),
@@ -599,30 +600,14 @@ async def test_jobs_lists_only_the_labelled_cursor_and_cancel_ends_that_one(
     await h.send("list")
     await h.settle()
     listed = [
-        o.value for o in outcomes(h.bodies()) if isinstance(o, Outcome.Ok) and "reports to" in o.value
+        o.value
+        for o in outcomes(h.bodies())
+        if isinstance(o, Outcome.Ok) and "reports to" in o.value
     ]
-    assert len(listed) == 1 and listed[0].count("job:0:1") == 1 and f"on cursor {job}" in listed[0]
+    assert len(listed) == 1
+    assert listed[0].count("job:0:1") == 1
+    assert f"on cursor {job}" in listed[0]
     assert len(job_dones(h)) == 1, "cancel wrote one job_done"
     assert job not in h.session.cursors(), "cancel closed the labelled cursor"
     assert fork in h.session.cursors(), "cancel left the fork alone"
-    await h.close()
-
-
-@scenario
-async def test_a_copy_of_a_finished_job_is_told_it_is_over(tmp_path: Path) -> None:
-    slow = FakeTool("slow", "slow done", gate=Gate())
-    provider = FakeProvider([asks(call("slow", background=True)), say("started"), *pool(6)])
-    h = await Harness.create(tmp_path, provider=provider, tools=[slow], extensions=[Jobs()])
-    await h.send("go")
-    await h.until(lambda: len(slow.calls) == 1)
-    let_go(slow)
-    await h.settle()
-    done = job_dones(h)[0].id
-    before = len(provider.requests)
-    fork = await h.client.open(done)
-    await h.send("continue from here", cursor=fork)
-    await h.settle()
-    ending = (await h.view(fork)).ending
-    assert isinstance(ending, Ending.Halted) and "is over" in ending.reason, ending
-    assert len(provider.requests) == before and len(slow.calls) == 1 and len(job_dones(h)) == 1
     await h.close()

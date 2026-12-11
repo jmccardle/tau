@@ -42,10 +42,11 @@ This is in the tool assembly (`tau._tools`), not in core and not on the wire.
 `pre_sample` could already answer a sample with a reply, a tool batch included, with no model
 call (model.md §7). A **programmed cursor** is a cursor for which an extension always does. It
 is not a new kind of cursor: every hook, guard, client view and command treats it as any other.
-The extension recognises its own by a node on the walk plus the label the cursor carries
-(`job:P:N`), so the program is in the tree, the label is saved as a `Record::Label`, and a reload
-changes nothing (I7). A copy of the line (a fork, `open(at)`) has the node but not the label: it is
-not the job.
+**Proposed, 2026-12-10, pending John.** A programmed cursor is the cursor that carries the
+extension's label (`job:P:N`). The node on its walk records the program and why that line exists;
+it is where the extension reads what to run, and it makes no cursor a programmed one. Core saves
+the label (`Record::Label`) and the node is in the tree, so a reload joins them again with no
+state in the extension (I7).
 
 ### 3. A job
 
@@ -68,13 +69,32 @@ guards judge it again, and ask on the job's cursor), the tool, `pre_result`, pro
   that cursor is closed, every client is told instead;
 - turns the job's auto-step off and has the cursor closed once it rests.
 
-A job's cursor never reaches a model: any sample of a walk that holds a `job` node is answered or
-halted by the hook. **Proposed, 2026-12-09, pending John** (a fork of a job's line must not end the job or re-issue its call): the job is the cursor that carries its label. A fork, or `open(at)`, on a
-node of its line walks the `job` node too but is a copy, and is halted ("takes no message")
-without writing `job_done`, reporting, or re-making the call. Only the labelled cursor ends the
-job. A copy of a finished job is told it is over. This includes a fork of a D37 bot's cursor: it is
-halted, where it used to fail in `send()`. A user who moves the label with `set_label` onto another
-cursor makes that cursor the job: the call can then run twice, and the old cursor is left open.
+**Proposed, 2026-12-10, pending John** (it replaces the wording proposed 2026-12-09, under which
+any other cursor on a job's line was a "copy" and was halted). **A job is the cursor carrying its
+label; the `job` node records what it runs and why the path exists. Other cursors on that line are
+ordinary cursors.** A cursor can be moved onto any node, so where a cursor stands says nothing
+about what it is:
+
+- **The labelled cursor on its line** is answered by the hook and never reaches a model. Only
+  its step can end the job: write `job_done`, report, close.
+- **A cursor without the label on a job's line** (a client's "branch here", `open(at)`, the
+  user's own cursor moved there) is left alone by `Jobs`: a message is answered by its model, and
+  nothing it does writes `job_done`, reports, or is listed by `jobs()`. This holds while the job
+  runs and after it is over.
+- **The labelled cursor moved off its line** has nothing to run and is left alone too: there it
+  is answered by a model. `jobs()` still lists it ("moved off its line, unfinished") and
+  `cancel` still ends it, because both go by the label.
+- **The label moved** with `set_label` makes the cursor it lands on the job, if that cursor is on
+  the line: the call can then run a second time. The cursor that lost the label is ordinary from
+  then on: its running call finishes, reports nothing, and it stays open.
+- **A bare step on the job's unanswered batch** by another cursor runs the call again. That is
+  core's rule for any cursor standing on a batch with no results, on any line; `Jobs` takes no
+  part, so that run ends nothing of the job's.
+
+Not decided here: a script's hooks (D37) are recorded on nodes and read from the walk, so a
+cursor on a bot's line runs the bot's hooks and a bot moved off its line leaves them behind. That
+is the same question, of the line against the cursor, one layer down. Both are pinned by tests as
+today's behaviour (`tests/behavior/test_jobs_identity.py`).
 
 - **What a job starts reports past it.** A job's label is `job:P:N` for the cursor `P` it
   reports to, which is `reply_to` of the call that started it (`tau._parents`): the calling
@@ -107,7 +127,8 @@ branch's history never reaches: a job hands back text, not variables.
 ### 5. The tools
 
 `jobs()` lists each job not over: label, running or at rest, who started it, and what it runs (a
-script's source, cut to one line). `cancel(job)`. `sleep(seconds)`.
+script's source, cut to one line). It and `cancel` find a job by its label, wherever the cursor
+that carries it is. `cancel(job)`. `sleep(seconds)`.
 
 `send(text, to)` sends a message to another cursor: a `User` message authored by `jobs`, begun
 with the sender's name (`[job:0:1]`, `[agent:0:1]`, or `[cursor 2]`), which wakes the receiver.

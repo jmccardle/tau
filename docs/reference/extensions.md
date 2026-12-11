@@ -1017,7 +1017,8 @@ async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
 ```
 
 Answer a job's sample, so no model is asked: the first with its call; a bot's later
-ones, which its hooks did not answer, with what its last call said; halt any other.
+ones, which its hooks did not answer, with what its last call said; halt any other. A
+cursor that is not a job (`_job`) is not answered.
 
 ### Jobs.post_step
 

@@ -8,14 +8,15 @@ A job is a **programmed cursor**: a cursor whose samples this extension answers 
 so no model is ever asked. Its program is one step long: make the call, and report. The cursor
 is opened on a `job` node (a `Custom` node hung under the session's prefix, holding the tool, its
 arguments and the cursor that asked), labelled `job:P:N` as a sub-agent is labelled `agent:P:N`,
-and sent one message. The job is that cursor: its identity is the `job` node on its walk and the label
-it carries (saved as a `Record::Label`, so a reload changes nothing); a fork or reopened copy of a
-node on its line walks the `job` node too but has no label, is halted, and ends nothing. Its sample is answered with a batch of that one call, which runs as a
-model's call does: through `pre_tool` and `pre_result` (so permissions and the other guards judge
-it, and ask on the job's cursor), with its progress shown and its `Results` node on the job's
-walk. When the step ends, `post_step` sends what the call answered to the cursor that asked, as a
-message it reads at its next step (a cursor at rest wakes and answers), hangs a `job_done` node
-beside the `job` node, and the cursor is closed.
+and sent one message. The job is the cursor that carries the label (core saves it, so a reload
+changes nothing); the `job` node on its walk records what it runs and why that line exists. Any
+other cursor on the line is an ordinary cursor, and the job's cursor moved off its line has nothing
+to run: this extension leaves both alone. Its sample is answered with a batch of that one call,
+which runs as a model's call does: through `pre_tool` and `pre_result` (so permissions and the
+other guards judge it, and ask on the job's cursor), with its progress shown and its `Results`
+node on the job's walk. When the step ends, `post_step` sends what the call answered to the
+cursor that asked, as a message it reads at its next step (a cursor at rest wakes and answers),
+hangs a `job_done` node beside the `job` node, and the cursor is closed.
 
 The call can be `code` (`CodeMode`): the job is then a script the model wrote, running with no
 model call for as long as it likes, with `sleep` to wait and `send` to message its parent (the
@@ -57,7 +58,7 @@ from tau._core import (
 )
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._lines import prefix_length
-from tau._parents import JOB, name, parent, reply_to, signed
+from tau._parents import JOB, name, nodes_of, parent, reply_to, signed
 from tau._protocols import CallDraft
 from tau._tools import ToolError
 
@@ -118,19 +119,31 @@ class Job:
         return line if len(line) <= _SHOWN else f"{line[:_SHOWN]}..."
 
 
-def _on(walk: Sequence[Node]) -> tuple[Node, Job] | None:
-    """The job whose cursor walks `walk`, with its node; `None` if it is no job's."""
+def _job(labels: Sequence[str], walk: Sequence[Node]) -> tuple[Node, Job] | None:
+    """The job that a cursor with these `labels` is, with the `job` node that records it, read
+    from the cursor's `walk`. `None` for a cursor that carries no job's label (any cursor may be
+    on a job's line: that does not make it the job), and for a job's cursor that is not on its
+    line (there is nothing for it to run)."""
+    if not any(label.startswith(PREFIX) for label in labels):
+        return None
     for node in walk:
         job = Job.of(node.body)
-        if job is not None:
+        if job is not None and job.label in labels:
             return node, job
     return None
 
 
-def _is(cursor: Cursor, job: Job) -> bool:
-    """Whether `cursor` is the job's own: it carries the job's label. A fork or a reopened copy
-    of a node on the job's line walks the `job` node too, but is not the job."""
-    return job.label in cursor.cursor(cursor.id).labels
+def _recorded(tree: Tree, label: str) -> tuple[Node, Job] | None:
+    """The job that the label `label` names, with its `job` node, read from the tree: the newest
+    `job` node that records the label. `None` if the label is no job's."""
+    if not label.startswith(PREFIX):
+        return None
+    for id in reversed(nodes_of(tree, JOB)):
+        node = tree.node(id)
+        job = Job.of(node.body)
+        if job is not None and job.label == label:
+            return node, job
+    return None
 
 
 def _over(tree: Tree, node: int) -> bool:
@@ -279,16 +292,15 @@ class Jobs:
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None:
         """Answer a job's sample, so no model is asked: the first with its call; a bot's later
-        ones, which its hooks did not answer, with what its last call said; halt any other."""
+        ones, which its hooks did not answer, with what its last call said; halt any other. A
+        cursor that is not a job (`_job`) is not answered."""
         walk = cursor.walk()
-        found = _on(walk)
+        found = _job(cursor.cursor(cursor.id).labels, walk)
         if found is None:
             return None
         node, job = found
         if _over(cursor.tree, node.id):
             return f"{job.label} is over: it takes no message"
-        if not _is(cursor, job):
-            return f"{job.label} runs on its own cursor: a copy of its line takes no message"
         own = Author.Extension(self.name)
         after = walk[[n.id for n in walk].index(node.id) + 1 :]
         if not any(isinstance(n.body, Body.Assistant) for n in after):
@@ -305,12 +317,10 @@ class Jobs:
     async def post_step(self, cursor: Cursor, subject: Subject) -> str | None:
         """Report a job that is over to the cursor that asked for it, and close its cursor."""
         walk = cursor.walk()
-        found = _on(walk)
+        found = _job(cursor.cursor(cursor.id).labels, walk)
         if found is None or _over(cursor.tree, found[0].id):
             return None
         node, job = found
-        if not _is(cursor, job):
-            return None  # a copy of the job's line: it ends nothing of the job's
         last = walk[-1].body
         message = _ended(job, subject.ending, last)
         if message is None:
@@ -351,29 +361,36 @@ class Jobs:
 
     # The tools
 
-    def _open(self, node: NodeHandle) -> list[tuple[int, Node, Job]]:
-        """Each open cursor that is a job not yet over: the cursor, the `job` node, the job."""
-        found: list[tuple[int, Node, Job]] = []
+    def _open(self, node: NodeHandle) -> list[tuple[int, Node, Job, bool]]:
+        """Each open cursor that carries the label of a job not yet over: the cursor, the `job`
+        node, the job, and whether the cursor is on the job's line. The label alone selects: a
+        cursor on a job's line without it is not listed, and the job's cursor is, wherever it
+        is."""
+        found: list[tuple[int, Node, Job, bool]] = []
         for cursor in node.cursors():
             state = node.cursor(cursor)
-            on = _on(node.tree.walk(state.at))
-            if on is not None and on[1].label in state.labels and not _over(node.tree, on[0].id):
-                found.append((cursor, *on))
+            on = _job(state.labels, node.tree.walk(state.at))
+            for label in state.labels:
+                at = on if on is not None and on[1].label == label else _recorded(node.tree, label)
+                if at is not None and not _over(node.tree, at[0].id):
+                    found.append((cursor, *at, at is on))
         return found
 
     async def jobs(self, node: NodeHandle) -> str:
         """List the background jobs that have not finished: each one's id, whether it is
         running, the cursor that started it, and what it runs."""
         lines = [
-            f"{job.label}  on cursor {cursor}  {self._state(node, cursor)}  "
+            f"{job.label}  on cursor {cursor}  {self._state(node, cursor, on_line)}  "
             f"reports to cursor {job.by}  {job.tool}: {job.source()}"
-            for cursor, _, job in self._open(node)
+            for cursor, _, job, on_line in self._open(node)
         ]
         return "\n".join(lines) if lines else "no background jobs are running"
 
     @staticmethod
-    def _state(node: NodeHandle, cursor: int) -> str:
+    def _state(node: NodeHandle, cursor: int, on_line: bool) -> str:
         state = node.cursor(cursor)
+        if not on_line:
+            return "moved off its line, unfinished"
         hooks = hooks_on(node.tree, state.at)
         if state.busy:
             return "running"
@@ -385,9 +402,9 @@ class Jobs:
         """End a background job now. Nothing more is sent to you from it."""
         found = next((f for f in self._open(node) if f[2].label == job), None)
         if found is None:
-            running = ", ".join(j.label for _, _, j in self._open(node)) or "none"
+            running = ", ".join(f[2].label for f in self._open(node)) or "none"
             raise ToolError(f"there is no running job {job!r} (running: {running})")
-        cursor, at, _ = found
+        cursor, at, _, _ = found
         if cursor == node.cursor_id:
             raise ToolError("a job ends itself by finishing: return from the script")
         node.append(at.id, Body.Custom(JOB_DONE, f"[{job}] cancelled by cursor {node.cursor_id}"))

@@ -15,7 +15,7 @@ import json
 import re
 import threading
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from tau._core import Body, Tree
 
@@ -107,6 +107,11 @@ def _index(tree: Tree) -> _Beside:
         return found
 
 
+def nodes_of(tree: Tree, kind: str) -> list[int]:
+    """The ids of the `Custom` nodes of `kind` in `tree` that have a parent, oldest first."""
+    return sorted(id for ids in _index(tree).of(kind).values() for id in ids)
+
+
 def nearest_beside(tree: Tree, at: int, kind: str) -> str | None:
     """The data of the nearest `Custom` node of `kind` hung beside a node of the cursor's own
     history: the walk of `at`, then the walks its nodes were made from (a compacted or pruned
@@ -146,8 +151,20 @@ def reads(tree: Tree, at: int) -> bool:
 
 def reply_to(node: "NodeHandle") -> int:
     """The cursor that what the batch of `node` starts reports to (the module docstring)."""
-    job = any(isinstance(n.body, Body.Custom) and n.body.kind == JOB for n in node.walk())
-    if not job or reads(node.tree, node.id):
+    labels = node.cursor(node.cursor_id).labels
+    if not _is_job(labels, node) or reads(node.tree, node.id):
         return node.cursor_id
-    own = parent(node.cursor(node.cursor_id).labels)
+    own = parent(labels)
     return node.cursor_id if own is None else own
+
+
+def _is_job(labels: Iterable[str], node: "NodeHandle") -> bool:
+    """Whether the cursor of `node`, which carries `labels`, is a job: it carries the label that
+    a `job` node on its walk records. Another cursor on a job's line is not one."""
+    carried = set(labels)
+    for n in node.walk():
+        if isinstance(n.body, Body.Custom) and n.body.kind == JOB:
+            data: object = json.loads(n.body.data)
+            if isinstance(data, dict) and cast("dict[str, object]", data).get("label") in carried:
+                return True
+    return False

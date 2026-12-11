@@ -60,6 +60,7 @@ class Planter:
             return str(node.append(node.id, Body.Custom(self.kind, self.data)))
         at = node.append(node.walk()[1].id, Body.Custom(self.kind, self.data))
         cursor = node.open(at)
+        node.set_label("job:0:9", cursor)  # a cursor that is a job: any other is not read as one
         node.send(cursor, "run")
         return f"cursor {cursor}"
 

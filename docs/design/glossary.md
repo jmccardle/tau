@@ -1500,7 +1500,8 @@ no model is asked. Not a kind of cursor: the extension knows its own by a node o
 
 The built-in extension that runs a call in the **background**: a call made with `background`
 true answers at once with a **job**'s label, and runs on a programmed cursor of its own, whose
-one-step program is that call. What it answered is sent to the cursor that asked as a message
+one-step program is that call. The job is the cursor that carries the label (proposed, D36 §3):
+another cursor on its line is an ordinary cursor. What it answered is sent to the cursor that asked as a message
 (`[job:P:N] tool finished:` and the text). A job whose call is `code` is a script running with
 no model call; `sleep` waits in it and `send` messages its parent while it goes on.
 
@@ -1516,7 +1517,8 @@ variable `parent` (`None` where no label names one). It may be closed. Not a nod
 
 A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
 `label`; it hangs under the session's prefix, `derived_from` the batch that asked, and the job's
-cursor is opened on it. A **`job_done`** node, hung beside it, holds the message that reported
+cursor is opened on it. It records what the job runs and why the line exists; it makes no cursor
+that walks it a job. A **`job_done`** node, hung beside it, holds the message that reported
 the job, or who cancelled it: a job is over when its `job` node has one.
 
 ### ToolCaller, a call within
