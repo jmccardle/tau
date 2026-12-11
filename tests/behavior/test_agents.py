@@ -347,13 +347,19 @@ async def test_an_agent_a_restart_cut_off_is_still_offered_only_its_tools(tmp_pa
 
 @scenario
 async def test_an_agent_moved_elsewhere_is_still_offered_its_tools(tmp_path: Path) -> None:
-    h, slow, child = await cut_off(tmp_path)
-    assert slow.gate is not None
-    slow.gate.release()
-    task = next(n.id for n in h.nodes() if isinstance(n.body, Body.User) and n.body.text == "t")
-    await h.go_to(task, cursor=child)  # the move wakes it
+    """The agent's cursor is moved off its own line, onto the message the user typed on the
+    parent's. The move asks no model. Stepped there, it is still offered the agent's tools."""
+    h, _, child = await cut_off(tmp_path)
+    typed = next(n.id for n in h.nodes() if isinstance(n.body, Body.User) and n.body.text == "go")
+    asked = len(h.provider.requests)
+    await h.go_to(typed, cursor=child)
     await h.settle()
+    assert len(h.provider.requests) == asked, "a move asks no model"
+    await h.step(child)
+    await h.settle()
+    assert len(h.provider.requests) == asked + 1
     assert h.provider.requests[-1].tool_names == ["slow"]
+    assert typed in h.provider.requests[-1].walk
     await h.close()
 
 
