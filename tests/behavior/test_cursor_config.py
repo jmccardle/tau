@@ -311,7 +311,9 @@ async def test_a_model_only_override_keeps_the_options_of_the_line_it_stands_on(
     h = await with_limit(tmp_path)
     await command(h, "cursor_model", CHEAP)
     await ask(h, "go")
-    node = h.session.tree.node(h.session.tree.node(h.session.cursor(h.cursor).at).parent)
+    reply = h.session.tree.node(h.session.cursor(h.cursor).at)
+    assert reply.parent is not None
+    node = h.session.tree.node(reply.parent)
     assert isinstance(node.body, Body.Config)
     assert node.body.config.data == '{"model":"cheap"}', "just the cursor's settings, canonical"
     assert models_asked(h) == [CHEAP]
