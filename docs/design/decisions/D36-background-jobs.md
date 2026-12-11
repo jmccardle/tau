@@ -56,12 +56,15 @@ and the node is in the tree, so a reload joins them again with no state in the e
 1. it appends a **`job`** node (`Custom`) under the session's prefix, holding the tool, the
    arguments, the cursor that asked, and a label; `derived_from` is the batch's node;
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
-   reference to the node (proposed, D39 §4), and sends it one message;
+   reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
+   §1 and §4: the job's definition names no config, and its line stays configured), and sends it
+   one message;
 3. it answers the call at once: `job:0:1 started. ...`.
 
 The job's cursor steps. `pre_sample` finds the `job` node on its reference walk and answers its
 first sample with a batch of that one call, authored by the extension. It also appends a
-**`job_called`** node under the job's reference and moves the reference to it (proposed): that
+**`job_called`** node under the job's reference and moves the reference to it (proposed; one per
+job, not a value, D39 §1): that
 is how a later sample knows the call was made, wherever the cursor stands. The call runs as a
 model's does: `pre_tool` (the guards judge it again, and ask on the job's cursor), the tool,
 `pre_result`, progress, a `Results` node on the cursor's walk. In `post_step`, for a step whose

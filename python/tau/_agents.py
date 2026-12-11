@@ -11,8 +11,10 @@ remembers its earlier work. Several calls in one reply run at once.
 
 An agent's cursor is offered the `tools` option's tools, or every tool except `agent`, so there is
 no recursion and no depth counter. What it is offered is an `agent` node (D39, proposed): a
-`Custom` node holding `{"tools": [...]}`, which `_start` appends and the cursor's reference points
-at, and `pre_sample` reads from the cursor's reference walk at each sample. Nothing is held in
+`Custom` node holding `{"tools": [...]}`, written as a value under an unset `Config` under the
+calling batch's node (where the caller stood: the agent's place of creation), which the cursor's
+reference points at and `pre_sample` reads from the cursor's reference walk at each sample. Two
+agents a batch starts with the same tools share the node. Nothing is held in
 memory, so an agent a restart cut off, stepped again, is still offered only its tools; a cursor
 with no `agent` node on its reference walk (another cursor on the agent's line) is not an agent,
 and an agent moved elsewhere is still one. A resumed agent whose `tools` option has changed gets a
@@ -29,12 +31,14 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Annotated, cast
 
+from tau._code_hooks import first_place
 from tau._config import configured, model_config
 from tau._core import Body, CursorClosed, Ending, Node, NoSuchLabel, Part
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._lines import prefix_length
 from tau._parents import reply_to
 from tau._tools import ToolError
+from tau._value_nodes import value_child
 from tau._values import Model
 
 TOOL = "agent"
@@ -179,18 +183,20 @@ class Agents:
         return walk[prefix_length(walk) - 1].id
 
     def _define(self, node: NodeHandle, child: int, tools: tuple[str, ...]) -> None:
-        """Make `child`'s reference name an `agent` node offering `tools`: the first under the end
-        of the prefix (D39 section 2 will start a definition with an unset `Config`), a later
-        one under the current reference, and only when it differs from what the walk says."""
+        """Make `child`'s reference name an `agent` node offering `tools`, as a value (D39 section
+        1): the first under an unset `Config` under the calling batch's node, where the caller
+        stands (the agent's place of creation), a later one under the current reference, and only
+        when it differs from what the walk says. Two agents started from one batch with the same
+        tools share the node."""
         reference = node.cursor(child).reference
         if reference is None:
-            under = self._prefix_end(node)
+            under = first_place(node, node.id)
         elif _offered(node.reference_walk(child)) == tools:
             return
         else:
             under = reference
         body = Body.Custom(AGENT, json.dumps({"tools": list(tools)}))
-        node.set_reference(child, node.append(under, body))
+        node.set_reference(child, value_child(node, under, body))
 
     def _resume(self, node: NodeHandle, label: str) -> tuple[int, str]:
         """The agent `label`: reopened if it is closed, as it is if it is open and at rest (a

@@ -364,7 +364,12 @@ async def test_an_agent_moved_elsewhere_is_still_offered_its_tools(tmp_path: Pat
 
 
 @scenario
-async def test_to_after_a_restart_still_works_and_offers_the_right_tools(tmp_path: Path) -> None:
+async def test_to_after_a_restart_reads_the_agents_definition_from_its_reference(
+    tmp_path: Path,
+) -> None:
+    """After a restart, `to` reopens the agent with the reference it had: its tools are read from
+    the `agent` node on it, so nothing new is written when they have not changed, and it is
+    offered them."""
     script = [
         delegating(agent("a", "read the file")),
         say("it says hi"),
@@ -379,12 +384,20 @@ async def test_to_after_a_restart_still_works_and_offers_the_right_tools(tmp_pat
         tools=[FakeTool("ta", "r"), FakeTool("tb", "r")],
         config=model_config(FAKE_MODEL, {"agents": {"tools": ["tb"]}}),
     )
+    (defined,) = [
+        n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "agent"
+    ]
+    reference = h.session.reference(h.session.label("agent:0:1"))
+    assert reference == defined.id
     await h.crash()
     await h.settle()
     await h.send("more")
     await h.settle()
     assert outcomes(h) == [Outcome.Ok("agent:0:1 answered:\nit says bye")]
-    assert h.provider.requests[1].tool_names == ["tb"]
+    assert h.session.reference(h.session.label("agent:0:1")) == defined.id, "the same definition"
+    assert [
+        n.id for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "agent"
+    ] == [defined.id]
     assert h.provider.requests[4].tool_names == ["tb"]
     await h.close()
 

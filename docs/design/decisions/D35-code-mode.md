@@ -141,6 +141,12 @@ types, compiled patterns): a session file from elsewhere cannot name anything el
 Two `code` calls in one batch run in turn, in the order they start: the second has what the
 first left.
 
+**Proposed, 2026-12-11 (D39 §4, D37 §1 and §2), pending John:** a script's hooks keep a state of
+their own. A call that installs a hook names the `code_state` it left (written even if it is
+empty), and the hooks run from it, not from the line. A hook's call (a firing) writes no
+`code_state` under its `Assistant` node: what it changes is written on the cursor's reference
+walk, so this section's lookup on the line never finds it.
+
 ### 5. `recall`: search by words
 
 Replaced by D38 (2026-12-08): the search is `Tree.search` in core, the tool is the built-in

@@ -1591,9 +1591,10 @@ D36 §3, D39 §4 (proposed) · new
 
 A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
 `label`; it hangs under the session's prefix, `derived_from` the batch that asked. It is the job's
-definition: the job's cursor is opened on it and refers to it (its reference), and `Jobs` reads
-it from the reference walk of the cursor that carries the label; standing on it makes no cursor a
-job. A **`job_called`** node (its data, the label) is appended under the job's reference when
+definition: the job's cursor is opened on it and refers to an unset `Config` hung under it, off
+the job's line (proposed, D39 §1 and §4: the definition names no config, the line stays
+configured), and `Jobs` reads it from the reference walk of the cursor that carries the label;
+standing on it makes no cursor a job. Not a value: one per job. A **`job_called`** node (its data, the label; not a value) is appended under the job's reference when
 `Jobs` answers its first sample with the call, and the reference moves to it: a job whose
 reference walk has one after its `job` node has made its call, wherever its cursor stands. A
 **`job_done`** node, hung beside the `job` node, holds the message that reported the job, or who
@@ -1677,19 +1678,28 @@ makes the same call and answers the ids. `tau._recall` also holds what code mode
 node: `text_of` (a slot's and a logged call's text too), `seen`, and `lineage` (a node's walk
 and the walks it was made from, nearest first: the order code mode looks for a script's state).
 
-### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node)
-`tau._code_hooks` (`CODE_HOOKS`, `HOOK_CALL`, `hooks_on`, `hooks_body`, `extend`, `new_messages`,
-`hook_source`); `CodeMode.pre_sample` · D37, D39 §4 (proposed) · new
+### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node), hook group, firing
+`tau._code_hooks` (`CODE_HOOKS`, `HOOK_CALL`, `Group`, `groups_on`, `hooks_body`, `hook_names`,
+`extend`, `definition_end`, `first_place`, `opened_at`, `new_messages`, `hook_source`);
+`CodeMode.pre_sample` · D37, D39 §4 (proposed) · new
 
-A function a script defined and installed with `pre_sample(f)`: when a sample is due on that
-cursor and input is new, `code` answers the sample with a call of `f(messages)`, so no model is
-asked. Each change is a `Custom` node of kind `code_hooks` appended under the cursor's reference,
-which moves to it (proposed, D39 §4); it holds a JSON list of `{name, source}`, each hook's name
-and the source of its `def`. A cursor's hooks are those of the last one on its reference walk, so
-they go where the cursor goes and no other cursor has them. Where the name is not defined where
-the cursor stands (script variables stay on the context walk), the call runs that source first.
-`messages` is the input no reply has answered, as `walk()` gives nodes. Not a real hook: it runs
-as a tool call.
+A function a script defined and installed with `pre_sample(f)` (or `@pre_sample` on its `def`):
+when a sample is due on that cursor and input is new, `code` answers the sample with a call of
+`f(messages)`, so no model is asked. The hooks one `code` call installed are a **hook group**
+(`Group`): their names, in the order installed, and the id of the `code_state` node the call
+left when it ended, which they share (proposed, D39 §4). A call that fails installs and removes
+nothing. Installing a name again moves it to the new group; `unhook(f)` removes the name
+wherever it is; a group with no name left is dropped. A `code_hooks` node, written as a value
+under the cursor's reference, which moves to it, holds every group: a JSON list of
+`{"hooks": [names], "state": id}`. A cursor's hooks are those of the last one on its reference
+walk, so they go where the cursor goes and no other cursor has them. A **firing** is the `code`
+call `CodeMode.pre_sample` drafts (call id `hook<N>`): it runs each group's hooks, in order, in a
+namespace of its own restored from the group's state, whatever the line where the cursor stands
+defines, and answers what they printed and what the last one returned. A group whose saved state
+changed gets a new `code_state` node, then a `code_hooks` node naming it, both values under the
+reference, which moves there; a firing that changes nothing writes nothing, and a firing writes
+no state on the line. `messages` is the input no reply has answered, as `walk()` gives nodes. Not
+a real hook: it runs as a tool call.
 
 ### bot
 D37 §3 · new
@@ -1706,8 +1716,8 @@ D37 §4 · new
 label: the calling cursor if it can read a message (it has a model, or it is a job whose script
 set **`job_can_read`**), else that cursor's parent. Whether the cursor is a job and whether it
 reads are read from its labels and its reference walk (proposed, D39 §4). The variable's value is
-recorded when it changes as a `code_reads` node appended under the cursor's reference, which
-moves to it. **`receive()`** in a script returns and removes
+recorded when it changes as a `code_reads` node written as a value under the cursor's
+reference, which moves to it. **`receive()`** in a script returns and removes
 the messages pending on its cursor, logging each as a `code_received` node.
 
 ### sender (of a message), signed

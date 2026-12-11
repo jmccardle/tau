@@ -195,6 +195,11 @@ async def test_a_cancelled_job_reopened_takes_no_message(tmp_path: Path) -> None
 
 # a node of the extension's own kinds that is malformed
 
+HOOKS_SAID = (
+    'a code_hooks node\'s data is a JSON list of hook groups, each {"hooks": [names], "state": '
+    "the id of a code_state node}"
+)
+
 
 @pytest.mark.parametrize(
     ("kind", "data", "said"),
@@ -204,12 +209,12 @@ async def test_a_cancelled_job_reopened_takes_no_message(tmp_path: Path) -> None
         (
             "code_hooks",
             '{"a": 1}',
-            "a code_hooks node's data is a JSON list of hooks, each {name, source} as text",
+            HOOKS_SAID,
         ),
         (
             "code_hooks",
             '["listen"]',
-            "a code_hooks node's data is a JSON list of hooks, each {name, source} as text",
+            HOOKS_SAID,
         ),
     ],
     ids=["job-not-object", "job-missing-keys", "hooks-not-list", "hooks-names-only"],

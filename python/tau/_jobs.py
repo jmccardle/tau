@@ -8,7 +8,9 @@ A job is a **programmed cursor**: a cursor whose samples this extension answers 
 so no model is ever asked. Its program is one step long: make the call, and report. The cursor
 is opened on a `job` node (a `Custom` node hung under the session's prefix, holding the tool, its
 arguments and the cursor that asked), labelled `job:P:N` as a sub-agent is labelled `agent:P:N`,
-given the `job` node as its **reference** (D39, proposed), and sent one message. **The label is
+given as its **reference** (D39, proposed) an unset `Config` hung under the `job` node, beside
+the job's line (so its definition names no config, and its line stays configured), and sent one
+message. **The label is
 the job** (core saves it, so a reload changes nothing): it is how the caller, `jobs` and `cancel`
 find it. What it runs is read from the `job` node on its **reference walk**, never from where it
 stands: the job's cursor moved to another line goes on working there, and any other cursor, on
@@ -47,7 +49,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, cast
 
-from tau._code_hooks import HOOK_CALL, extend, hooks_on
+from tau._code_hooks import HOOK_CALL, extend, first_place, groups_on, hook_names
 from tau._core import (
     Author,
     Body,
@@ -297,7 +299,9 @@ class Jobs:
     def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
         """A new job for the call: its node under the prefix (made from the batch's node, so a
         script it runs starts with that branch's variables), a cursor on it labelled
-        `job:P:N`, and the message that makes it step. Returns the label and the cursor."""
+        `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its definition
+        starts there, off its line), and the message that makes it step. Returns the label and
+        the cursor."""
         walk = node.walk()
         prefix = walk[prefix_length(walk) - 1].id
         to = reply_to(node)
@@ -307,9 +311,10 @@ class Jobs:
         label = f"{PREFIX}{to}:{number}"
         job = Job(tool, args_raw, to, label)
         at = node.append(prefix, job.body(), derived_from=node.id)
+        definition = first_place(node, at)
         cursor = node.open(at)
         node.set_label(label, cursor)
-        node.set_reference(cursor, at)
+        node.set_reference(cursor, definition)
         node.send(cursor, f"run {tool} in the background for cursor {to}")
         return label, cursor
 
@@ -344,10 +349,10 @@ class Jobs:
         if not _called(definition, node):
             call = Part.Call(f"job{node.id}", job.tool, job.args_raw)
             subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
-            extend(cursor, cursor.id, Body.Custom(JOB_CALLED, job.label))
+            extend(cursor, cursor.id, Body.Custom(JOB_CALLED, job.label), value=False)
         elif subject.draft is None:
             last = cursor.walk()[-1].body
-            if not (hooks_on(definition) and isinstance(last, Body.Results)):
+            if not (groups_on(definition) and isinstance(last, Body.Results)):
                 return f"{job.label} has made its call: a job with no hook takes no other message"
             said = _said(last)
             subject.draft = Draft(Body.Assistant([Part.Text(said)], Stop.End), [], own)
@@ -366,7 +371,7 @@ class Jobs:
         message = _ended(job, subject.ending, last, whose)
         if message is None:
             return None
-        if isinstance(subject.ending, Ending.Done) and hooks_on(definition):
+        if isinstance(subject.ending, Ending.Done) and groups_on(definition):
             failed = _failed(last)
             if failed is None:
                 return None  # a bot stays for as long as it has a hook
@@ -426,7 +431,7 @@ class Jobs:
 
     @staticmethod
     def _state(node: NodeHandle, cursor: int) -> str:
-        hooks = [name for name, _ in hooks_on(node.reference_walk(cursor))]
+        hooks = hook_names(groups_on(node.reference_walk(cursor)))
         if node.cursor(cursor).busy:
             return "running"
         return f"waiting for messages ({', '.join(hooks)})" if hooks else "at rest, unfinished"

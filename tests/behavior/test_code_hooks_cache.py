@@ -1,7 +1,7 @@
 """Where a cursor's script hooks are found (D37 section 1, D39 sections 1 and 4; proposed): on its
 reference walk, so they go where the cursor goes and no other cursor has them. Each is seen by
-what answers a message: the hook (no model asked) or the model. A hook's function may not be
-defined where the cursor now stands; the hook then runs from the source its definition holds."""
+what answers a message: the hook (no model asked) or the model. A hook runs from the state its
+installing script left, whatever the line where the cursor now stands defines."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from pathlib import Path
 from fakes import FakeProvider, FakeTool, Reply
 from harness import Harness, say, scenario
 
-from tau import Author, Body, CodeMode, Jobs, Part, Prune, Stop
+from tau import Author, Body, CodeMode, Jobs, Outcome, Part, Prune, Stop
 
 
 def script(source: str, id: str = "c1") -> Reply:
@@ -60,7 +60,7 @@ async def test_no_hook_until_a_script_installs_one_and_the_next_message_runs_it(
 @scenario
 async def test_a_cursor_moved_back_before_the_install_keeps_its_hook(tmp_path: Path) -> None:
     """Moving is inert. Before the install the hook's function is not defined (no script ran
-    there), so the hook runs from the source its definition holds."""
+    there); the hook runs from the state its script left."""
     h = await made(tmp_path, script(hook("greet", "pong")), say("installed"))
     before = h.session.cursor(h.cursor).at
     await h.send("go")
@@ -87,11 +87,16 @@ async def test_a_cursor_opened_where_another_installed_a_hook_has_none(tmp_path:
 @scenario
 async def test_hooks_installed_in_two_places_are_both_the_cursors(tmp_path: Path) -> None:
     """A second install, after a move back to the start of the line, adds to the hooks the cursor
-    has (the definition grows by appending); it does not replace them with the line's."""
-    first = "def first(messages):\n    seen.append('first')\n\nseen = []\npre_sample(first)\n"
+    has (the definition grows by appending); it does not replace them with the line's. Both run,
+    each with its own script's `seen`: what the first prints and what the second returns are the
+    reply. (The first hears "go again" too, and says nothing, so the model answers it.)"""
+    first = (
+        "def first(messages):\n    seen.append(messages[-1]['text'])\n"
+        "    if 'ping' in seen[-1]:\n        print(seen)\n\nseen = []\npre_sample(first)\n"
+    )
     second = (
         "def second(messages):\n    return 'two, after ' + ', '.join(seen)\n\n"
-        "seen = []\npre_sample(second)\n"
+        "seen = ['nothing']\npre_sample(second)\n"
     )
     h = await made(tmp_path, script(first), say("one"), script(second, "c2"), say("two"))
     await h.send("go")
@@ -100,7 +105,8 @@ async def test_hooks_installed_in_two_places_are_both_the_cursors(tmp_path: Path
     await h.go_to(h.session.tree.walk(tip)[1].id)
     await h.send("go again")
     await h.settle()
-    assert await said(h, "ping") == ("hook", "two, after first")
+    assert await said(h, "ping") == ("hook", "['go again', 'ping']\ntwo, after nothing")
+    assert await said(h, "ping") == ("hook", "['go again', 'ping', 'ping']\ntwo, after nothing")
     await h.close()
 
 
@@ -115,13 +121,13 @@ pre_sample(greet)
 
 @scenario
 async def test_unhook_on_a_moved_cursor_removes_the_hook_it_carries(tmp_path: Path) -> None:
-    """Moved back before the install, the cursor's hook still runs (and so defines `greet`
-    there); a script there can then remove it, and the model answers from then on."""
+    """Moved back before the install, where `greet` is not defined, a script there removes the
+    hook by naming it with a function of its name, and the model answers from then on."""
     h = await made(
         tmp_path,
         script(GREETER),
         say("installed"),
-        script("unhook(greet)", "c2"),
+        script("def greet(messages):\n    pass\n\nunhook(greet)", "c2"),
         say("removed"),
         say("the model"),
     )
@@ -172,10 +178,11 @@ async def test_a_hook_is_still_found_after_a_prune_and_after_a_resume(tmp_path: 
 
 
 @scenario
-async def test_a_hook_runs_the_function_defined_where_the_cursor_stands(tmp_path: Path) -> None:
-    """Where the cursor stands defines the hook's name (a script there did), that definition is
-    the one run: the source the hook carries is only for where the name is not defined (D39
-    section 4, "run again where the function is not found")."""
+async def test_a_hook_runs_its_own_function_not_the_one_defined_where_the_cursor_stands(
+    tmp_path: Path,
+) -> None:
+    """Where the cursor is moved, a script defined another function of the hook's name: the hook
+    still runs its own, from its state (D39 section 4), and the line's is left as it was."""
     h = await made(
         tmp_path,
         script(hook("greet", "pong")),
@@ -183,6 +190,8 @@ async def test_a_hook_runs_the_function_defined_where_the_cursor_stands(tmp_path
         say("on the other cursor"),
         script("def greet(messages):\n    return 'the line here'\n", "c2"),
         say("defined"),
+        script("greet([])", "c3"),
+        say("asked"),
     )
     await h.send("go")
     await h.settle()
@@ -193,5 +202,10 @@ async def test_a_hook_runs_the_function_defined_where_the_cursor_stands(tmp_path
     await h.send("define greet", cursor=other)
     await h.settle()
     await h.go_to(h.session.cursor(other).at)
-    assert await said(h, "ping") == ("hook", "the line here")
+    assert await said(h, "ping") == ("hook", "pong")
+    await h.send("what does greet say here?", cursor=other)
+    await h.settle()
+    assert [b for b in h.bodies(other) if isinstance(b, Body.Results)][-1].outcomes[0][1] == (
+        Outcome.Ok("the line here")
+    )
     await h.close()

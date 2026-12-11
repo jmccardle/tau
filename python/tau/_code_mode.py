@@ -20,9 +20,15 @@ line; and one `code_state` node (`tau._code_state`) with what it leaves for the 
 call itself answers as any tool does: what the script printed, then the value of its last
 expression.
 
+A script's hooks (`pre_sample(f)`, `tau._code_hooks`) are recorded when it ends, naming the
+`code_state` it left. A `code` call that `pre_sample` drafted to run them (a **firing**) runs each
+hook group from its own state, and writes what changed under the cursor's reference, never on
+the line.
+
 Off until turned on (`tau ext enable code`): it runs the model's code in the driver's process.
 """
 
+import ast
 import asyncio
 import contextvars
 import inspect
@@ -32,7 +38,17 @@ from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from tau._code_hooks import HOOK_CALL, extend, hook_source, hooks_body, hooks_on, new_messages
+from tau._code_hooks import (
+    HOOK_CALL,
+    Group,
+    calls_of,
+    definition_end,
+    extend,
+    groups_on,
+    hook_source,
+    hooks_body,
+    new_messages,
+)
 from tau._code_run import (
     Ran,
     Run,
@@ -43,7 +59,7 @@ from tau._code_run import (
     safe_builtins,
     tool_function,
 )
-from tau._code_state import NAMESPACE, Result, latest, restore, save
+from tau._code_state import NAMESPACE, Result, State, latest, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._parents import CODE_READS, parent, reads, unsigned
@@ -58,6 +74,7 @@ from tau._recall import (
 )
 from tau._tool_caller import ToolCaller
 from tau._tools import ToolError
+from tau._value_nodes import value_child
 
 MAX_OUTPUT = 10_000
 """The most characters a `code` call answers; the rest is said to be left out."""
@@ -87,6 +104,16 @@ class Options:
             raise ValueError("code.state_bytes cannot be negative")
 
 
+@dataclass
+class _Held:
+    """A hook group while a `code` call may change it: its `hooks`, the id of its `state` node,
+    and the group it was when the call began (`None` for the one the call installs)."""
+
+    hooks: list[str]
+    state: int
+    original: Group | None
+
+
 class _Slots:
     """`slots` in a script: `slots[id]` is the text of node `id` (a slot, a logged call, or any
     node of the session); `KeyError` if there is no such node."""
@@ -112,9 +139,9 @@ class _Session:
     """One `code` call's side of the script: everything the worker thread asks of the loop."""
 
     def __init__(self, node: NodeHandle, call: ToolCaller, run: Run, progress: Progress) -> None:
-        self._node = node
+        self.node = node
         self._call = call
-        self._run = run
+        self.run = run
         self._progress = progress
         self._loop = asyncio.get_running_loop()
         self._last = node.id
@@ -123,18 +150,28 @@ class _Session:
         self.script: Script | None = None
         self.defined: dict[str, tuple[str, object]] = {}
         definition = node.reference_walk(node.cursor_id)
-        self._hooks = list(hooks_on(definition))
+        self.installed = groups_on(definition)
+        self.groups = [_Held(list(g.hooks), g.state, g) for g in self.installed]
+        self.target = _Held([], -1, None)
         self._reads = reads(definition)
         self._early: list[dict[str, object]] = []
 
+    def enter(self, names: dict[str, object], script: Script, target: "_Held") -> None:
+        """Run `script` in `names` next, with `target` the group `pre_sample` installs into:
+        what `pre_sample` and `unhook` check a hook against."""
+        self.names = names
+        self.script = script
+        self.defined = {}
+        self.target = target
+
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
-        self._run.check()
+        self.run.check()
         future = asyncio.run_coroutine_threadsafe(work, self._loop)
-        with self._run.waiting():
+        with self.run.waiting():
             return future.result()
 
     def _log(self, body: Body) -> int:
-        self._last = self._node.append(self._last, body)
+        self._last = self.node.append(self._last, body)
         return self._last
 
     def noted(self) -> None:
@@ -143,7 +180,12 @@ class _Session:
         wanted = self.names.get(CAN_READ) is True
         if wanted != self._reads:
             self._reads = wanted
-            extend(self._node, self._node.cursor_id, Body.Custom(CODE_READS, json.dumps(wanted)))
+            extend(
+                self.node,
+                self.node.cursor_id,
+                Body.Custom(CODE_READS, json.dumps(wanted)),
+                value=True,
+            )
 
     def receive(self) -> list[dict[str, object]]:
         """The messages sent to this cursor that it has not taken yet, oldest first, each a
@@ -155,13 +197,13 @@ class _Session:
         async def taken() -> list[dict[str, object]]:
             found = self._early
             self._early = []
-            for item in self._node.cursor(self._node.cursor_id).items:
+            for item in self.node.cursor(self.node.cursor_id).items:
                 data = item.data
                 if not isinstance(data, ItemData.Input):
                     continue
                 signed_by = isinstance(data.by, Author.Extension)
                 sender, text = unsigned(data.text) if signed_by else (None, data.text)
-                self._node.remove_item(item.id)
+                self.node.remove_item(item.id)
                 self._log(Body.Custom(RECEIVED, data.text))
                 found.append({"text": text, "sender": sender, "by": author_name(data.by)})
             return found
@@ -206,62 +248,95 @@ class _Session:
         cursor's, up to the reply that called this script; `walk(id)` is the walk to any node."""
         if at is not None and (isinstance(at, bool) or not isinstance(at, int | Result)):
             raise TypeError(f"walk takes a node id, not {type(at).__name__}")
-        end = self._node.id if at is None else at.node if isinstance(at, Result) else at
+        end = self.node.id if at is None else at.node if isinstance(at, Result) else at
 
         async def walked() -> list[dict[str, object]]:
             try:
-                return [seen(n) for n in self._node.tree.walk(end)]
+                return [seen(n) for n in self.node.tree.walk(end)]
             except NoSuchNode:
                 raise KeyError(f"no node {end}") from None
 
         return self._on_loop(walked())
 
-    def _named(self, hook: object) -> tuple[str, str]:
-        """The name of `hook` and the source of the `def` that made it."""
+    def _named(self, hook: object) -> str:
+        """The name of `hook`, a function a script defined with a top-level `def`: bound to its
+        name, or being decorated (`@pre_sample`), so not yet bound."""
         name = getattr(hook, "__name__", None)
-        if isinstance(hook, types.FunctionType) and self.names.get(name or "") is hook:
+        if isinstance(hook, types.FunctionType) and name is not None:
             if self.script is not None:
                 _define(self.script, self.names, self.defined)
-            found = self.defined.get(hook.__name__)
-            if found is not None and found[1] is hook:
-                return hook.__name__, found[0]
+            found = self.defined.get(name)
+            if found is not None and found[1] is hook and self.names.get(name) is hook:
+                return name
+            if self._decorating(hook, name):
+                return name
         raise TypeError(
             "a hook is a function this script or an earlier one defined with def, at the top level"
         )
 
-    def _installed(self, hooks: list[tuple[str, str]]) -> None:
-        async def written() -> None:
-            extend(self._node, self._node.cursor_id, hooks_body(hooks))
+    def _decorating(self, hook: types.FunctionType, name: str) -> bool:
+        """Whether `hook` is a top-level `def` of this script that a decorator is given before
+        its name is bound; if so, it is noted as defined, so its state keeps it."""
+        source = dict(self.script.definitions).get(name) if self.script is not None else None
+        if source is None or hook.__globals__ is not self.names or hook.__qualname__ != name:
+            return False
+        self.defined[name] = (_undecorated(source), hook)
+        return True
 
-        self._on_loop(written())
-        self._hooks = hooks
+    def hooks(self) -> list[str]:
+        """The hooks installed now, in the order they run."""
+        return [name for held in self.groups for name in held.hooks]
 
     def pre_sample(self, hook: Any) -> Any:
         """Install `hook(messages)` on this cursor: from now on, when new messages arrive, it
         runs as a script in place of the model, with `messages` the new ones (as `walk()` gives
         them; `m["sender"]` says who sent one). What it returns is the reply; on a cursor with a
-        model, returning None lets the model answer. Returns `hook`, so it is a decorator too.
-        `unhook(hook)` removes it. In a background script it makes the job a bot: it stays,
-        handling what is sent to it, until its last hook is removed."""
-        name, source = self._named(hook)
-        if (name, source) not in self._hooks:
-            self._installed([*(h for h in self._hooks if h[0] != name), (name, source)])
+        model, returning None lets the model answer. Returns `hook`, so `@pre_sample` on a `def`
+        works too. `unhook(hook)` removes it. In a background script it makes the job a bot: it
+        stays, handling what is sent to it, until its last hook is removed.
+
+        The hooks one script installs share the variables it leaves when it ends, and nothing
+        after: what later scripts do does not reach them, and what they change is not seen by
+        later scripts. Installed when the script ends: a script that fails installs nothing.
+        Called by a hook, it installs `hook` beside it, sharing its variables."""
+        name = self._named(hook)
+        target = self.target
+        if name not in target.hooks:
+            for held in self.groups:
+                if name in held.hooks:
+                    held.hooks.remove(name)
+            target.hooks.append(name)
         self.names[CAN_READ] = True
         return hook
 
     def unhook(self, hook: Any) -> None:
-        """Remove a hook `pre_sample` installed. A background job with none left is over when
-        this script returns: what the script returns is its result."""
-        name, _ = self._named(hook)
-        if all(h[0] != name for h in self._hooks):
-            installed = ", ".join(h[0] for h in self._hooks) or "none"
+        """Remove a hook `pre_sample` installed, wherever it was installed; define a function of
+        its name to name one this script cannot see. A background job with none left is over when
+        this script returns: what the script returns is its result. Removed when the script ends:
+        a script that fails removes nothing."""
+        name = self._named(hook)
+        if name not in self.hooks():
+            installed = ", ".join(self.hooks()) or "none"
             raise ValueError(f"{name} is not a hook (installed: {installed})")
-        self._installed([h for h in self._hooks if h[0] != name])
+        for held in self.groups:
+            if name in held.hooks:
+                held.hooks.remove(name)
+
+    def result(self, new_state: int | None, failed: bool) -> tuple[Group, ...]:
+        """The hook groups once this call is over: `new_state` is the state node of the group it
+        installs, if it installs one. A call that `failed` changes no hook, only states."""
+        if failed:
+            return tuple(Group(g.original.hooks, g.state) for g in self.groups if g.original)
+        return tuple(
+            Group(tuple(g.hooks), g.state if new_state is None or g.original else new_state)
+            for g in self.groups
+            if g.hooks
+        )
 
     def read(self, id: int) -> str:
         async def text() -> str:
             try:
-                return text_of(self._node.tree.node(id).body)
+                return text_of(self.node.tree.node(id).body)
             except NoSuchNode:
                 raise KeyError(f"no node {id}") from None
 
@@ -282,7 +357,7 @@ class _Session:
         functions = {
             t.name: tool_function(t, self.tool) for t in self._call.tools if t.name not in _OWN
         }
-        arrived = new_messages(self._node.tree.walk(self._node.id)[:-1])
+        arrived = new_messages(self.node.tree.walk(self.node.id)[:-1])
         told = [m for m in arrived if m["sender"] is not None or m["by"] != "extension:jobs"]
         if len(told) < len(arrived):  # a job's own script: the rest is what makes it start
             self._early = [{k: m[k] for k in ("text", "sender", "by")} for m in told]
@@ -301,11 +376,26 @@ class _Session:
             unhook=self.unhook,
             help=self.help,
             ToolError=ToolFailed,
-            parent=parent(self._node.cursor(self._node.cursor_id).labels),
+            parent=parent(self.node.cursor(self.node.cursor_id).labels),
         )
         given["__builtins__"] = {**safe_builtins(), "print": self.print}
         given["__name__"] = NAMESPACE
         return given
+
+
+def _undecorated(source: str) -> str:
+    """The source of a top-level `def` without its `@pre_sample`: what is kept to define it again,
+    so defining it again installs nothing."""
+    tree = ast.parse(source)
+    made = tree.body[0]
+    assert isinstance(made, ast.FunctionDef | ast.AsyncFunctionDef)
+    kept = [
+        d for d in made.decorator_list if not (isinstance(d, ast.Name) and d.id == "pre_sample")
+    ]
+    if not kept:
+        return "\n".join(source.splitlines()[made.lineno - 1 :])
+    made.decorator_list = kept
+    return ast.unparse(made)
 
 
 def _said(script: Script, ran: Ran, printed: str) -> tuple[str, str | None]:
@@ -392,12 +482,10 @@ class CodeMode:
         that text."""
         walk = cursor.walk()
         last = walk[-1]
-        hooks = hooks_on(cursor.reference_walk(cursor.id))
+        groups = groups_on(cursor.reference_walk(cursor.id))
         own = Author.Extension(self.name)
-        if hooks and new_messages(walk):
-            here = latest(cursor.tree, last.id)
-            defined = {name for name, _ in here.definitions} if here is not None else set[str]()
-            source = hook_source(hooks, defined)
+        if groups and new_messages(walk):
+            source = hook_source(groups)
             call = Part.Call(f"{HOOK_CALL}{last.id}", "code", json.dumps({"source": source}))
             subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
         elif isinstance(last.body, Body.Results) and walk[-2].by == own:
@@ -425,8 +513,9 @@ class CodeMode:
         If you have the `recall` tool, `recall(query)` returns the ids of matching nodes, not
         text. `walk()` is the conversation so far,
         a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-        `pre_sample(f)` makes your function f(messages) answer this cursor's next messages in
-        place of the model. In a background script, `receive()` returns the messages sent to
+        `pre_sample(f)` (or `@pre_sample` on a def) makes your function f(messages) answer
+        this cursor's next messages in place of the model, with the variables this script
+        leaves. In a background script, `receive()` returns the messages sent to
         it, and `job_can_read = True` makes what it starts report to it, not to your parent.
         `help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
         `parent` is the cursor that started you as a job or sub-agent, or None.
@@ -454,27 +543,104 @@ class CodeMode:
     ) -> str:
         script = _compiled(source)
         options = node.options()
-        run = Run(options.seconds)
-        session = _Session(node, call, run, progress)
+        session = _Session(node, call, Run(options.seconds), progress)
+        if _firing(node, self.name):
+            return await _fire(session, node, options.state_bytes)
+        session.groups.append(session.target)
         given = session.namespace()
         namespace = dict(given)
-        session.names = namespace
-        defined = session.defined
-        session.script = script
+        session.enter(namespace, script, session.target)
         before = latest(node.tree, node.id)
-        notes = [] if before is None else restore(before, namespace, defined)
-        namespace[CAN_READ] = reads(node.reference_walk(node.cursor_id))
-        _WITHIN.set(True)  # the thread, and each call it makes, start from this context
-        try:
-            ran = await asyncio.to_thread(run.execute, script, namespace)
-        except asyncio.CancelledError:
-            run.stop()
-            raise
-        await asyncio.to_thread(session.noted)
-        namespace.pop(CAN_READ, None)
-        _define(script, namespace, defined)
-        state, lost = save(namespace, given, defined, options.state_bytes)
-        if not (state.empty and (before is None or before.empty)):
-            node.append(node.id, state.body())
+        notes = [] if before is None else restore(before, namespace, session.defined)
+        ran = await _ran(session, script, namespace)
+        state, lost = save(namespace, given, session.defined, options.state_bytes)
+        installs = bool(session.target.hooks) and ran.error is None
+        kept: int | None = None
+        if installs or not (state.empty and (before is None or before.empty)):
+            kept = node.append(node.id, state.body())
+        groups = session.result(kept if installs else None, ran.error is not None)
+        if groups != session.installed:
+            extend(node, node.cursor_id, hooks_body(groups), value=True)
         said, error = _said(script, ran, "".join(session.printed))
         return _answer(said, [*notes, *lost], error)
+
+
+def _firing(node: NodeHandle, extension: str) -> bool:
+    """Whether the batch of `node` is a firing of a cursor's hooks: the `code` call that
+    `CodeMode.pre_sample` drafted, not one a model made."""
+    batch = node.node
+    if batch.by != Author.Extension(extension) or not isinstance(batch.body, Body.Assistant):
+        return False
+    return any(isinstance(p, Part.Call) and p.id.startswith(HOOK_CALL) for p in batch.body.parts)
+
+
+async def _ran(session: _Session, script: Script, namespace: dict[str, object]) -> Ran:
+    """Run `script` in `namespace` on a worker thread, as `session`'s; what it bound is noted
+    in `session.defined`, and `job_can_read` is written down and taken out of `namespace`."""
+    node = session.node
+    namespace[CAN_READ] = reads(node.reference_walk(node.cursor_id))
+    _WITHIN.set(True)  # the thread, and each call it makes, start from this context
+    try:
+        ran = await asyncio.to_thread(session.run.execute, script, namespace)
+    except asyncio.CancelledError:
+        session.run.stop()
+        raise
+    await asyncio.to_thread(session.noted)
+    namespace.pop(CAN_READ, None)
+    _define(script, namespace, session.defined)
+    return ran
+
+
+def _state_at(node: NodeHandle, id: int) -> State:
+    """The state node `id` holds. `ValueError` if it is not a `code_state` node."""
+    state = State.of(node.tree.node(id).body)
+    if state is None:
+        raise ValueError(f"node {id}, a hook group's state, is not a code_state node")
+    return state
+
+
+async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
+    """Run a cursor's hooks (D39 section 4): each group in a namespace of its own, restored from
+    its state, then saved. A state that changed is written under the cursor's reference, then a
+    `code_hooks` node that names it, and the reference moves there; nothing is written on the
+    line. The answer is what the hooks printed and what the last one returned."""
+    notes: list[str] = []
+    changed: list[tuple[_Held, State]] = []
+    last: tuple[Script, Ran] | None = None
+    for held in list(session.groups):
+        if not held.hooks:
+            continue
+        script = Script.of(calls_of(held.hooks))
+        given = session.namespace()
+        namespace = dict(given)
+        session.enter(namespace, script, held)
+        before = _state_at(node, held.state)
+        notes += restore(before, namespace, session.defined)
+        last = (script, ran := await _ran(session, script, namespace))
+        state, lost = save(namespace, given, session.defined, limit)
+        notes += lost
+        if state != before:
+            changed.append((held, state))
+        if ran.error is not None:
+            break
+    if last is None:
+        return NOTHING
+    _keep(session, node, changed, failed=last[1].error is not None)
+    said, error = _said(last[0], last[1], "".join(session.printed))
+    return _answer(said, notes, error)
+
+
+def _keep(
+    session: _Session, node: NodeHandle, changed: list[tuple[_Held, State]], *, failed: bool
+) -> None:
+    """Write what a firing changed under the cursor's reference: each new state, as a value, then
+    the `code_hooks` node naming them, and move the reference there. A firing that `failed`
+    keeps its states and changes no hook. Nothing if nothing changed."""
+    if not changed and session.result(None, failed) == session.installed:
+        return
+    under = definition_end(node, node.cursor_id)
+    for held, state in changed:
+        under = value_child(node, under, state.body())
+        held.state = under
+    hooks = value_child(node, under, hooks_body(session.result(None, failed)))
+    node.set_reference(node.cursor_id, hooks)

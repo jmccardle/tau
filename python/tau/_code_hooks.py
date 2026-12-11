@@ -1,77 +1,119 @@
-"""A script's **hooks**: functions it defined that answer a cursor's samples (D37).
+"""A script's **hooks**: functions it defined that answer a cursor's samples (D37, D39 section 4).
 
 `pre_sample(f)` in a script installs `f`, a function the script defined with a top-level `def`;
-`unhook(f)` removes it. Each change is part of the cursor's definition (D39, proposed): a
-`Custom` node of kind `code_hooks` is appended under the cursor's reference, and the reference
-moves to it (`extend`). It holds each hook installed after the change, as its name and the source
-of its `def`. The hooks of a cursor are those of the last such node on its **reference walk**
-(`hooks_on`), so they go where the cursor goes: a cursor moved, compacted or pruned keeps them, a
-cursor that only stands on a line where another installed hooks has none, and a job has none
-until its own script installs one (its reference walk starts at its `job` node, not at its
-starter's).
+`unhook(f)` removes it. The hooks one `code` call installed are a **hook group**: they share one
+state, the `code_state` node (`tau._code_state`) that the call left when it ended. Each change is
+part of the cursor's definition (D39 section 1): a `Custom` node of kind `code_hooks` is written
+under the cursor's reference as a value (`tau._value_nodes`), and the reference moves to it. It
+holds every group: a JSON list of `{"hooks": [name, ...], "state": id}`. The hooks of a cursor are
+those of the last such node on its **reference walk** (`groups_on`), so they go where the cursor
+goes: a cursor moved, compacted or pruned keeps them, a cursor that only stands on a line where
+another installed hooks has none.
 
 When a sample is due on a cursor with hooks and its walk ends in new input, `CodeMode` answers it
-with a `code` call of `f(messages)` for each hook, so no model is asked and the function runs as a
-tool call: with every tool, guarded and logged as any script is. A script's variables stay on the
-context walk (D35 §4), so where the cursor now stands `f` may not be defined: the call then runs
-the source the definition holds first (`hook_source`).
+with a `code` call of `f(messages)` for each hook (`hook_source`), so no model is asked and the
+functions run as a tool call: with every tool, guarded and logged as any script is. Each group
+runs in a namespace of its own, restored from its state, whatever the line where the cursor stands
+defines.
+
+A cursor with no reference has its first definition hung under an unset `Config` (`first_place`):
+the definition then names no config, whatever is above it.
 """
 
 import json
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from tau._core import Body, Node
-from tau._lines import prefix_length
+from tau._core import Body, Config, Node
 from tau._parents import nearest
 from tau._recall import kind_of, seen
+from tau._value_nodes import value_child
 
 if TYPE_CHECKING:
     from tau._handles import TreeHandle
 
 CODE_HOOKS = "code_hooks"
-"""The kind of the `Custom` node that holds a cursor's hooks, each a name and its source."""
+"""The kind of the `Custom` node that holds a cursor's hook groups."""
 HOOK_CALL = "hook"
 """What the id of the `code` call that runs a cursor's hooks starts with."""
-_MALFORMED = "a code_hooks node's data is a JSON list of hooks, each {name, source} as text"
+_MALFORMED = (
+    'a code_hooks node\'s data is a JSON list of hook groups, each {"hooks": [names], '
+    '"state": the id of a code_state node}'
+)
 
 
-def hooks_body(hooks: Sequence[tuple[str, str]]) -> Body:
-    """The `Custom` node that says `hooks`, each `(name, source)`, are the hooks installed."""
-    return Body.Custom(
-        CODE_HOOKS, json.dumps([{"name": name, "source": source} for name, source in hooks])
-    )
+@dataclass(frozen=True)
+class Group:
+    """A **hook group**: the `hooks` one `code` call installed, by name in the order they were
+    installed, and `state`, the id of the `code_state` node they run from."""
+
+    hooks: tuple[str, ...]
+    state: int
 
 
-def hooks_on(definition: Sequence[Node]) -> tuple[tuple[str, str], ...]:
-    """The hooks of the cursor whose reference walk is `definition`, each `(name, source)`, in
-    the order to run them. `ValueError` if the node that holds them is malformed."""
+def hooks_body(groups: Sequence[Group]) -> Body:
+    """The `Custom` node that says `groups` are the hooks installed."""
+    data = [{"hooks": list(g.hooks), "state": g.state} for g in groups]
+    return Body.Custom(CODE_HOOKS, json.dumps(data))
+
+
+def _group(item: object) -> Group:
+    record = cast("dict[str, object]", item) if isinstance(item, dict) else {}
+    hooks, state = record.get("hooks"), record.get("state")
+    names = cast("list[object]", hooks) if isinstance(hooks, list) else None
+    if names is None or not all(isinstance(n, str) for n in names):
+        raise ValueError(_MALFORMED)
+    if not isinstance(state, int) or isinstance(state, bool):
+        raise ValueError(_MALFORMED)
+    return Group(tuple(cast("list[str]", names)), state)
+
+
+def groups_on(definition: Sequence[Node]) -> tuple[Group, ...]:
+    """The hook groups of the cursor whose reference walk is `definition`, in the order they
+    run. `ValueError` if the node that holds them is malformed."""
     data = nearest(definition, CODE_HOOKS)
     if data is None:
         return ()
     value: object = json.loads(data)
     if not isinstance(value, list):
         raise ValueError(_MALFORMED)
-    hooks: list[tuple[str, str]] = []
-    for item in cast("list[object]", value):
-        record = cast("dict[str, object]", item) if isinstance(item, dict) else {}
-        name, source = record.get("name"), record.get("source")
-        if not (isinstance(name, str) and isinstance(source, str)):
-            raise ValueError(_MALFORMED)
-        hooks.append((name, source))
-    return tuple(hooks)
+    return tuple(_group(item) for item in cast("list[object]", value))
 
 
-def extend(handle: "TreeHandle", cursor: int, body: Body) -> int:
-    """Add `body` to `cursor`'s definition (D39 §1): append it under the cursor's reference and
-    move the reference to it, so it is read before what was there. Returns the new node."""
+def hook_names(groups: Sequence[Group]) -> list[str]:
+    """Every hook of `groups`, in the order they run."""
+    return [name for group in groups for name in group.hooks]
+
+
+def first_place(handle: "TreeHandle", place: int) -> int:
+    """The node a cursor's first definition hangs under (D39 section 1): an unset `Config`, as a
+    value, under `place`, the cursor's place of creation."""
+    return value_child(handle, place, Body.Config(Config(None)))
+
+
+def opened_at(handle: "TreeHandle", cursor: int) -> int:
+    """Where `cursor` was opened: the node of its first move (the one that opened it). A cursor
+    the session made with no such move was made by no cursor: the root of the line it is on."""
+    state = handle.cursor(cursor)
+    found = next((move.to for move in state.moves if move.from_ is None), None)
+    return handle.tree.walk(state.at)[0].id if found is None else found
+
+
+def definition_end(handle: "TreeHandle", cursor: int) -> int:
+    """The node `cursor`'s definition goes on under: its reference, or, for a cursor with none,
+    an unset `Config` where it was opened (`first_place`)."""
     under = handle.cursor(cursor).reference
-    if under is None:
-        # D39 §2 hangs a first definition under an unset Config at the root; until that is
-        # built it hangs under the end of the prefix of the line the cursor stands on.
-        walk = handle.tree.walk(handle.cursor(cursor).at)
-        under = walk[prefix_length(walk) - 1].id
-    node = handle.append(under, body)
+    return first_place(handle, opened_at(handle, cursor)) if under is None else under
+
+
+def extend(handle: "TreeHandle", cursor: int, body: Body, *, value: bool) -> int:
+    """Add `body` to `cursor`'s definition (D39 section 1) under its reference, and move the
+    reference to it, so it is read before what was there. A `value` is written once under a node
+    (`tau._value_nodes`); anything else is appended. A cursor with no reference starts its
+    definition with an unset `Config` where it was opened. Returns the node."""
+    under = definition_end(handle, cursor)
+    node = value_child(handle, under, body) if value else handle.append(under, body)
     handle.set_reference(cursor, node)
     return node
 
@@ -89,8 +131,12 @@ def new_messages(walk: Sequence[Node]) -> list[dict[str, object]]:
     return found[::-1]
 
 
-def hook_source(hooks: Sequence[tuple[str, str]], defined: Collection[str]) -> str:
-    """The script that runs `hooks` on the new messages, where `defined` are the names defined
-    where the cursor stands: the source of each hook not among them, then a call of each."""
-    missing = [source for name, source in hooks if name not in defined]
-    return "\n".join([*missing, *(f"{name}(messages)" for name, _ in hooks)])
+def calls_of(hooks: Sequence[str]) -> str:
+    """The script that runs `hooks` on the new messages: a call of each, in order."""
+    return "\n".join(f"{name}(messages)" for name in hooks)
+
+
+def hook_source(groups: Sequence[Group]) -> str:
+    """The source of the `code` call that runs `groups`: a call of each hook, in order. Each
+    group's calls run in that group's namespace."""
+    return calls_of(hook_names(groups))

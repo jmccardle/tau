@@ -60,7 +60,8 @@ def replies(h: Harness) -> list[str]:
 
 
 def below(h: Harness, node: int) -> list[Body]:
-    """The bodies of the line of nodes under `node` (a job's walk, after its `job` node)."""
+    """The bodies of the line of nodes under `node` (a job's walk, after its `job` node): not
+    the definitions that hang beside it (its reference walk's unset `Config`, `Custom` nodes)."""
     line: list[Body] = []
     tree = h.session.tree
     walked = [c for c in tree.children(node) if not _custom(tree.node(c).body)]
@@ -72,7 +73,7 @@ def below(h: Harness, node: int) -> list[Body]:
 
 
 def _custom(body: Body) -> bool:
-    return isinstance(body, Body.Custom)
+    return isinstance(body, Body.Custom | Body.Config)
 
 
 def customs(h: Harness, kind: str) -> list[Node]:

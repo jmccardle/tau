@@ -1,7 +1,8 @@
 # D37: A script's hooks, and bots (`pre_sample(f)`, `unhook(f)`)
 
 **Status:** proposed 2026-12-08; built on branch `code-mode` as a proof of concept, awaiting
-review. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
+review. Sections 1 and 2 as changed by D39 §4 (hook groups, a hook's state on the reference walk)
+are built on `exp/TAU-q-cursor-reference`: proposed, pending John. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
 Companion: the guide, `docs/guide/built-ins.md` ("Let a script answer in place of the model").
 
 ## Context
@@ -21,28 +22,34 @@ machine.
 ### 1. `pre_sample(f)` and `unhook(f)` in a script
 
 `pre_sample(f)` installs `f`, a function a script defined with a top-level `def`; it returns `f`,
-so it is a decorator too. `unhook(f)` removes it. **Proposed, 2026-12-11 (D39 §4), pending
-John:** each change appends a `Custom` node of kind `code_hooks` under the cursor's reference
-(D39 §1) and moves the reference to it, holding each hook installed after it as its name and the
-source of its `def` (a JSON list of `{name, source}`). A cursor with no reference has the first
-hung under the end of its line's prefix, until D39 §2's unset `Config` is built.
+so it is a decorator too (`@pre_sample` on the `def`; the kept source leaves the decorator out,
+so the next script that defines it again installs nothing). `unhook(f)` removes it. **Proposed,
+2026-12-11 (D39 §1 and §4), pending John:**
 
-**Proposed, 2026-12-11 (D39 §4), not built:** a hook runs from the state its installing script
-left, not from the line where its cursor stands. The `code_hooks` node names that `code_state`
-node for each group of hooks one call installed; a firing that changes the state appends the new
-one under the cursor's reference. This replaces the first bullet below.
-
-- The function is already kept: D35 §4 saves a top-level `def` as source and runs it again for
-  the next script. A hook is a name in that namespace. Script variables stay on the context walk
-  (D35 §4), so where a moved cursor stands the name may not be defined: the hook's call then
-  runs the source its definition holds first. Where the name is defined, that definition runs.
+- **A hook runs from the state its script left.** The hooks one `code` call installs are a
+  **hook group**. The record is written when the call's script ends, naming the `code_state`
+  node it left (D35 §4), which the group's hooks share; the state is written then even where it
+  would be empty. A script that fails installs and removes nothing: its `pre_sample` and
+  `unhook` act inside it as before (what they return, the errors they raise), and are dropped at
+  its end. Installing a name again moves it to the new group; `unhook(f)` removes the name
+  wherever it is, so a script that cannot see a hook names it with a function of its name; a
+  group with no name left is dropped.
+- The record is a `Custom` node of kind `code_hooks`, written as a value (D39 §1) under the
+  cursor's reference, which moves to it: a JSON list of groups, each `{"hooks": [names],
+  "state": id}`. Groups run in the order they were installed, and a group's hooks in the order
+  its call installed them; a name installed again goes last, with its new group. A cursor with
+  no reference first gets an unset `Config` under the node it was opened at, and the record
+  under that: the definition names no config.
+- A hook and its script part at the install. A script's variables stay on the context walk
+  (D35 §4): what later scripts on that line do does not reach the hook, and what the hook does
+  is not seen there. `pre_sample(f)` again gives the hook the state of that call.
 - **A cursor's hooks are those of the last `code_hooks` node on its reference walk**, so they go
   where the cursor goes: moved, compacted, pruned, resumed or reopened, it keeps them with no
   change to those extensions. A cursor opened on a line where another installed hooks has none
-  (it has no reference). A job's reference walk starts at its `job` node, so a job started from a
-  cursor with hooks has none until its own script installs one. Definitions do carry over (D36
-  §4), so an agent defines a handler once and starts bots with it later:
-  `code("pre_sample(triage); start()", background=true)`.
+  (it has no reference). A job's reference walk goes through its `job` node, not its starter's
+  reference, so a job started from a cursor with hooks has none until its own script installs
+  one. Definitions do carry over (D36 §4), so an agent defines a handler once and starts bots with
+  it later: `code("pre_sample(triage); start()", background=true)`.
 - The name is the hook point's own. A script's hook is not a real `pre_sample` hook, though: it
   cannot edit the draft or the tool list. It answers the sample or lets it go.
 
@@ -50,8 +57,20 @@ one under the cursor's reference. This replaces the first bullet below.
 
 When a sample is due on a cursor with hooks and its walk ends in input no reply has answered,
 `CodeMode`'s own `pre_sample` hook answers the sample with a call of `code` whose source is
-`f(messages)` for each hook. No model is asked.
+`f(messages)` for each hook (a **firing**; its call id is `hook<N>`). No model is asked.
 
+- **Proposed, 2026-12-11 (D39 §4), pending John.** A firing runs each group in a namespace of its
+  own, restored from the group's state, with what every script is given (the tools, `messages`,
+  `parent`, ...), whatever the line where the cursor stands defines. Then it saves each
+  namespace as a script's is saved. A group whose state is unchanged writes nothing. For each
+  that changed, a new `code_state` node is written as a value under the cursor's reference, each
+  under the last, then a `code_hooks` node naming them, and the reference moves there. A firing
+  writes no state on the line: a script there afterwards restores the line's own. Cursors that
+  share a reference and fire alike meet on the same nodes; one whose state differs branches.
+- A firing that fails keeps its states (as a failed script's state is kept) and changes no hook.
+- In a firing, `unhook(f)` removes `f` from its group (a bot that removes its last hook is over,
+  section 3), and `pre_sample(g)` installs `g` in the group of the hook that called it, sharing
+  its state; `g` runs from the next firing. `g` is a function that state defines.
 - The function runs as a tool call, so it has every tool, each through its guards, and is logged
   and abortable as any script is. A real hook has no running call and so no tools (D35, "not
   decided"): this is why a script's hook is not one.
@@ -59,8 +78,9 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
   namespace. A message another cursor sent has `sender` (`job:2:1`, `agent:0:1`, `cursor 3`),
   and its `text` is without the `[sender] ` the node's text begins with.
 - Several inputs that arrive together are one call with all of them.
-- What the call answers is the reply. On a cursor with a model, a hook that answers nothing
-  (returns `None`, prints nothing) lets the model sample; it sees the call and its result.
+- What the call answers is the reply: what the hooks printed, then what the last one returned.
+  On a cursor with a model, a hook that answers nothing (returns `None`, prints nothing) lets
+  the model sample; it sees the call and its result.
 
 ### 3. A bot: a job with a hook
 
@@ -90,8 +110,8 @@ labelled for its own cursor, so their results and their `send` come to it. It is
 call the script makes, so a script may turn it on for some of what it starts and off for the
 rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 
-- It is recorded as a `Custom` node of kind `code_reads` appended under the cursor's reference
-  when it changes, and read from its reference walk, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
+- It is recorded as a `Custom` node of kind `code_reads` written as a value (D39 §1) under the
+  cursor's reference when it changes, even by a script that then fails, and read from its reference walk, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
   job starts with it false.
 - A variable, not an argument on every tool: the script is the only caller that needs it.
 

@@ -1560,7 +1560,12 @@ pre_sample(greet)                # unhook(greet) removes it
 `messages` is what arrived, each a dict as `walk()` gives it; one another cursor sent has
 `sender` (`job:2:1`, `agent:0:1`). The function runs as a `code` call: it has every tool, and
 the guards judge its calls. What it returns is the reply. Returning nothing lets the model
-answer, on a cursor that has one.
+answer, on a cursor that has one. `@pre_sample` on the `def` does the same.
+
+A hook runs with the variables its script left when it ended, and keeps what it changes for its
+next run, wherever its cursor is moved, across a restart too. They are its own: later scripts on
+that line do not see them, and the hook does not see theirs. The hooks one script installs share
+them; hooks installed by another script have that script's. A script that fails installs nothing.
 
 **A bot** is a background script that installs a hook. It stays after its script ends, takes
 what is sent to it, and may start background calls of its own, whose results come to its hook.
