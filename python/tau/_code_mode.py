@@ -601,9 +601,10 @@ def _state_at(node: NodeHandle, id: int) -> State:
 
 async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
     """Run a cursor's hooks (D39 section 4): each group in a namespace of its own, restored from
-    its state, then saved. A state that changed is written under the cursor's reference, then a
-    `code_hooks` node that names it, and the reference moves there; nothing is written on the
-    line. The answer is what the hooks printed and what the last one returned."""
+    its state, then saved. A state that differs from the restored one saved again (not from the
+    stored bytes, which another pickling may spell differently) is written under the cursor's
+    reference, then a `code_hooks` node that names it, and the reference moves there; nothing is
+    written on the line. The answer is what the hooks printed and what the last one returned."""
     notes: list[str] = []
     changed: list[tuple[_Held, State]] = []
     last: tuple[Script, Ran] | None = None
@@ -614,8 +615,11 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
         given = session.namespace()
         namespace = dict(given)
         session.enter(namespace, script, held)
-        before = _state_at(node, held.state)
-        notes += restore(before, namespace, session.defined)
+        notes += restore(_state_at(node, held.state), namespace, session.defined)
+        # The baseline is the restored namespace saved again, not the stored bytes: a value
+        # that unpickles and pickles to other bytes (a set built with deletions, in another
+        # process) would otherwise look changed by a hook that only read it.
+        before, _ = save(namespace, given, session.defined, limit)
         last = (script, ran := await _ran(session, script, namespace))
         state, lost = save(namespace, given, session.defined, limit)
         notes += lost

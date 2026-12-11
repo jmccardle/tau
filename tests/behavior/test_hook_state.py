@@ -197,6 +197,41 @@ async def test_a_hook_that_changes_nothing_writes_nothing_on_the_reference_walk(
     await h.close()
 
 
+ADDED = [864, 394, 776, 911, 430, 41, 265, 988, 523, 497, 414, 940, 802, 849, 310, 991, 488, 366]
+ADDED += [597, 913, 929, 223, 516, 142, 288, 143, 773, 97, 633, 818]
+DISCARDED = [366, 633, 849, 913, 776, 223, 394, 143, 142, 414, 523, 988]
+"""A set built from `ADDED` then cut by `DISCARDED` pickles, once restored, to other bytes than
+the ones it was stored with (found by trying seeds; the set is not special otherwise)."""
+
+
+@scenario
+async def test_a_hook_that_only_reads_a_set_built_with_deletions_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    """A firing that changed nothing is judged against the restored state saved again, not against
+    the stored bytes. (A reload in one process keeps its hash seed, so what only differs between
+    processes is not reached here.)"""
+    source = (
+        f"s = set({ADDED})\n[s.discard(i) for i in {DISCARDED}]\n"
+        "def look(messages):\n    return str(len(s))\n\npre_sample(look)"
+    )
+    h = await harness(tmp_path, script(source), say("installed"))
+    await h.send("install")
+    await h.settle()
+    reference = h.session.cursor(h.cursor).reference
+    assert reference is not None
+    nodes = len(h.session.tree)
+    assert await told(h, "one", h.cursor) == ("hook", "18")
+    assert await told(h, "two", h.cursor) == ("hook", "18")
+    await h.crash()
+    await h.settle()
+    assert await told(h, "three", h.cursor) == ("hook", "18")
+    assert h.session.cursor(h.cursor).reference == reference
+    assert h.session.tree.children(reference) == []
+    assert len(h.session.tree) - nodes == 12, "three firings: the message, call, results, reply"
+    await h.close()
+
+
 @scenario
 async def test_a_hook_that_changes_its_state_writes_a_state_and_a_hooks_node(
     tmp_path: Path,
