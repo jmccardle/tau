@@ -298,14 +298,17 @@ def test_a_start_error_is_one_message_and_exit_1(world: World) -> None:
     assert sessions(world) == []
 
 
-def test_with_no_model_configured_the_sample_fails_saying_model_sets_one(world: World) -> None:
+def test_with_no_model_configured_the_sample_fails_naming_model_and_default_model(
+    world: World,
+) -> None:
     """D39: τ starts with no default model. The run is a failed sample, not a start error."""
     world.user_config({"models": {"m": {"model": "m", "provider": "mock"}}})
     result = p(world, "hello")
     assert result.code == 1
     assert result.out == ""
     assert result.err == (
-        "tau: failed: no model is configured: the Config at node 0 is unset; /model sets one\n"
+        "tau: failed: no model is configured: the Config at node 0 is unset; /model sets one "
+        "(`--model NAME` or the `default_model` setting starts with one)\n"
     )
     assert len(sessions(world)) == 1
     again = p(world, "-c", "/model m")

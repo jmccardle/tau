@@ -55,7 +55,10 @@ async def test_a_sample_with_no_model_configured_fails_naming_the_unset_node(
     assert view.model is None, "a client shows it as unset"
     await h.send("hello")
     await h.settle()
-    want = "no model is configured: the Config at node 0 is unset; /model sets one"
+    want = (
+        "no model is configured: the Config at node 0 is unset; /model sets one "
+        "(`--model NAME` or the `default_model` setting starts with one)"
+    )
     assert sample_errors(h) == [want]
     view = await h.view()
     assert view.ending == Ending.Failed(want)

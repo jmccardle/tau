@@ -152,6 +152,11 @@ def _check_tool_hook(point: str, ext: Extension, stop: object, draft: CallDraft)
         )
 
 
+NO_MODEL_HINT = "; /model sets one (`--model NAME` or the `default_model` setting starts with one)"
+"""What follows the `Unconfigured` message in a failed sample: a TUI user types `/model`, and a
+`tau -p` or `tau serve` user, who cannot, starts with a model."""
+
+
 async def _finish[T](task: asyncio.Future[T]) -> None:
     """Wait for `task`, cancelling it first if we are cancelled."""
     try:
@@ -275,11 +280,11 @@ class SampleRun:
         """The model and provider of this sample, checked: the model resolves, its provider is
         here and finds no problem with it, and the walk's images can go to it (D30 section 6:
         failing early, before any request). `SampleError` otherwise, and where no model is
-        configured (`Unconfigured`, D39) one that says `/model` sets one."""
+        configured (`Unconfigured`, D39) one that says what sets one (`NO_MODEL_HINT`)."""
         try:
             name = self._model_at(self._at)
         except Unconfigured as e:
-            raise SampleError(f"{e}; /model sets one") from e
+            raise SampleError(f"{e}{NO_MODEL_HINT}") from e
         try:
             model = self._catalog.resolve(name)
         except ConfigError as e:

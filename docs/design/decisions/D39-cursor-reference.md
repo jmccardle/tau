@@ -91,7 +91,8 @@ is unchanged: it finds a node, and that node may say "none".
   `Config` below it, or a cursor whose reference walk has one.
 - **A new session's root is an unset `Config`.** The config the session starts with, if there is
   one, is a `Config` node under it, then the `System` node. So τ starts with no default model: a
-  sample fails saying none is configured and that `/model` sets one. "Every root is a `Config`"
+  sample fails saying none is configured, that `/model` sets one, and that `--model NAME` or the
+  `default_model` setting starts with one (`tau -p` has no `/model`). "Every root is a `Config`"
   (Q5) still holds.
 - A client shows an unset node as "unset", not as an empty config.
 

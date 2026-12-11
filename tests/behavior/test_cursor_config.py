@@ -153,7 +153,8 @@ async def test_an_overriding_cursor_samples_under_an_unset_root_and_a_plain_one_
     await h.settle()
     failure = (await h.view(plain)).ending
     assert failure == Ending.Failed(
-        "no model is configured: the Config at node 0 is unset; /model sets one"
+        "no model is configured: the Config at node 0 is unset; /model sets one "
+        "(`--model NAME` or the `default_model` setting starts with one)"
     )
     assert h.provider.requests == []
     await command(h, "cursor_model", CHEAP)
