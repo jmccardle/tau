@@ -6,13 +6,15 @@ gives that child. `value_child` is that for a tree handle, `stand_on_value` for 
 cursor.
 
 Equal: the same kind of body. `Config`: the same settings as parsed JSON, so key order and
-whitespace do not matter, and an unset one equals only an unset one. `Custom`: the same `kind`
+whitespace do not matter, a number is not a `true` and an integer is not a float (`same_json`),
+and an unset one equals only an unset one. `Custom`: the same `kind`
 and data that is equal as parsed JSON when both parse, else the same text. Text that does not
 parse is equal only to the same text, in both.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import cast
 
 from tau._core import Body, Config
 from tau._handles import Cursor, TreeHandle
@@ -39,10 +41,24 @@ def _json(text: str) -> tuple[bool, object]:
         return False, None
 
 
+def same_json(a: object, b: object) -> bool:
+    """Whether the parsed JSON values `a` and `b` are equal, kind by kind: `true`, `1` and `1.0`
+    are three different values (Python's `==` would join them), mappings are equal whatever
+    their key order, lists only in the same order."""
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
+        m, n = cast("Mapping[object, object]", a), cast("Mapping[object, object]", b)
+        return m.keys() == n.keys() and all(same_json(v, n[k]) for k, v in m.items())
+    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
+        x, y = cast("Sequence[object]", a), cast("Sequence[object]", b)
+        return len(x) == len(y) and all(same_json(p, q) for p, q in zip(x, y, strict=True))
+    return type(a) is type(b) and a == b
+
+
 def same_text(a: str, b: str) -> bool:
-    """Whether `a` and `b` are equal as parsed JSON, or as text when either does not parse."""
+    """Whether `a` and `b` are equal as parsed JSON (`same_json`), or as text when either does
+    not parse."""
     (a_ok, a_value), (b_ok, b_value) = _json(a), _json(b)
-    return a_value == b_value if a_ok and b_ok else a == b
+    return same_json(a_value, b_value) if a_ok and b_ok else a == b
 
 
 def same_value(a: Body, b: Body) -> bool:

@@ -504,11 +504,13 @@ gets the operation through a command that uses it (`/cursor_model`, `/model`).
 ### cursor's own config, `/cursor_model`
 `tau._builtin` (`place_config`, `cursor_model`, `Tau.pre_sample`) · D39 §3 · new · proposed
 
-The nearest `Config` on a cursor's reference walk that is not unset. Before each sample a hook of
-the built-in `tau` extension (order -200, ahead of every guard) puts it on the cursor's line:
-nothing if the nearest `Config` of the walk of `at` already equals it, else the cursor moves to an
-equal `Config` child of its node, else appends one there. The config replaces the line's whole;
-nothing is merged. A hook that has already answered the sample with a draft gets no config.
+The settings of the `Config` nodes on a cursor's reference walk, merged from its nearest unset
+node down. Before each sample a hook of the built-in `tau` extension (order -200, ahead of every
+guard) puts them on the cursor's line: nothing if adding a node that holds them would leave the
+settings in force at `at` as they are (compared kind by kind: `1` is not `true`), else the cursor
+moves to an equal `Config` child of its node, else appends one there. The node holds only the
+cursor's settings, so the rest of the line's settings still apply. A hook that has already answered the sample
+with a draft gets no config.
 `/cursor_model MODEL` sets it: a value node `Config` under the cursor's reference (under an unset
 `Config` under the node the cursor was opened at, if it has none), and the reference moves there;
 the same model again writes nothing. `/model` follows the same steps for the line.

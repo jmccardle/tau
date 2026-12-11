@@ -341,3 +341,52 @@ async def test_the_configs_this_writes_are_canonical_text(tmp_path: Path) -> Non
     data = [n.body.config.data for n in h.nodes()[3:] if isinstance(n.body, Body.Config)]
     assert data == ['{"model":"cheap"}']
     await h.close()
+
+
+def after(h: Harness, cursor: int, node: int) -> list[str | None]:
+    """The data of the `Config` nodes on the cursor's line below `node`."""
+    walk = h.session.tree.walk(h.session.cursor(cursor).at)
+    below = walk[[n.id for n in walk].index(node) + 1 :]
+    return [n.body.config.data for n in below if isinstance(n.body, Body.Config)]
+
+
+@scenario
+async def test_a_setting_of_another_kind_than_the_lines_is_placed(tmp_path: Path) -> None:
+    """`true` is not `1`: a cursor whose own settings say `flag: 1` where its line says `flag:
+    true` is not on settings the line already has, so a `Config` holding them is placed."""
+    h = await start(tmp_path)
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+
+    def config(text: str | None, under: int) -> int:
+        return h.session.append(under, Body.Config(Config(text)), by, 0)
+
+    line = config('{"extensions":{"x":{"flag":true}}}', at)
+    unset = config(None, at)
+    own = config('{"extensions":{"x":{"flag":1}}}', unset)
+    other = await h.client.open(line)
+    await h.client.set_reference(other, own)
+    await ask(h, "go", other)
+    assert after(h, other, line) == ['{"extensions":{"x":{"flag":1}}}']
+    await h.close()
+
+
+@scenario
+async def test_a_setting_equal_to_the_lines_in_another_key_order_is_not_placed(
+    tmp_path: Path,
+) -> None:
+    h = await start(tmp_path)
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+
+    def config(text: str | None, under: int) -> int:
+        return h.session.append(under, Body.Config(Config(text)), by, 0)
+
+    line = config('{"extensions":{"x":{"a":1.0,"b":[1,true]}}}', at)
+    unset = config(None, at)
+    own = config('{"extensions":{"x":{"b":[1,true],"a":1.0}}}', unset)
+    other = await h.client.open(line)
+    await h.client.set_reference(other, own)
+    await ask(h, "go", other)
+    assert after(h, other, line) == [], "nothing placed: the line says it already"
+    await h.close()

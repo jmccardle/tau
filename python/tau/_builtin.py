@@ -10,8 +10,10 @@ mapping, which the type language has no hint for, so it is not listed: `Commands
 
 A `Config` is a value node (`tau._value_nodes`): `/model` and the hook write nothing where the
 line already has that config, and stand on an equal `Config` child of the cursor's node if it has
-one. A cursor's config is the nearest `Config` on its reference walk that is not unset; the
-whole config replaces the line's, with no merging of settings.
+one. A cursor's settings are the `Config` nodes of its reference walk merged from its nearest
+unset one down (D39 section 3). The node placed on its line holds only those settings, and is
+placed only when it would change what is in force there, compared kind by kind (`1` is not
+`true`).
 """
 
 from collections.abc import Mapping
@@ -23,7 +25,7 @@ from tau._core import Body, Config
 from tau._handles import Cursor, Subject
 from tau._options import fold_config, fold_nodes
 from tau._sessions import read_name, rename_session
-from tau._value_nodes import canonical_config, stand_on_value, value_child
+from tau._value_nodes import canonical_config, same_json, stand_on_value, value_child
 from tau._values import Model
 
 NAME = "tau"
@@ -48,7 +50,7 @@ def place_config(cursor: Cursor) -> None:
     body = canonical_config(own.model, own.extensions)
     line = fold_nodes(cursor.walk())
     after = fold_config(line, body.config)
-    if (after.model, after.extensions) != (line.model, line.extensions):
+    if after.model != line.model or not same_json(after.extensions, line.extensions):
         stand_on_value(cursor, body)
 
 
