@@ -1504,6 +1504,11 @@ answered is sent to the cursor that started it as a message, `[job:0:1] bash fin
 text. A model in the middle of other work reads it after its current tools; one that had finished
 its turn wakes and answers.
 
+The job's cursor stands beside the reply that asked for it: its line is the conversation up to the
+message that prompted the call, then the job. So a cursor you put on the job's line, and ask
+something, is answered by the model of the session, and sees what led to the job; a script that
+runs as a job and reads `walk()` sees it too. (Proposed, D36 section 3, pending review.)
+
 Four more tools come with it:
 
 - `jobs` lists the jobs that have not finished, and what each runs.

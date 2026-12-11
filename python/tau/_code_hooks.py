@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from tau._core import Body, Config, Node
-from tau._parents import nearest
+from tau._parents import JOB, nearest
 from tau._recall import kind_of, seen
 from tau._value_nodes import value_child
 
@@ -120,11 +120,12 @@ def extend(handle: "TreeHandle", cursor: int, body: Body, *, value: bool) -> int
 
 def new_messages(walk: Sequence[Node]) -> list[dict[str, object]]:
     """The input at the end of `walk` no reply has answered yet, oldest first, each as a
-    script's `walk()` gives a node."""
+    script's `walk()` gives a node. A `job` node ends it too: what is above it is the conversation
+    that led to the job, sent to nobody."""
     found: list[dict[str, object]] = []
     for node in reversed(walk):
         kind = kind_of(node.body)
-        if kind in {"assistant", "results"}:
+        if kind in {"assistant", "results"} or nearest([node], JOB) is not None:
             break
         if kind == "user":
             found.append(seen(node))

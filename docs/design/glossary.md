@@ -1592,7 +1592,8 @@ variable `parent` (`None` where no label names one). It may be closed. Not a nod
 D36 §3, D39 §4 (proposed) · new
 
 A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked) and
-`label`; it hangs under the session's prefix, `derived_from` the batch that asked. It is the job's
+`label`; it hangs under the parent of the reply that made the call, beside that reply (D36 §3,
+proposed), `derived_from` the batch that asked. It is the job's
 definition: the job's cursor is opened on it and refers to an unset `Config` hung under it, off
 the job's line (proposed, D39 §1 and §4: the definition names no config, the line stays
 configured), and `Jobs` reads it from the reference walk of the cursor that carries the label;

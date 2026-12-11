@@ -53,10 +53,23 @@ and the node is in the tree, so a reload joins them again with no state in the e
 
 `Jobs.pre_tool` (order 100, after the guards) reads `background`. For `true`:
 
-1. it appends a **`job`** node (`Custom`) under the session's prefix (under a `Config` naming the
-   caller's model, appended there first, when no model is in force at the prefix's end: D39 §4),
-   holding the tool, the
-   arguments, the cursor that asked, and a label; `derived_from` is the batch's node;
+1. it appends a **`job`** node (`Custom`) holding the tool, the arguments, the cursor that asked,
+   and a label, under the **parent of the reply that made the call**, beside that reply
+   (proposed 2026-12-11, John, pending his review of this text: the job hangs where the
+   conversation caused it, not under the session's prefix). Not under the reply itself: its calls
+   have no results yet, and a line with an unanswered call cannot be sampled. So the tree reads
+   `prompting message -> calling reply -> results ...` and beside it `prompting message -> job ->
+   the job's line`. `derived_from` is the batch's node. A job started by a job, by a bot's hook
+   (the hook's drafted `code` call is the reply), or by a cursor that was moved hangs under the
+   parent of the reply that started it, wherever that is. What follows from the place: the job's
+   line inherits the model and options in force there by the ordinary walk (so a session that
+   started with no model and had `/model` run is no special case), a cursor put on the job's
+   line is sent the conversation that led to the job, and a script of the job that reads
+   `walk()` sees that conversation, then the `job` node and the message that made the job step.
+   `receive()` and a bot's hook read only what is sent after the `job` node. The state a job's
+   script starts with is the starter's: what the batch's own earlier calls left, then what the
+   line carried (`tau._code_state`: the history of the node a node was derived from is read right
+   after that node, so the starter wins over an older state on the line);
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
    reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
    §1 and §4: the job's definition names no config, and its line stays configured), and sends it

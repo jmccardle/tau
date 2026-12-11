@@ -28,8 +28,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
-from tau._core import Body, Tree
-from tau._recall import CODE_STATE, lineage
+from tau._core import Body, Node, Tree
+from tau._recall import CODE_STATE
 
 NAMESPACE = "code"
 """A script's `__name__`: the `__module__` of what it defines."""
@@ -159,10 +159,28 @@ class State:
         )
 
 
+def _history(tree: Tree, at: int, seen: set[int] | None = None) -> list[Node]:
+    """The walk of `at`, nearest first, with the history of the node a node was made from
+    (`derived_from`, `copied_from`) right after that node: what a job's starter left is read
+    before what its line carried, since the line is the starter's own history above the job."""
+    seen = set() if seen is None else seen
+    found: list[Node] = []
+    for node in reversed(tree.walk(at)):
+        if node.id in seen:
+            break  # so is everything above it
+        seen.add(node.id)
+        found.append(node)
+        for origin in (node.derived_from, node.copied_from):
+            if origin is not None:
+                found.extend(_history(tree, origin, seen))
+    return found
+
+
 def latest(tree: Tree, at: int) -> State | None:
     """The state the nearest `code` call in the history of `at` left; `None` if there is none.
-    `ValueError` if that node is malformed."""
-    for node in lineage(tree, at):
+    The history is the walk of `at` and the walks its nodes were made from, each right after the
+    node it was made from. `ValueError` if that node is malformed."""
+    for node in _history(tree, at):
         for child in reversed(tree.children(node.id)):
             state = State.of(tree.node(child).body)
             if state is not None:

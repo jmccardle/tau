@@ -165,12 +165,11 @@ each time the cursor generates, no more. The reply is written under that node.
   program from the reference walk of the cursor that carries the label. Where that cursor stands
   means nothing to `Jobs`: a watcher that is moved goes on working.
 - **A job's line stays configured.** `Jobs` puts no unset node on it, so the user's cursor there
-  is answered by the session's model. Where no model is in force at the end of the prefix (the
-  session started with none and `/model` wrote its `Config` after the `System` node, on the
-  caller's line), `Jobs` first appends a `Config` naming the caller's model under the prefix's
-  end, as `Agents` does, and hangs the `job` node under it. The job's own definition still starts
-  at its unset `Config`, off the line. Where the caller has no model either, nothing is written:
-  the job runs, and a sample there fails as unconfigured.
+  is answered by the session's model. That follows from where the `job` node hangs (D36 §3,
+  proposed 2026-12-11): under the parent of the reply that made the call, beside it, so the
+  job's line is the conversation up to the prompting message, and the model and options in force
+  there are the job's, by the ordinary walk, whether or not the session started with a model. The
+  job's own definition starts at its unset `Config`, hung under the `job` node, off the line.
 - **A script's hooks are on the reference walk**: the `code_hooks` node is appended under the
   cursor's reference. A cursor on a bot's line no longer runs the bot's hook, and a bot that is
   moved keeps it.

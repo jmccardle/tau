@@ -6,8 +6,9 @@ the call runs on a cursor of its own.
 
 A job is a **programmed cursor**: a cursor whose samples this extension answers (`pre_sample`),
 so no model is ever asked. Its program is one step long: make the call, and report. The cursor
-is opened on a `job` node (a `Custom` node hung under the session's prefix, holding the tool, its
-arguments and the cursor that asked), labelled `job:P:N` as a sub-agent is labelled `agent:P:N`,
+is opened on a `job` node (a `Custom` node hung under the parent of the reply that made the
+call, beside that reply, so its line carries the conversation that led to it; it holds the tool,
+its arguments and the cursor that asked), labelled `job:P:N` as a sub-agent is labelled `agent:P:N`,
 given as its **reference** (D39, proposed) an unset `Config` hung under the `job` node, beside
 the job's line (so its definition names no config, and its line stays configured), and sent one
 message. **The label is
@@ -50,7 +51,6 @@ from dataclasses import dataclass
 from typing import Annotated, cast
 
 from tau._code_hooks import HOOK_CALL, extend, first_place, groups_on, hook_names
-from tau._config import configured, model_config
 from tau._core import (
     Author,
     Body,
@@ -66,7 +66,6 @@ from tau._core import (
     Tree,
 )
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
-from tau._lines import prefix_length
 from tau._parents import JOB, name, nodes_of, parent, reply_to, signed
 from tau._protocols import CallDraft
 from tau._tools import ToolError
@@ -298,25 +297,22 @@ class Jobs:
         return None
 
     def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
-        """A new job for the call: its node under the prefix (made from the batch's node, so a
-        script it runs starts with that branch's variables; a `Config` naming the caller's model is
-        written first where none is in force at the prefix's end, as `Agents` does, so the job's
-        line stays configured, and none where the caller has no model either), a cursor on it
-        labelled `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its
-        definition starts there, off its line), and the message that makes it step. Returns the
-        label and the cursor."""
-        walk = node.walk()
-        prefix = walk[prefix_length(walk) - 1].id
-        wanted = configured(node.model)
-        if wanted is not None and wanted != configured(lambda: node.model(at=prefix)):
-            prefix = node.append(prefix, Body.Config(model_config(wanted)))
+        """A new job for the call: its node under the parent of the reply that made the call
+        (D36 section 3: where the conversation caused it, beside that reply; made from the batch's
+        node, so a script it runs starts with that branch's variables), a cursor on it labelled
+        `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its definition
+        starts there, off its line), and the message that makes it step. Returns the label and
+        the cursor."""
+        under = node.node.parent
+        if under is None:
+            raise ValueError(f"node {node.id}, the reply of a call, has no parent")
         to = reply_to(node)
         number = 1
         while self._labelled(node, f"{PREFIX}{to}:{number}"):
             number += 1
         label = f"{PREFIX}{to}:{number}"
         job = Job(tool, args_raw, to, label)
-        at = node.append(prefix, job.body(), derived_from=node.id)
+        at = node.append(under, job.body(), derived_from=node.id)
         definition = first_place(node, at)
         cursor = node.open(at)
         node.set_label(label, cursor)
