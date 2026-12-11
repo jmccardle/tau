@@ -392,7 +392,7 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
     lines = result.out.splitlines()
     assert lines[:42] == [
         "tau           always     built-in",
-        f"{pad}commands: /model; tools: none",
+        f"{pad}commands: /model, /cursor_model; tools: none",
         "session_name  always     built-in (added by the startup)",
         f"{pad}commands: /name; tools: none",
         "agents        on         built-in",

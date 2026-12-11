@@ -54,8 +54,9 @@ def place_config(cursor: Cursor) -> None:
 
 
 async def model(cursor: Cursor, model: Model) -> None:
-    """Switch this branch to a configured model; nothing is written where the branch is on it
-    already."""
+    """Switch this branch to a configured model.
+
+    Nothing is written where the branch is on it already."""
     cursor.resolved_model(model)
     wanted = wanted_body(model)
     line = _nearest(cursor.walk())

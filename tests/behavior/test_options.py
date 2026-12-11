@@ -143,7 +143,7 @@ async def test_the_config_form_names_only_the_extensions_that_have_options(tmp_p
     with pytest.raises(ValueError, match="configure"):
         await h.run("config", {"extension": "tuner"})
     plain = await Harness.create(tmp_path / "plain")
-    assert [c.name for c in await plain.client.commands()] == ["model"]
+    assert [c.name for c in await plain.client.commands()] == ["model", "cursor_model"]
 
 
 @scenario

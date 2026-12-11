@@ -93,7 +93,7 @@ async def test_the_client_is_told_each_command_and_its_schema(tmp_path: Path) ->
     h = await Harness.create(tmp_path, extensions=[Words(), Navigation()])
     infos = await h.client.commands()
     by_name = {c.name: c for c in infos}
-    assert list(by_name) == ["model", "word_count", "branch_from", "hand_off"]
+    assert list(by_name) == ["model", "cursor_model", "word_count", "branch_from", "hand_off"]
     assert by_name["word_count"].description == "Count the words in a file."
     assert by_name["word_count"].schema["properties"] == {
         "path": {"type": "string", "format": "path"}
