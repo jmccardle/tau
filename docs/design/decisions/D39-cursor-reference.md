@@ -50,8 +50,10 @@ and never the reference.
   messages mean nothing; its `Custom` and `Config` nodes are the content.
 - It composes by appending. An extension that wants to add to a cursor's definition appends a
   node under the cursor's reference and points the reference at the new node. For a cursor with
-  none, it first appends an unset `Config` (section 2) under the node where the cursor stands, so
-  the new definition names no config of its own and the tree shows where it began. Later nodes are
+  none, it first appends an unset `Config` (section 2) at the cursor's place of creation, so the
+  new definition names no config of its own and the tree shows where it began. That place is
+  where its creator stood: the cursor of the client, tool or agent that opened it. Where there
+  is no such cursor, it is the root. Later nodes are
   read first, as a later `Config` is. What a cursor was, and when it changed, stays in the tree.
 - `open(at)` gives the new cursor no reference: it copies no one's. `reopen` carries the closed cursor's reference, as it carries its labels. Forking to a
   new session copies a walk and no reference.
@@ -75,13 +77,34 @@ is unchanged: it finds a node, and that node may say "none".
 
 ### 3. Which config a sample uses
 
-1. the nearest `Config` on the cursor's reference walk, if it is not unset;
-2. else the nearest `Config` on the walk of `at`, if it is not unset;
-3. else the sample fails, naming the unset node.
+Proposed 2026-12-11 (John), pending his review of this text. Core's rule does not change: a
+sample uses the nearest `Config` on the walk of `at`, and fails, naming the node, if that is
+unset. A cursor's own config is put on its line before it samples:
 
-A reply records the config that wrote it, since its walk may no longer say. A config from the
-reference walk replaces the whole config, each extension's section included, as a `Config` node
-does today. Changing one setting and keeping the rest is layering, and is not decided here.
+1. The cursor's config is the nearest `Config` on its reference walk, if there is one and it is
+   not unset. A cursor without one samples as it does today.
+2. If that config equals the nearest `Config` on the walk of `at`, nothing is written.
+3. Else, if the node where the cursor stands has a `Config` child equal to it, the cursor moves
+   to that child.
+4. Else a `Config` node holding it is appended where the cursor stands.
+
+The reply is then written under that node. So a cursor's override is `/model` asked each time it
+generates, and no more than that.
+
+- **The tree says who wrote what, as it does today.** Usage, price, the context-window check and
+  the model a client shows read the nearest `Config` on a reply's walk. A reply records nothing
+  new.
+- **No point of the tree gets two equal `Config` children.** A cursor that generates again from
+  one node, or two cursors with one override, share the node; their replies are siblings under
+  it. Equal means the whole config, each extension's section included.
+- The config stays on the line. A cursor without an override that goes on from there uses it,
+  and the node shows which config was acting. Two cursors that act at once from one node make
+  two children.
+- A line below an unset node is configured from the first reply an overriding cursor writes
+  there.
+- Before a cursor's first sample at a place, a client shows the line's config, not the cursor's.
+- An override replaces the whole config. Changing one setting and keeping the rest is layering,
+  and is not decided here.
 
 - **`/model` does what it does today**: it writes a `Config` node on the line, for every cursor on
   that line.
@@ -156,7 +179,7 @@ and none is the default everywhere, not a special case for old sessions.)
 ## What it costs
 
 - "Every node has a config" becomes "a sample needs one". Each reader of the nearest config
-  handles none: sampling, usage and price, the context-window check, the model a client shows.
+  handles an unset one: sampling, the context-window check, the model a client shows.
 - Every built-in that opens a cursor (compaction's summarizer, `Agents`, `Jobs`) is checked for a
   line below an unset node.
 - The cursor view and the protocol gain the reference, and a call to set it.
