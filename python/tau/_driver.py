@@ -531,8 +531,8 @@ class Driver:
         try:
             while self._failure is None:
                 for cursor in () if self._life.held else self.session.cursors():
-                    if cursor in self._out:
-                        continue
+                    if cursor in self._out or cursor not in self.session.cursors():
+                        continue  # out, or closed by an effect this pass started (an eager loop)
                     if not self.session.cursor(cursor).busy:
                         self._questions.rested(cursor)
                         continue
