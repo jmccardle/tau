@@ -21,12 +21,13 @@ bodies are:
 | `User` | text a person (or an extension) sent |
 | `Assistant` | the model's reply: `parts` (`Text`, `Thinking`, `Call`) and why it `stop`ped |
 | `Results` | the outcomes of one **batch** (the tool calls one reply asked for), in call order |
-| `Config` | a settings snapshot: which model, and extension options |
+| `Config` | settings: which model, and extension options; or none, which is **unset** |
 | `Custom` | a node an extension wrote for its own use; the model never sees it |
 
 The `by` of a node says who wrote it: `Frontend` (a client, by its id), `Provider` (the model),
-`Tools`, `Core`, or `Extension` (by name). Every session starts with a `Config` root and a
-`System` node under it.
+`Tools`, `Core`, or `Extension` (by name). Every session starts with a `Config` root that is
+**unset** (it holds no settings), then a `Config` with the settings the session was given, if
+any, and a `System` node under that.
 
 ```python
 from tau import Author, Body, Part, Session, Stop, model_config
@@ -48,7 +49,7 @@ instead, as the rest of the guides do. It is used here to show the data.
 ## Walks and what the model sees
 
 The **walk** to a node is the path from the root down to it. The model sees exactly one thing:
-the walk to the cursor's node, with the settings of the nearest `Config` on it. Nothing else
+the walk to the cursor's node, with the settings of the `Config` nodes on it. Nothing else
 reaches the model, so a session replays and exports the same every time.
 
 Nodes that no cursor's walk passes through are **side nodes**: an extension's notes, a failed
@@ -87,14 +88,14 @@ print(session.cursor(second).next)  # what the machine does next there
 ```
 
 ```text expect
-[0, 1, 2, 3]
-[2, 4]
-1
+[0, 1, 2, 3, 4]
+[3, 5]
+2
 Next.Sample
 ```
 
-The walk is nodes 0 to 3; the system prompt (1) has children 2 and 4; the branches split at
-node 1; and the new cursor's next is a sample, because the model owes a reply.
+The walk is nodes 0 to 4; the system prompt (2) has children 3 and 5; the branches split at
+node 2; and the new cursor's next is a sample, because the model owes a reply.
 
 Every branch is still in the tree, and you can go back to any of them.
 
@@ -185,12 +186,12 @@ asyncio.run(main())
 ```
 
 ```text expect
-pre_step    at node 1
+pre_step    at node 2
 pre_input   What is 2 + 2?
 pre_sample
-post_reply   node 3
+post_reply   node 4
 post_step    Done
-branch: [0, 1, 2, 3]
+branch: [0, 1, 2, 3, 4]
 ```
 
 [Writing an extension](extensions.md) covers hooks in full.

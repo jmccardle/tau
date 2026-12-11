@@ -695,9 +695,9 @@ async def main():
     await client.send(cursor, "  shout hello  ")
     await driver.rest(cursor)
     walk = session.tree.walk(session.cursor(cursor).at)
-    assert walk[2].body == Body.User("shout hello")  # tidy stripped the input
+    assert walk[3].body == Body.User("shout hello")  # tidy stripped the input
     assert provider.offered == [["shout"], ["shout"]]  # and offered only shout
-    results = walk[4].body
+    results = walk[5].body
     assert isinstance(results, Body.Results)
     assert results.outcomes[0][1] == Outcome.Ok("HELLO")  # shouter ran the tool
 

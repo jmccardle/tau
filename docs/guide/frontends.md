@@ -174,9 +174,9 @@ asyncio.run(main())
 ```
 
 ```text expect
-[node 2: User by Frontend]
+[node 3: User by Frontend]
 mock: What is 2 + 2?
-[node 3: Assistant by Provider]
+[node 4: Assistant by Provider]
 ```
 
 An event stream can end three ways, and a frontend has one rule for all: catch
