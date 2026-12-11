@@ -1468,7 +1468,7 @@ class Trusted
     root: Path
     system_md: bytes | None
 class Unconfigured(ConfigError)
-    def __init__(self, node: int) -> None
+    def __init__(self, node: int, *, cleared: bool = False) -> None
 class UntrustedProject(TrustError)
     def __init__(self, root: Path, message: str, layer: LayerText | None) -> None
 @dataclass(frozen=True)

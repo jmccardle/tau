@@ -1,6 +1,6 @@
 """The built-in extensions: `tau` (D16 section 2) and `session_name` (D18 section 3).
 
-`tau` is `/model`, `/cursor_model` (`/cursor_model none` removes the cursor's own settings) and
+`tau` is `/model`, `/cursor_model` (`/cursor_model none` clears the cursor's own model) and
 `/config`'s function, and the `pre_sample` hook that puts a cursor's own config on its line
 (D39 section 3).
 
@@ -24,13 +24,14 @@ from typing import ClassVar
 
 from tau._code_hooks import definition_end
 from tau._config import model_config
-from tau._core import Body, Config
+from tau._core import Body
 from tau._handles import Cursor, Subject
 from tau._options import fold_config, fold_nodes
 from tau._parents import values_of
 from tau._sessions import read_name, rename_session
 from tau._value_nodes import (
     canonical_config,
+    cleared_model,
     same_json,
     stand_on_value,
     value_child,
@@ -74,19 +75,19 @@ async def model(cursor: Cursor, model: Model) -> None:
 
 async def cursor_model(cursor: Cursor, model: Model | None) -> None:
     """Switch this cursor alone to a configured model, wherever it goes: its next sample puts the
-    model on the line it stands on. With none (`/cursor_model none`, or no model) it removes the
-    cursor's own settings instead: it follows its line again.
+    model on the line it stands on. With none (`/cursor_model none`, or no model) it clears the
+    cursor's own model instead: it follows its line's model again, and keeps its other settings.
 
     Nothing is written where its settings already say so."""
-    reference = cursor.cursor(cursor.id).reference
-    own = fold_nodes(values_of(cursor, cursor.id))
+    own = fold_nodes(values_of(cursor, cursor.id)).model
     if model is None:
-        if reference is not None and (own.model is not None or own.extensions):
-            unset = value_child(cursor, reference, Body.Config(Config(None)))
-            cursor.set_reference(cursor.id, unset)
+        if own is not None:  # so it has a configuration branch, and its reference ends it
+            reference = cursor.cursor(cursor.id).reference
+            assert reference is not None
+            cursor.set_reference(cursor.id, value_child(cursor, reference, cleared_model()))
         return
     cursor.resolved_model(model)
-    if own.model == model:
+    if own == model:
         return  # its settings say this already
     under = definition_end(cursor, cursor.id)  # a branch starts with an unset Config if needed
     cursor.set_reference(cursor.id, value_child(cursor, under, canonical_config(model, {})))

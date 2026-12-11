@@ -1,5 +1,6 @@
 """A cursor's own config (D39 section 3): `/cursor_model` sets it on the cursor's reference, and
-the cursor places it on its line before it samples. `/model` follows the same steps: nothing is
+the cursor places it on its line before it samples. `/cursor_model none` clears its model alone,
+so its hooks and other settings stay. `/model` follows the same steps: nothing is
 written where the line already has the config, and an equal `Config` child is stood on."""
 
 import json
@@ -8,8 +9,20 @@ from pathlib import Path
 import pytest
 from fakes import FAKE_MODEL, FAKE_PROVIDER, FakeProvider
 from harness import Harness, say, scenario
+from test_hook_state import reference_walk, told
+from test_jobs_edges import script
 
-from tau import Author, Body, Config, Cursor, Ending, ModelCatalog, StepLimit, read_models
+from tau import (
+    Author,
+    Body,
+    CodeMode,
+    Config,
+    Cursor,
+    Ending,
+    ModelCatalog,
+    StepLimit,
+    read_models,
+)
 
 CHEAP = "cheap"
 OTHER = "other"
@@ -435,4 +448,101 @@ async def test_cursor_model_none_on_a_cursor_with_no_reference_writes_nothing(
     await command(h, "cursor_model", None)
     assert len(h.nodes()) == nodes
     assert h.session.cursor(h.cursor).reference is None
+    await h.close()
+
+
+# /cursor_model none clears the model alone
+
+ASKS_OR_PONGS = """
+def ponger(messages):
+    if messages[-1]["text"] == "ping":
+        return "pong"
+
+pre_sample(ponger)
+"""
+
+
+@scenario
+async def test_cursor_model_none_keeps_the_cursors_hook_and_clears_only_its_model(
+    tmp_path: Path,
+) -> None:
+    h = await Harness.create(
+        tmp_path,
+        catalog=three_models(),
+        provider=FakeProvider(
+            [script(ASKS_OR_PONGS), say("installed"), say("cheap says"), say("fake says")]
+        ),
+        extensions=[CodeMode()],
+    )
+    await h.send("install")
+    await h.settle()
+    installed = h.session.cursor(h.cursor).at
+    await h.run("cursor_model", {"model": CHEAP})
+    await h.settle()
+    assert await told(h, "ask", h.cursor) == ("model", "cheap says")
+    await h.run("cursor_model", {"model": None})
+    await h.go_to(installed)  # off the line its override was placed on
+    await h.settle()
+    end = reference_walk(h, h.cursor)[-1].body
+    assert isinstance(end, Body.Config)
+    assert end.config.data == '{"model":null}', "the model alone is cleared, as a value"
+    assert await told(h, "ping", h.cursor) == ("hook", "pong"), "the hook is kept"
+    assert await told(h, "ask", h.cursor) == ("model", "fake says")
+    assert [r.model.model for r in h.provider.requests] == [
+        FAKE_MODEL,
+        FAKE_MODEL,
+        CHEAP,
+        FAKE_MODEL,
+    ]
+    nodes = len(h.session.tree)
+    await h.run("cursor_model", {"model": None})
+    await h.settle()
+    assert len(h.session.tree) == nodes, "cleared already: nothing is written"
+    await h.close()
+
+
+@scenario
+async def test_cursor_model_none_keeps_the_cursors_other_settings(tmp_path: Path) -> None:
+    """The cursor's own settings name a model and an option; after `/cursor_model none` its
+    settings are the option alone, placed on its line before it samples. (A line its model was
+    placed on keeps that model, as any line keeps its `Config`: the cursor is moved off it.)"""
+    h = await Harness.create(
+        tmp_path, catalog=three_models(), provider=FakeProvider([say("one"), say("two")])
+    )
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    unset = h.session.append(at, Body.Config(Config(None)), by, 0)
+    own = '{"extensions":{"x":{"flag":true}},"model":"cheap"}'
+    mine = h.session.append(unset, Body.Config(Config(own)), by, 0)
+    await h.client.set_reference(h.cursor, mine)
+    await h.send("go")
+    await h.settle()
+    await h.run("cursor_model", {"model": None})
+    await h.go_to(at)  # off the line its settings were placed on
+    await h.settle()
+    await h.send("again")
+    await h.settle()
+    assert [r.model.model for r in h.provider.requests] == [CHEAP, FAKE_MODEL]
+    walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
+    placed = [n.body.config.data for n in walk if isinstance(n.body, Body.Config)]
+    assert placed[-1] == '{"extensions":{"x":{"flag":true}}}', "the option alone is placed"
+    await h.close()
+
+
+@scenario
+async def test_a_config_that_clears_the_model_on_a_line_fails_a_sample_naming_it(
+    tmp_path: Path,
+) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("never")]))
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    cleared = h.session.append(at, Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.send("go")
+    await h.settle()
+    assert (await h.view()).ending == Ending.Failed(
+        f"no model is configured: the Config at node {cleared} clears the model; /model sets one "
+        "(`--model NAME` or the `default_model` setting starts with one)"
+    )
+    assert h.provider.requests == []
     await h.close()

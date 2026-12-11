@@ -45,7 +45,7 @@ Settings = tuple[str | None, Mapping[str, Mapping[str, object]]]
 
 def folded(walk: list[Node]) -> Settings:
     """The settings the `Config` nodes of `walk` add up to, each a delta over the ones before; an
-    unset `Config` (D39) drops those before it."""
+    unset `Config` (D39) drops those before it, and `{"model": null}` drops the model."""
     model: str | None = None
     extensions: dict[str, dict[str, object]] = {}
     for node in walk:
@@ -53,7 +53,7 @@ def folded(walk: list[Node]) -> Settings:
             model, extensions = None, {}
         elif isinstance(node.body, Body.Config):
             fields = config_fields(node.body.config)
-            model = fields.model if fields.model is not None else model
+            model = None if fields.clears_model else fields.model or model
             for name, options in fields.extensions.items():
                 extensions[name] = {**extensions.get(name, {}), **options}
     return model, extensions

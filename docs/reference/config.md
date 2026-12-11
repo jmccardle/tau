@@ -426,12 +426,13 @@ class Unconfigured(ConfigError)
 ```
 
 No model is configured at a node: the nearest unset `Config` on its walk (`node`, D39) has
-no `Config` below it that names one. A sample there fails with it; `/model` sets one.
+no `Config` below it that names one, or (`cleared`) the `Config` at `node` clears the model
+and none below it names one. A sample there fails with it; `/model` sets one.
 
 ### Unconfigured.__init__
 
 ```python
-def __init__(self, node: int) -> None
+def __init__(self, node: int, *, cleared: bool = False) -> None
 ```
 
 ## UntrustedProject

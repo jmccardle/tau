@@ -350,9 +350,9 @@ def __init__(self) -> None
 async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
 ```
 
-Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its reference
-walk): new input with a `code` call of them, and what that call answered with a reply of
-that text.
+Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its configuration
+branch): new input with a `code` call of them, and what that call answered with a reply
+of that text.
 
 ### CodeMode.store
 

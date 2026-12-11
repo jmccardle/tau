@@ -34,6 +34,12 @@ def canonical_config(
     return Body.Config(Config(json.dumps(fields, sort_keys=True, separators=(",", ":"))))
 
 
+def cleared_model() -> Body.Config:
+    """The `Config` body that clears the model (`tau._config.config_fields`) and sets nothing
+    else, as canonical text: `{"model":null}`."""
+    return Body.Config(Config(json.dumps({"model": None}, separators=(",", ":"))))
+
+
 def _json(text: str) -> tuple[bool, object]:
     try:
         return True, json.loads(text)

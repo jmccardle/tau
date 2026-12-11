@@ -63,13 +63,17 @@ class Options:
 
 def model_on(walk: list[Node], skip: Author | None = None) -> str | None:
     """The model the walk's `Config` nodes set last, ignoring those authored by `skip`; `None`
-    if none does below the nearest unset one (D39)."""
+    if none does below the nearest unset one, or below the nearest one that clears the model
+    (D39)."""
     for n in reversed(walk):
         if not isinstance(n.body, Body.Config) or n.by == skip:
             continue
         if n.body.config.data is None:
             return None
-        model = json.loads(n.body.config.data).get("model")
+        data = cast("dict[str, object]", json.loads(n.body.config.data))
+        if "model" in data and data["model"] is None:
+            return None  # this Config clears the model
+        model = data.get("model")
         if model:
             return cast("str", model)
     return None

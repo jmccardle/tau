@@ -4,7 +4,8 @@ An extension names its options type in its `options` attribute. Each field is a 
 `tau._values` with a plain default (a field with none must be configured). What a field
 holds at a node is the last one set: the layers' `extensions.<name>` (`ModelCatalog`), then the
 `Config` nodes on the node's walk, root to node, each setting only the fields it names; an unset
-`Config` (D39) sets nothing and starts the fold again, so only those below it count. A
+`Config` (D39) sets nothing and starts the fold again, so only those below it count, and
+`{"model": null}` clears the model alone. A
 `list[T]` field's default is a tuple, since a dataclass refuses a list default; the options
 hold a list either way. A
 named type that is looked up in the session (`CursorId`, `LabelName`, `NodeId`) is refused in
@@ -41,28 +42,36 @@ if TYPE_CHECKING:  # _config_layers checks options, so it imports us
 class Fold:
     """What the `Config` nodes on one node's walk set, folded: the last `model` named, and per
     extension the options set (each option's last value), since `unset`, the nearest unset
-    `Config` on the walk (`None`: there is none)."""
+    `Config` on the walk (`None`: there is none). `cleared` is the `Config` that cleared the model
+    (`{"model": null}`) where no later one names one, else `None`."""
 
     model: str | None = None
     extensions: Mapping[str, Mapping[str, object]] = field(default_factory=lambda: {})
     unset: int | None = None
+    cleared: int | None = None
 
 
 def fold_config(base: Fold, config: Config, node: int | None = None) -> Fold:
     """`base` with a `Config` (the node `node`) added below it: an unset one starts the fold again
-    (`unset` says where); any other sets its `model` and, option by option, its extensions'
-    options. `ConfigError` for a `config` that is malformed."""
+    (`unset` says where); any other sets its `model`, or clears it (`"model": null`), and, option
+    by option, its extensions' options. `ConfigError` for a `config` that is malformed."""
     if config.data is None:
         return Fold(unset=node)
     set_here = config_fields(config)
     over = set_here.extensions
+    model, cleared = base.model, base.cleared
+    if set_here.clears_model:
+        model, cleared = None, node
+    elif set_here.model is not None:
+        model, cleared = set_here.model, None
     return Fold(
-        base.model if set_here.model is None else set_here.model,
+        model,
         {
             **base.extensions,
             **{k: {**base.extensions.get(k, {}), **v} for k, v in over.items()},
         },
         base.unset,
+        cleared,
     )
 
 
@@ -242,12 +251,15 @@ class ExtensionOptions:
     def model(self, node: int) -> str:
         """The qualified name of the last model a `Config` on `node`'s walk names (below its
         nearest unset one): the model the next sample from there uses. `Unconfigured` naming the
+        `Config` that cleared the model if one did and none below it names one, else naming the
         unset `Config` if none below it names one; `ConfigError` if none names one on a walk
         without an unset `Config` (a session from before D39), or a `Config` on the walk is
         malformed."""
         fold = self._fold(node)
         if fold.model is not None:
             return fold.model
+        if fold.cleared is not None:
+            raise Unconfigured(fold.cleared, cleared=True)
         if fold.unset is not None:
             raise Unconfigured(fold.unset)
         raise ConfigError("config is missing 'model'")

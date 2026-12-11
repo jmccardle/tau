@@ -259,17 +259,19 @@ def _create(
 def _recorded_model(session: Session, node: int) -> str | None:
     """The model in force at `node`: the one the latest `Config` on its walk that names a model
     set (a `Config` that only sets an extension's options names none), or `None` if an unset
-    `Config` comes first (D39: none is configured there). `ConfigError` if the walk has neither
-    (a session from before D13)."""
+    `Config`, or one that clears the model, comes first (D39: none is configured there).
+    `ConfigError` if the walk has neither (a session from before D13)."""
     current: int | None = node
     while current is not None:
         here = session.tree.node(current)
         if isinstance(here.body, Body.Config) and here.body.config.data is None:
             return None
         if isinstance(here.body, Body.Config):
-            recorded = config_fields(here.body.config).model
-            if recorded is not None:
-                return recorded
+            fields = config_fields(here.body.config)
+            if fields.clears_model:
+                return None
+            if fields.model is not None:
+                return fields.model
         current = here.parent
     raise ConfigError("the session's Config names no model")
 
