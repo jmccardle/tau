@@ -41,17 +41,34 @@ def _json(text: str) -> tuple[bool, object]:
         return False, None
 
 
+def _shape(value: object) -> str:
+    """`map`, `seq` or `scalar`: what `same_json` compares `value` as."""
+    if isinstance(value, Mapping):
+        return "map"
+    return "seq" if isinstance(value, list | tuple) else "scalar"
+
+
 def same_json(a: object, b: object) -> bool:
     """Whether the parsed JSON values `a` and `b` are equal, kind by kind: `true`, `1` and `1.0`
     are three different values (Python's `==` would join them), mappings are equal whatever
     their key order, lists only in the same order."""
-    if isinstance(a, Mapping) and isinstance(b, Mapping):
+    shape = _shape(a)
+    if shape != _shape(b):
+        return False
+    if shape == "map":
         m, n = cast("Mapping[object, object]", a), cast("Mapping[object, object]", b)
         return m.keys() == n.keys() and all(same_json(v, n[k]) for k, v in m.items())
-    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
-        x, y = cast("Sequence[object]", a), cast("Sequence[object]", b)
-        return len(x) == len(y) and all(same_json(p, q) for p, q in zip(x, y, strict=True))
+    if shape == "seq":
+        return _same_items(cast("Sequence[object]", a), cast("Sequence[object]", b))
+    return _same_scalar(a, b)
+
+
+def _same_scalar(a: object, b: object) -> bool:
     return type(a) is type(b) and a == b
+
+
+def _same_items(x: Sequence[object], y: Sequence[object]) -> bool:
+    return len(x) == len(y) and all(same_json(p, q) for p, q in zip(x, y, strict=True))
 
 
 def same_text(a: str, b: str) -> bool:
