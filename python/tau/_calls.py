@@ -183,7 +183,12 @@ class Calls:
             cursor,
             lambda at: self.open(at, client),
             lambda label, new: self.set_label(new, label),
+            self.set_reference,
         )
+
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        with self._changing():
+            self.session.set_reference(cursor, node)
 
     def set_auto(self, cursor: int, on: bool) -> None:
         with self._changing():

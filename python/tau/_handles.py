@@ -121,10 +121,11 @@ def reopened(
     cursor: int,
     open: Callable[[int], int],
     set_label: Callable[[str, int], None],
+    set_reference: Callable[[int, int | None], None],
 ) -> int:
     """`reopen`, for whoever opens and labels as themselves: open a cursor at the closed
-    `cursor`'s last node, and move each of its labels onto it. `ValueError` if `cursor` is open,
-    `NoSuchCursor` if it was never opened."""
+    `cursor`'s last node, move each of its labels onto it, and give it the closed cursor's
+    reference (D39). `ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened."""
     closed = dict(session.closed())
     if cursor in session.cursors():
         raise ValueError(f"cursor {cursor} is open")
@@ -134,6 +135,9 @@ def reopened(
     for label, on in session.labels():
         if on == cursor:
             set_label(label, new)
+    reference = session.reference(cursor)
+    if reference is not None:
+        set_reference(new, reference)
     return new
 
 
@@ -484,11 +488,24 @@ class TreeHandle:
         await self._close(cursor)
 
     def reopen(self, cursor: int) -> int:
-        """Open a new cursor at the closed `cursor`'s last node and move each of its labels
-        onto it, as this extension. Returns the new id. `ValueError` if `cursor` is open,
-        `NoSuchCursor` if it was never opened."""
+        """Open a new cursor at the closed `cursor`'s last node, move each of its labels onto
+        it and give it the closed cursor's reference, as this extension. Returns the new id.
+        `ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened."""
         self._check()
-        return reopened(self._session, cursor, self.open, self.set_label)
+        return reopened(self._session, cursor, self.open, self.set_label, self.set_reference)
+
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        """Set the reference of `cursor` to `node`, or clear it with `None` (D39): the node
+        whose walk says what the cursor is, wherever it stands. `CursorClosed` for a closed
+        cursor, `NoSuchNode` for a node that is not in the tree."""
+        self._check()
+        self._writes.set_reference(cursor, node)
+        self._changed()
+
+    def reference_walk(self, cursor: int) -> list[Node]:
+        """The walk of the reference of `cursor`, root first; empty if it has none."""
+        reference = self._session.reference(cursor)
+        return [] if reference is None else self._session.tree.walk(reference)
 
     def _refuse_own(self, cursor: int, call: str, why: str) -> None:
         if cursor == self._own:
