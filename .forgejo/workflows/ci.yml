@@ -24,7 +24,7 @@ on:
 
 jobs:
   gate:
-    runs-on: ubuntu
+    runs-on: cicd
     strategy:
       fail-fast: true
       matrix:
@@ -58,7 +58,7 @@ jobs:
   # instrumented cdylib) and the metrics tables. The numbers land in the job
   # log; docs/as-built/metrics/README.md says how to commit a fresh run.
   report:
-    runs-on: ubuntu
+    runs-on: cicd
     needs: gate
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +72,7 @@ jobs:
         run: scripts/coverage.sh
 
   wheels:
-    runs-on: ubuntu
+    runs-on: cicd
     needs: gate
     strategy:
       fail-fast: true
