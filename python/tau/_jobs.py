@@ -284,6 +284,9 @@ class Jobs:
     def __init__(self) -> None:
         self.tools = (self.jobs, self.cancel, self.sleep, self.send)
         self._tree: TreeHandle | None = None
+        self._cancelling: set[int] = set()
+        """The cursors of the jobs a `cancel` is stopping: it marks them over once they are
+        closed, so their last step reports nothing."""
 
     async def start(self, tree: TreeHandle) -> None:
         """Keep the handle a finished job's cursor is closed through."""
@@ -388,6 +391,8 @@ class Jobs:
         found = _job(_carried(cursor.cursor(cursor.id).labels), ref_walk)
         if found is None or _over(cursor.tree, found[0].id):  # no job, or `pre_sample` halted it
             return None
+        if cursor.id in self._cancelling:  # `cancel` marks it over once it is closed
+            return None
         node, job = found
         last = walk[-1].body
         whose = _whose(walk, node)
@@ -472,9 +477,15 @@ class Jobs:
         cursor, at, _ = found
         if cursor == node.cursor_id:
             raise ToolError("a job ends itself by finishing: return from the script")
+        if cursor in self._cancelling:
+            raise ToolError(f"{job} is being cancelled already")
+        self._cancelling.add(cursor)
+        try:  # stopped first, so nothing of its step is written after its `job_done`
+            with contextlib.suppress(CursorClosed):
+                await node.close_cursor(cursor)
+        finally:
+            self._cancelling.discard(cursor)
         node.append(at.id, Body.Custom(JOB_DONE, f"[{job}] cancelled by cursor {node.cursor_id}"))
-        with contextlib.suppress(CursorClosed):
-            await node.close_cursor(cursor)
         return f"{job} cancelled"
 
     async def sleep(self, seconds: Annotated[float, "how long to wait, at most 3600"]) -> str:

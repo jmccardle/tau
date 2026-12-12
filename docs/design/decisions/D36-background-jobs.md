@@ -134,8 +134,9 @@ a cursor on a bot's line does not run the bot's hooks, and a bot that is moved k
 - **What a job was sent and never read** (D37's `receive`) is sent on to its parent when it
   ends, before its result.
 - **A guard that refuses on the calling cursor** stops the hooks there, so no job starts.
-- **Esc on the cursor that asked does not end its jobs.** `cancel(job)` does (it marks the job
-  over first, so nothing is sent), and so does aborting the job's own cursor from a client.
+- **Esc on the cursor that asked does not end its jobs.** `cancel(job)` does (it closes the job's
+  cursor, then marks the job over: its last step reports nothing, and nothing of it is written
+  after its `job_done`), and so does aborting the job's own cursor from a client.
 - **A restart** cuts a running call off; the job's cursor comes back at rest with its batch
   unanswered and no `job_done`. `jobs()` shows it as unfinished. Nothing restarts it.
 
