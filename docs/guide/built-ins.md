@@ -1199,6 +1199,8 @@ prompt:
 ```bash
 cat > secrets.sh <<'SCRIPT'
 #!/bin/sh
+# Without jq the test below would read as "no password": fail, and tau reports the hook.
+command -v jq > /dev/null || { echo "secrets.sh needs jq" >&2; exit 1; }
 # The event is JSON on standard input: jq reads it from there.
 if jq -e '.prompt | test("password"; "i")' > /dev/null; then
   echo "no passwords in prompts" >&2
