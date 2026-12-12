@@ -462,3 +462,38 @@ async def test_a_client_is_sent_the_reference_an_extension_sets(tmp_path: Path) 
     await told(h, "ping", h.cursor)
     assert seen() == h.session.cursor(h.cursor).reference != installed
     await h.close()
+
+
+@scenario
+async def test_a_hook_that_cannot_take_the_messages_is_refused_when_installed(
+    tmp_path: Path,
+) -> None:
+    """A hook is called with one argument: one that cannot take it fails the script that
+    installs it, naming the signature, so nothing is installed to fail later."""
+    bare = "def f():\n    return 'hi'\npre_sample(f)"
+    decorated = "@pre_sample\ndef g(messages, more):\n    return 'hi'"
+    spare = "def k(messages, more=1, *rest):\n    return 'hook'\npre_sample(k)"
+    provider = FakeProvider(
+        [
+            script(bare, "c1"),
+            script(decorated, "c2"),
+            script(spare, "c3"),
+            say("installed"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode()])
+    await h.send("go")
+    await h.settle()
+    found = [o for b in h.bodies() if isinstance(b, Body.Results) for _, o, _ in b.outcomes]
+    assert found[:2] == [
+        Outcome.Err(
+            "TypeError: a hook is called with one argument, the new messages: def f(messages), "
+            "not f() (line 3: pre_sample(f))"
+        ),
+        Outcome.Err(
+            "TypeError: a hook is called with one argument, the new messages: def g(messages), "
+            "not g(messages, more) (line 1: @pre_sample)"
+        ),
+    ]
+    assert await told(h, "ping", h.cursor) == ("hook", "hook"), "one that can take it is kept"
+    await h.close()

@@ -273,7 +273,7 @@ class Jobs:
             "description": (
                 "true: run this call in the background. It answers at once with a job id, and "
                 "its result is sent to you as a message when it finishes. Use it when you can "
-                "keep going without the answer."
+                "keep going without the answer; to wait for it, end your reply."
             ),
         }
     }
@@ -443,7 +443,8 @@ class Jobs:
 
     async def jobs(self, node: NodeHandle) -> str:
         """List the background jobs that have not finished: each one's id, whether it is
-        running, the cursor that started it, and what it runs."""
+        running, the cursor that started it, and what it runs. Not for waiting on a job: its
+        result is sent to you when it finishes."""
         lines = [
             f"{job.label}  on cursor {cursor}  {self._state(node, cursor)}  "
             f"reports to cursor {job.by}  {job.tool}: {job.source()}"
@@ -476,7 +477,8 @@ class Jobs:
 
     async def sleep(self, seconds: Annotated[float, "how long to wait, at most 3600"]) -> str:
         """Wait for a number of seconds. For a background script that checks something again
-        and again: `sleep(60)` between checks."""
+        and again: `sleep(60)` between checks. Not for waiting on your own jobs: their results
+        arrive without it; end your reply instead."""
         if not 0 <= seconds <= MAX_SLEEP:
             raise ToolError(f"seconds is between 0 and {MAX_SLEEP:g}, not {seconds:g}")
         await asyncio.sleep(seconds)

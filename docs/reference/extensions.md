@@ -398,26 +398,29 @@ async def code(
 
 Run a Python script that calls your tools, and get back what it prints and the value
 of its last expression. Every other tool you have is a function with the same name and
-arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`.
-`store(text)` keeps text and returns its node id, and `slots[id]` reads a node's text.
-If you have the `recall` tool, `recall(query)` returns the ids of matching nodes, not
-text. `walk()` is the conversation so far,
+arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`,
+and so does an image when your model takes none (it holds the tool's text: calling again
+gives the same). `store(text)` keeps text and returns its node id, and `slots[id]` reads
+a node's text. If you have the `recall` tool, `recall(query)` returns the ids of matching
+nodes, not text. `walk()` is the conversation so far,
 a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-`pre_sample(f)` (or `@pre_sample` on a def) makes your function f(messages) answer
-this cursor's next messages in place of the model, with the variables this script
-leaves. In a background script, `receive()` returns the messages sent to
+`pre_sample(f)` (or `@pre_sample` on a def) makes f answer this cursor's next messages
+in place of the model, with the variables this script leaves. f takes exactly one
+argument, the new messages: `def f(messages):`. In a background script, `receive()`
+returns the messages sent to
 it, and `job_can_read = True` makes what it starts report to it, not to your parent.
-`help(bash)`, `help(walk)` or `help(pre_sample)` describes one.
-`parent` is the cursor that started you as a job or sub-agent, or None.
+`help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
+script has. `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script; several code calls in one
 reply run one after another in the order you list them, a background one starting with
-what the calls before it left. Only collections,
-functools, itertools, json, math, re and textwrap can be imported, and there are no
-files or network except through the tools. Every tool is also `tools.name` (or
-`tools["name"]`, for names that are not identifiers). A tool whose name a script has for
-something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
-`messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
-`job_can_read`) is reachable only that way; the first `code` call says which, and each
+what the calls before it left. Only collections, functools, itertools, json, math, re
+and textwrap can be imported; there is no `eval`, `exec`, `globals`, `vars` or `open`,
+and no files or network except through the tools. `tools` is already there, not
+imported: every tool is also `tools.name` (or `tools["name"]`, for names that are not
+identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`,
+`help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not tools. A
+tool whose name a script has for something else (a module, a builtin, `tools` or a
+helper) is reachable only as `tools.name`; the first `code` call says which, and each
 script that reads such a name bare is told it got the script's, not the tool.
 
 ## CommandHooks
@@ -1005,7 +1008,7 @@ estimated to cost).
 class Jobs
     name = 'jobs'
     order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
-    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer.'}}
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply.'}}
 ```
 
 Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and
@@ -1066,7 +1069,8 @@ async def jobs(self, node: NodeHandle) -> str
 ```
 
 List the background jobs that have not finished: each one's id, whether it is
-running, the cursor that started it, and what it runs.
+running, the cursor that started it, and what it runs. Not for waiting on a job: its
+result is sent to you when it finishes.
 
 ### Jobs.cancel
 
@@ -1083,7 +1087,8 @@ async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600'
 ```
 
 Wait for a number of seconds. For a background script that checks something again
-and again: `sleep(60)` between checks.
+and again: `sleep(60)` between checks. Not for waiting on your own jobs: their results
+arrive without it; end your reply instead.
 
 ### Jobs.send
 

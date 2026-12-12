@@ -188,7 +188,7 @@ class Jobs
     async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600']) -> str
     async def start(self, tree: TreeHandle) -> None
     async def stop(self) -> None
-    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer.'}}
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply.'}}
 LabelName = NewType('LabelName', str)
 class Mcp
     def __init__(
