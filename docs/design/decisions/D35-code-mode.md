@@ -73,6 +73,25 @@ change to core, to the wire, or to the handles.
   `import` finds seven modules (`collections`, `functools`, `itertools`, `json`, `math`, `re`,
   `textwrap`).
 
+**Tools whose names a script has for something else.** Every tool is `tools["name"]`, and
+`tools.name` for an identifier. A tool is also a bare function when its name is free: not a
+module (`collections`, `functools`, `itertools`, `json`, `math`, `re`, `textwrap`), not a builtin of
+the script (read from its `__builtins__`: `print`, `len`, `sorted`, the exception classes, ...), not
+a helper (`tools`, `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`, `help`,
+`ToolError`, `parent`, `job_can_read`) and an identifier (`my-tool` is not). Helpers, modules and
+builtins keep their names; the tool is reachable only as `tools.name`. One bad name does not
+disable `code`, and is not silent: the first `code` call of a cursor adds a line naming each such
+tool and why, and the `code` description says every tool is also `tools.name`. Because a bare `walk()` would silently run the helper, every script is also parsed (`ast`) before
+it runs, and one that reads a shadowed name bare, as a call or a reference, is run anyway and
+answered with a line per name: ``[note: `walk` here is the script's helper; the tool named walk
+is tools.walk]``. `tools.walk` and `tools["walk"]` are not bare reads. Limits: scopes are not told
+apart, so a name the script binds anywhere (assignment, `def`, parameter, import, ...) is
+not reported; names built at run time (`globals()`, `getattr`) and scripts that do not parse
+are not examined (a `SyntaxError` is reported by running them). The set is computed
+from the namespace the call builds, so it cannot drift from it. `recall` (the script's `recall`
+wraps the tool, D38) and `store` (`CodeMode`'s own tool, left out of `tools`: the script's `store`
+is that same operation) are not in it.
+
 `code` is among the functions, for the background only: `code(source, background=True)` (D36)
 starts a job. A script does not run a script within itself; that call is an error saying so.
 

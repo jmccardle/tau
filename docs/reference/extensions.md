@@ -413,7 +413,12 @@ Variables, functions and classes stay for your next script; several code calls i
 reply run one after another in the order you list them, a background one starting with
 what the calls before it left. Only collections,
 functools, itertools, json, math, re and textwrap can be imported, and there are no
-files or network except through the tools.
+files or network except through the tools. Every tool is also `tools.name` (or
+`tools["name"]`, for names that are not identifiers). A tool whose name a script has for
+something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
+`messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
+`job_can_read`) is reachable only that way; the first `code` call says which, and each
+script that reads such a name bare is told it got the script's, not the tool.
 
 ## CommandHooks
 

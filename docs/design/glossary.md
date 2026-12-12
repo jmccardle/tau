@@ -1647,12 +1647,14 @@ call's, `/`, and a count from 1. Aborted with the running call; its progress is 
 running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
 
 ### CodeMode (extension), code mode, script
-`tau.CodeMode` (`_code_mode.py`, `_code_run.py`), key `code`, tools `store`, `code`,
+`tau.CodeMode` (`_code_mode.py`, `_code_run.py`, `_code_names.py`), key `code`, tools `store`, `code`,
 options `seconds`, `state_bytes` · D35 · new · off by default
 
 The built-in extension that lets the model write a **script**: Python source the `code` tool runs
-with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function of the
-same name (arguments by keyword or in schema order; a `Result` back; `ToolError` for an error),
+with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function: always
+`tools["name"]` (`tools.name` for an identifier), and the bare name too where the script has it free
+(D35; a tool it is not free for is **shadowed**, said once per cursor and on each script that reads
+the name bare) (arguments by keyword or in schema order; a `Result` back; `ToolError` for an error),
 and `store` and `slots` are Python's own (`recall`, where that tool is offered, answers node ids: D38). The builtins are reduced and `import` finds
 `MODULES`; this is not a security boundary. The call answers what was printed, then the last
 expression's value, then a line per thing not kept. Stopped at its next line by an abort or after

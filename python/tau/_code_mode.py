@@ -49,6 +49,7 @@ from tau._code_hooks import (
     hooks_body,
     new_messages,
 )
+from tau._code_names import Tools, misuses, notice, shadowed
 from tau._code_run import (
     Ran,
     Run,
@@ -158,6 +159,8 @@ class _Session:
         self.target = _Held([], -1, None)
         self._reads = reads(values)
         self._early: list[dict[str, object]] = []
+        self.shadowed: dict[str, str] = {}
+        """The tools a script cannot call by bare name, each with why (set by `namespace()`)."""
 
     def enter(self, names: dict[str, object], script: Script, target: "_Held") -> None:
         """Run `script` in `names` next, with `target` the group `pre_sample` installs into:
@@ -357,18 +360,14 @@ class _Session:
 
     def namespace(self) -> dict[str, object]:
         """What a script starts with, before the last script's state is put back."""
-        functions = {
-            t.name: tool_function(t, self.tool) for t in self._call.tools if t.name not in _OWN
-        }
+        functions = Tools(
+            (t.name, tool_function(t, self.tool)) for t in self._call.tools if t.name not in _OWN
+        )
         arrived = new_messages(self.node.tree.walk(self.node.id)[:-1])
         told = [m for m in arrived if m["sender"] is not None or m["by"] != "extension:jobs"]
         if len(told) < len(arrived):  # a job's own script: the rest is what makes it start
             self._early = [{k: m[k] for k in ("text", "sender", "by")} for m in told]
-        given: dict[str, object] = {n: f for n, f in functions.items() if n.isidentifier()}
-        given.update(modules())
-        if (found := functions.get("recall")) is not None:
-            given["recall"] = _recalls(found)
-        given.update(
+        helpers: dict[str, object] = dict(
             tools=functions,
             store=self.store,
             slots=_Slots(self.read),
@@ -381,7 +380,17 @@ class _Session:
             ToolError=ToolFailed,
             parent=parent(self.node.cursor(self.node.cursor_id).labels),
         )
-        given["__builtins__"] = {**safe_builtins(), "print": self.print}
+        found = modules()
+        shown = {**safe_builtins(), "print": self.print}
+        reserved: dict[str, object] = {CAN_READ: None, "__name__": None}
+        kinds = (("a module", found), ("a helper", helpers), ("a builtin", shown))
+        self.shadowed = shadowed(functions, (*kinds, ("a helper", reserved)))
+        given: dict[str, object] = {n: f for n, f in functions.items() if n not in self.shadowed}
+        given.update(found)
+        if (recall := functions.get("recall")) is not None:
+            given["recall"] = _recalls(recall)
+        given.update(helpers)
+        given["__builtins__"] = shown
         given["__name__"] = NAMESPACE
         return given
 
@@ -497,6 +506,7 @@ class CodeMode:
     def __init__(self) -> None:
         self.tools = (self.store, self.code)
         self._turns: dict[int, _Turns] = {}
+        self._told: set[tuple[int, tuple[str, ...]]] = set()
 
     async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None:
         """Wait for this `code` call's turn (D35 section 4): the `code` calls of one reply run
@@ -585,7 +595,12 @@ class CodeMode:
         reply run one after another in the order you list them, a background one starting with
         what the calls before it left. Only collections,
         functools, itertools, json, math, re and textwrap can be imported, and there are no
-        files or network except through the tools."""
+        files or network except through the tools. Every tool is also `tools.name` (or
+        `tools["name"]`, for names that are not identifiers). A tool whose name a script has for
+        something else (a module, `print` or another builtin, `tools`, `store`, `slots`, `walk`,
+        `messages`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`, `parent`,
+        `job_can_read`) is reachable only that way; the first `code` call says which, and each
+        script that reads such a name bare is told it got the script's, not the tool."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
@@ -606,6 +621,11 @@ class CodeMode:
         session.enter(namespace, script, session.target)
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, session.defined)
+        told = (node.cursor_id, tuple(session.shadowed))
+        if session.shadowed and told not in self._told:  # once for a cursor, not on every call
+            self._told.add(told)
+            notes.append(notice(session.shadowed))
+        notes.extend(misuses(source, session.shadowed))
         ran = await _ran(session, script, namespace)
         state, lost = save(namespace, given, session.defined, options.state_bytes)
         installs = bool(session.target.hooks) and ran.error is None
