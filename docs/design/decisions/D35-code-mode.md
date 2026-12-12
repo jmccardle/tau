@@ -62,7 +62,7 @@ change to core, to the wire, or to the handles.
 - each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
   tool's, by keyword or in the order its schema lists them; it returns the tool's text and raises
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
-- `store(value)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
+- `store(text)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
   is offered, `recall(query, scope, limit)` returns a list of node ids;
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
   to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a

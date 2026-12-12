@@ -113,6 +113,17 @@ async def test_a_script_stores_text_and_reads_it_back_by_id(tmp_path: Path) -> N
 
 
 @scenario
+async def test_store_and_walk_take_their_arguments_by_the_names_the_description_gives(
+    tmp_path: Path,
+) -> None:
+    h = await scripted(
+        tmp_path, 'kept = store(text="by name")\nslots[kept], walk(id=kept)[-1]["id"] == kept'
+    )
+    assert said(h) == repr(("by name", True))
+    await h.close()
+
+
+@scenario
 async def test_a_slot_that_is_no_node_is_a_key_error(tmp_path: Path) -> None:
     h = await scripted(tmp_path, "slots[999]", 'slots["x"]', "slots[1.5]")
     first, second, third = (o.error for o in outcomes(h) if isinstance(o, Outcome.Err))

@@ -7,7 +7,7 @@ Two tools:
 - `code(source)` runs a Python script (`tau._code_run`). In it every other tool the step was
   offered is a function of the same name and arguments, called through that tool's hooks
   (`ToolCaller`), so `permissions` and every other guard judge a script's calls as they judge
-  the model's. `store` and `slots` are Python's own there: `store(value)` answers an `int`,
+  the model's. `store` and `slots` are Python's own there: `store(text)` answers an `int`,
   `slots[id]` a node's text, `walk()` the conversation as a list of nodes. Where the `recall`
   tool is offered (`tau._recall.Recall`), `recall(...)` answers a list of node ids, not the
   tool's text. `parent` is the number of the cursor that started this one (`tau._parents`),
@@ -235,30 +235,30 @@ class _Session:
             raise ToolFailed(outcome.error)
         raise Stopped("the call was aborted")
 
-    def store(self, value: object) -> int:
+    def store(self, text: object) -> int:
         """Keep text in a slot and return its node id. The answer of a tool is logged already:
         storing one returns the id of that log."""
-        if isinstance(value, Result):
-            return value.node
-        if not isinstance(value, str):
+        if isinstance(text, Result):
+            return text.node
+        if not isinstance(text, str):
             raise TypeError(
-                f"store keeps text, not {type(value).__name__}: pass a str (json.dumps(x) for data)"
+                f"store keeps text, not {type(text).__name__}: pass a str (json.dumps(x) for data)"
             )
 
         async def stored() -> int:
-            return self._log(Body.Custom(SLOT, value))
+            return self._log(Body.Custom(SLOT, text))
 
         return self._on_loop(stored())
 
-    def walk(self, at: object = None) -> list[dict[str, object]]:
+    def walk(self, id: object = None) -> list[dict[str, object]]:
         """The conversation as nodes, oldest first: each a dict with `id`, `kind` ("system",
         "user", "assistant", "results", "config", or a custom node's kind), `by` (who wrote it:
         "frontend:NAME", "extension:NAME", "provider", "tools", "core"), `text`, and `calls` (the
         `(tool, arguments)` pairs of a reply that calls tools). With no argument it is this
         cursor's, up to the reply that called this script; `walk(id)` is the walk to any node."""
-        if at is not None and (isinstance(at, bool) or not isinstance(at, int | Result)):
-            raise TypeError(f"walk takes a node id, not {type(at).__name__}")
-        end = self.node.id if at is None else at.node if isinstance(at, Result) else at
+        if id is not None and (isinstance(id, bool) or not isinstance(id, int | Result)):
+            raise TypeError(f"walk takes a node id, not {type(id).__name__}")
+        end = self.node.id if id is None else id.node if isinstance(id, Result) else id
 
         async def walked() -> list[dict[str, object]]:
             try:
@@ -609,14 +609,15 @@ class CodeMode:
         Variables, functions and classes stay for your next script; several code calls in one
         reply run one after another in the order you list them, a background one starting with
         what the calls before it left. Only collections, functools, itertools, json, math, re
-        and textwrap can be imported; there is no `eval`, `exec`, `globals`, `vars` or `open`,
-        and no files or network except through the tools. `tools` is already there, not
-        imported: every tool is also `tools.name` (or `tools["name"]`, for names that are not
-        identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`,
-        `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not tools. A
-        tool whose name a script has for something else (a module, a builtin, `tools` or a
-        helper) is reachable only as `tools.name`; the first `code` call says which, and each
-        script that reads such a name bare is told it got the script's, not the tool."""
+        and textwrap can be imported; there is no `eval`, `exec`, `compile`, `globals`, `locals`,
+        `vars` or `open`, and no files or network except through the tools. `tools` is already
+        there, not imported: every tool is also `tools.name` (or `tools["name"]`, for names that
+        are not identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
+        `unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not
+        tools; `messages` is a list, not a function: the messages this reply answers (in a hook,
+        the new ones). A tool whose name a script has for something else (a module, a builtin,
+        `tools` or a helper) is reachable only as `tools.name`; the first `code` call says which,
+        and each script that reads such a name bare is told it got the script's, not the tool."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"

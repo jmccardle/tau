@@ -414,14 +414,15 @@ script has. `parent` is the cursor that started you as a job or sub-agent, or No
 Variables, functions and classes stay for your next script; several code calls in one
 reply run one after another in the order you list them, a background one starting with
 what the calls before it left. Only collections, functools, itertools, json, math, re
-and textwrap can be imported; there is no `eval`, `exec`, `globals`, `vars` or `open`,
-and no files or network except through the tools. `tools` is already there, not
-imported: every tool is also `tools.name` (or `tools["name"]`, for names that are not
-identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`, `unhook`,
-`help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not tools. A
-tool whose name a script has for something else (a module, a builtin, `tools` or a
-helper) is reachable only as `tools.name`; the first `code` call says which, and each
-script that reads such a name bare is told it got the script's, not the tool.
+and textwrap can be imported; there is no `eval`, `exec`, `compile`, `globals`, `locals`,
+`vars` or `open`, and no files or network except through the tools. `tools` is already
+there, not imported: every tool is also `tools.name` (or `tools["name"]`, for names that
+are not identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
+`unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not
+tools; `messages` is a list, not a function: the messages this reply answers (in a hook,
+the new ones). A tool whose name a script has for something else (a module, a builtin,
+`tools` or a helper) is reachable only as `tools.name`; the first `code` call says which,
+and each script that reads such a name bare is told it got the script's, not the tool.
 
 ## CommandHooks
 
@@ -1008,7 +1009,7 @@ estimated to cost).
 class Jobs
     name = 'jobs'
     order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
-    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply.'}}
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply. Its time limit still holds: give bash a `timeout` long enough for the work.'}}
 ```
 
 Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and

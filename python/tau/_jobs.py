@@ -273,7 +273,8 @@ class Jobs:
             "description": (
                 "true: run this call in the background. It answers at once with a job id, and "
                 "its result is sent to you as a message when it finishes. Use it when you can "
-                "keep going without the answer; to wait for it, end your reply."
+                "keep going without the answer; to wait for it, end your reply. Its time limit "
+                "still holds: give bash a `timeout` long enough for the work."
             ),
         }
     }
