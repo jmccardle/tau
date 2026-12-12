@@ -1,0 +1,41 @@
+{
+ "nodes": 10001,
+ "first_search_ms": 77.89041195064783,
+ "queries": [
+  {
+   "query": "fox",
+   "hits": 5,
+   "p50_ms": 0.0063775223679840565,
+   "p99_ms": 0.009886105544865131
+  },
+  {
+   "query": "quick river",
+   "hits": 5,
+   "p50_ms": 0.010856485459953547,
+   "p99_ms": 0.01571793109178543
+  },
+  {
+   "query": "fox quick river w1 w2 w3",
+   "hits": 5,
+   "p50_ms": 0.02940744161605835,
+   "p99_ms": 0.037792022339999676
+  },
+  {
+   "query": "w10 w20",
+   "hits": 5,
+   "p50_ms": 0.010311021469533443,
+   "p99_ms": 0.013173092156648636
+  },
+  {
+   "query": "nothingthere",
+   "hits": 0,
+   "p50_ms": 0.0011450611054897308,
+   "p99_ms": 0.0015830155462026596
+  }
+ ],
+ "refused": {
+  "k1=-1": "ValueError: k1 must be finite and at least 0, not -1.0",
+  "b=2": "ValueError: b must be from 0 to 1, not 2.0",
+  "limit=0": "ValueError: limit must be 1 or more, not 0"
+ }
+}
