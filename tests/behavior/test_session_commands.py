@@ -79,9 +79,9 @@ async def test_clear_hangs_a_new_line_under_the_system_node_and_rests(tmp_path: 
 @scenario
 async def test_clear_keeps_the_branch_settings_in_one_config(tmp_path: Path) -> None:
     h = await session(tmp_path, "one", catalog=MODELS, config=model_config("a"))
-    await h.run("model", {"model": "b"})
-    await h.settle()
     await talk(h, "hello")
+    await h.run("model", {"model": "b"})  # below the prefix's end: no setting /clear reuses
+    await h.settle()
     await h.run("clear")
     await h.settle()
     walk = h.session.tree.walk(at(h))
@@ -94,7 +94,8 @@ async def test_clear_keeps_the_branch_settings_in_one_config(tmp_path: Path) -> 
     ]
     config = walk[3].body
     assert isinstance(config, Body.Config)
-    assert config.config == model_config("b"), "the folded settings, which differ from the root"
+    assert config.config.data == '{"model":"b"}', "the folded settings, which differ from the root"
+    assert walk[3].copied_from is None
     assert walk[3].parent == 2
     await h.close()
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol
 
-from tau._config import ModelConfig, model_config
+from tau._config import ModelConfig
 from tau._core import (
     Author,
     Body,
@@ -28,6 +28,7 @@ from tau._counts import Counting, RequestCount, Span
 from tau._events import Notice, NoticeLevel, notice_level
 from tau._markers import UndoMarker
 from tau._reopen import reopened
+from tau._value_nodes import canonical_config, stand_on_settings
 from tau._values import DefinitionError, Kind, Model, kind_of
 
 Poke = Callable[[], None]
@@ -630,21 +631,24 @@ class Cursor(TreeHandle):
         self._changed()
 
     def set_model(self, model: Model) -> int:
-        """Write a `Config` node under `at` that sets the branch's `model` (a qualified name)
-        and move onto it, as `write` does. `ConfigError` if it is not configured; nothing is
-        written then. Returns the new node's id."""
+        """Put the branch on `model` (a qualified name) at `at`, a `Config` being a value (D39):
+        nothing is written where the settings in force there say `model` already; else the
+        cursor moves onto an equal `Config` child of its node, else one is written (canonical
+        text) and the cursor moves onto it, as `write` does. `ConfigError` if it is not
+        configured; nothing is written then. Returns the id of the node the cursor is on."""
         self._options.check_config(self.cursor(self.id).at, model, {})
-        return self.write(Body.Config(model_config(model)))
+        return stand_on_settings(self, canonical_config(model, {}))
 
     def set_options(self, **changes: object) -> int:
-        """Write a `Config` node under `at` that sets these options of this extension (JSON
-        values) and move onto it, as `write` does: each replaces the walk's earlier value.
-        `ConfigError` if the extension has no options, or those that result, folded with the
-        walk's, do not fit its options type (a `__post_init__` that raises refuses); nothing is
-        written then. Returns the new node's id."""
+        """Set these options of this extension (JSON values) at `at`, as `set_model` sets a
+        model: nothing is written where the settings in force say them already, else the cursor
+        moves onto an equal `Config` child, else onto a new one; each replaces the walk's
+        earlier value. `ConfigError` if the extension has no options, or those that result,
+        folded with the walk's, do not fit its options type (a `__post_init__` that raises
+        refuses); nothing is written then. Returns the id of the node the cursor is on."""
         extensions = {self.extension: changes}
         self._options.check_config(self.cursor(self.id).at, None, extensions)
-        return self.write(Body.Config(model_config(extensions=extensions)))
+        return stand_on_settings(self, canonical_config(None, extensions))
 
     def save_options(self, **changes: object) -> None:
         """Write these options of this extension (JSON values) into the user's config file,

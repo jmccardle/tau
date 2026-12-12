@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Annotated, ClassVar, Literal
 
-from tau._config import ConfigError, configured, model_config
+from tau._config import ConfigError, configured
 from tau._core import Author, Body, CursorClosed, Ending, Node, NoSuchLabel, Part, Stop
 from tau._counts import (
     NONE,
@@ -46,6 +46,7 @@ from tau._hook_order import GUARD
 from tau._lines import Planned, copy_of, prefix_length, write_line
 from tau._markers import UndoMarker
 from tau._protocols import CallDraft
+from tau._value_nodes import canonical_config, value_child
 from tau._values import Model
 
 PROMPT = """\
@@ -676,7 +677,7 @@ class Compaction:
         at, prompt = self._summarizer_input(cursor, focus)
         at = at if end is None else end
         if model is not None:
-            at = cursor.append(at, Body.Config(model_config(model)))
+            at = value_child(cursor, at, canonical_config(model, {}))  # a retry stands on it
         summarizer = cursor.open(at)
         self._summarizers.add(summarizer)
         try:

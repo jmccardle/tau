@@ -3,7 +3,10 @@
 A `Config` node, an unset one, and a `Custom` node an extension says is a value hold a setting
 and not an event: writing one under a node that already has an equal child writes nothing and
 gives that child. `value_child` is that for a tree handle, `stand_on_value` for a hook's own
-cursor.
+cursor, and `equal_child` the lookup both make (a line rewrite makes it for its leading settings,
+`tau._lines`). `stand_on_settings` is D39's rule for a `Config` a cursor writes on its line
+(`Cursor.set_model`, `Cursor.set_options`, `/model`, `/config`, the router, the hook that places a
+cursor's own config): nothing where the settings in force already say it, else `stand_on_value`.
 
 Equal: the same kind of body. `Config`: the same settings as parsed JSON, so key order and
 whitespace do not matter, a number is not a `true` and an integer is not a float (`same_json`),
@@ -14,10 +17,13 @@ parse is equal only to the same text, in both.
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-from tau._core import Body, Config
-from tau._handles import Cursor, TreeHandle
+from tau._core import Body, Config, Tree
+from tau._options import fold_config, fold_nodes
+
+if TYPE_CHECKING:  # the handles write settings through us, so they import us
+    from tau._handles import Cursor, TreeHandle
 
 
 def canonical_config(
@@ -25,12 +31,13 @@ def canonical_config(
 ) -> Body.Config:
     """The `Config` body that sets `model` and the options in `extensions`, and nothing else, as
     canonical text: keys sorted at every level, compact separators. Equal settings are then equal
-    text. (`model_config` writes the same settings with the default separators.)"""
+    text. An extension with no options in `extensions` sets nothing and is left out. (`model_config`
+    writes the same settings with the default separators.)"""
     fields: dict[str, object] = {}
     if model is not None:
         fields["model"] = model
-    if extensions:
-        fields["extensions"] = extensions
+    if set_here := {name: options for name, options in extensions.items() if options}:
+        fields["extensions"] = set_here
     return Body.Config(Config(json.dumps(fields, sort_keys=True, separators=(",", ":"))))
 
 
@@ -104,27 +111,41 @@ def _need_value(body: Body) -> None:
         raise TypeError(f"a value node is a Config or a Custom, not {type(body).__name__}")
 
 
-def value_child(handle: TreeHandle, parent: int, body: Body) -> int:
+def equal_child(tree: Tree, parent: int, body: Body) -> int | None:
+    """The first child of `parent` whose body is equal to `body`, or `None`. `NoSuchNode` for a
+    `parent` that is not a node, `TypeError` for a `body` that is no value."""
+    _need_value(body)
+    return next((c for c in tree.children(parent) if same_value(tree.node(c).body, body)), None)
+
+
+def value_child(handle: "TreeHandle", parent: int, body: Body) -> int:
     """The first child of `parent` whose body is equal to `body`; if there is none, `body`
     appended under `parent` (as `TreeHandle.append` does: no cursor moves). Returns its id.
     `NoSuchNode` for a `parent` that is not a node, `TypeError` for a `body` that is no value."""
-    _need_value(body)
-    tree = handle.tree
-    for child in tree.children(parent):
-        if same_value(tree.node(child).body, body):
-            return child
-    return handle.append(parent, body)
+    found = equal_child(handle.tree, parent, body)
+    return handle.append(parent, body) if found is None else found
 
 
-def stand_on_value(cursor: Cursor, body: Body) -> int:
+def stand_on_value(cursor: "Cursor", body: Body) -> int:
     """Stand `cursor` on a child of its node whose body is equal to `body`: move onto it if there
     is one, else `Cursor.write` `body` (append and move in one record). Returns the id of the
     node it stands on. `TypeError` for a `body` that is no value."""
-    _need_value(body)
-    tree = cursor.tree
-    here = cursor.cursor(cursor.id).at
-    for child in tree.children(here):
-        if same_value(tree.node(child).body, body):
-            cursor.move(child)
-            return child
-    return cursor.write(body)
+    found = equal_child(cursor.tree, cursor.cursor(cursor.id).at, body)
+    if found is None:
+        return cursor.write(body)
+    cursor.move(found)
+    return found
+
+
+def stand_on_settings(cursor: "Cursor", body: Body.Config) -> int:
+    """Put the settings of `body` (a `Config` that is not unset) in force where `cursor` stands
+    (D39 section 3, "/model X"): nothing is written where adding `body` there would leave the
+    settings in force as they are (compared kind by kind: `1` is not `true`), so an unrelated
+    later setting does not matter; else `stand_on_value`. Returns the id of the node the cursor
+    stands on. `ConfigError` for a `body` that is malformed."""
+    walk = cursor.walk()
+    line = fold_nodes(walk)
+    after = fold_config(line, body.config)
+    if after.model == line.model and same_json(after.extensions, line.extensions):
+        return walk[-1].id
+    return stand_on_value(cursor, body)

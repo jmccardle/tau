@@ -9,13 +9,13 @@ file stays `tau config`'s to edit. `/model` is a command like any other. `/confi
 mapping, which the type language has no hint for, so it is not listed: `Commands.configure` runs
 `config`.
 
-A `Config` is a value node (`tau._value_nodes`): `/model` and the hook write nothing where the
-line already has that config, and stand on an equal `Config` child of the cursor's node if it has
-one. A cursor's settings are the `Config` nodes of its configuration branch (the part of its
-reference walk below the unset `Config` nearest its end, `tau._parents.configuration_branch`),
-merged (D39 section 3). The node placed on its line holds only those settings, and is
-placed only when it would change what is in force there, compared kind by kind (`1` is not
-`true`).
+A `Config` is a value node (`tau._value_nodes`): `/model` (`Cursor.set_model`), `/config` and the
+hook write nothing where the line already has that config, and stand on an equal `Config` child of
+the cursor's node if it has one (`stand_on_settings`). A cursor's settings are the `Config` nodes
+of its configuration branch (the part of its reference walk below the unset `Config` nearest its
+end, `tau._parents.configuration_branch`), merged (D39 section 3). The node placed on its line
+holds only those settings, and is placed only when it would change what is in force there,
+compared kind by kind (`1` is not `true`).
 """
 
 from collections.abc import Mapping
@@ -23,17 +23,14 @@ from pathlib import Path
 from typing import ClassVar
 
 from tau._code_hooks import definition_end
-from tau._config import model_config
-from tau._core import Body
 from tau._handles import Cursor, Subject
-from tau._options import fold_config, fold_nodes
+from tau._options import fold_nodes
 from tau._parents import values_of
 from tau._sessions import read_name, rename_session
 from tau._value_nodes import (
     canonical_config,
     cleared_model,
-    same_json,
-    stand_on_value,
+    stand_on_settings,
     value_child,
 )
 from tau._values import Model
@@ -55,13 +52,8 @@ def place_config(cursor: Cursor) -> None:
     are; else the cursor stands on an equal `Config` child of its node, or on a new one holding
     just its settings."""
     own = fold_nodes(values_of(cursor, cursor.id))
-    if own.model is None and not own.extensions:
-        return
-    body = canonical_config(own.model, own.extensions)
-    line = fold_nodes(cursor.walk())
-    after = fold_config(line, body.config)
-    if after.model != line.model or not same_json(after.extensions, line.extensions):
-        stand_on_value(cursor, body)
+    if own.model is not None or own.extensions:
+        stand_on_settings(cursor, canonical_config(own.model, own.extensions))
 
 
 def hint(command: str, args: Mapping[str, object]) -> str:
@@ -76,9 +68,7 @@ async def model(cursor: Cursor, model: Model) -> None:
     """Switch this branch to a configured model.
 
     Nothing is written where the branch is on it already."""
-    cursor.resolved_model(model)
-    if fold_nodes(cursor.walk()).model != model:
-        stand_on_value(cursor, canonical_config(model, {}))
+    cursor.set_model(model)
 
 
 async def cursor_model(cursor: Cursor, model: Model | None) -> None:
@@ -103,8 +93,7 @@ async def cursor_model(cursor: Cursor, model: Model | None) -> None:
 
 async def config(cursor: Cursor, extension: str, values: Mapping[str, object]) -> None:
     """Change an extension's options on this branch."""
-    if values:  # no values change nothing, so no node says they did
-        cursor.write(Body.Config(model_config(extensions={extension: values})))
+    stand_on_settings(cursor, canonical_config(None, {extension: values}))
 
 
 class Tau:

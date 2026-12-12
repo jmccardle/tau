@@ -515,7 +515,7 @@ move opened, the root of its line. A cursor's configuration branch starts there 
 none.
 
 ### value node
-`tau._value_nodes` (`value_child`, `stand_on_value`, `same_value`) · D39 §1 · new · proposed
+`tau._value_nodes` (`value_child`, `stand_on_value`, `equal_child`, `stand_on_settings`, `same_value`) · D39 §1, §3 · new · proposed
 
 A node that holds a setting, not an event: a `Config` (an unset one too) or a `Custom` node an
 extension says is a value. Writing one under a node that already has an **equal** child writes
@@ -523,7 +523,14 @@ nothing and gives that child. Equal: the same kind of body; for a `Config`, the 
 parsed JSON (key order and whitespace do not matter), and an unset `Config` equals only an unset
 one; for a `Custom`, the same `kind` and data equal as parsed JSON when both parse, else as text.
 A message, a `job` node and a reply are events and are never values. Private to τ: an extension
-gets the operation through a command that uses it (`/cursor_model`, `/model`).
+gets the operation through a command that uses it (`/cursor_model`, `/model`, `/config`) or
+through `Cursor.set_model` and `Cursor.set_options`. **`stand_on_settings`** is D39's rule for a
+`Config` a cursor writes on its line (proposed 2026-12-12, pending John): nothing where the
+settings in force there already say it, else the cursor moves onto an equal `Config` child, else
+onto a new one, written canonically. `set_model`, `set_options`, `/model`, `/config`, `router`
+and the placing of a cursor's own config all go through it; compaction's summarizer `Config` and
+an agent's model `Config` are `value_child`, and a line rewrite reuses its leading settings with
+`equal_child` (see *line*). So no node has two equal `Config` children.
 
 ### cursor's own config, `/cursor_model`
 `tau._builtin` (`place_config`, `cursor_model`, `Tau.pre_sample`) · D39 §3 · new · proposed
@@ -538,7 +545,7 @@ with a draft gets no config.
 `Config` at its place of creation, if it has no configuration branch), and the reference moves
 there; the same model again writes nothing. `/cursor_model none` clears its model alone: a value
 node `{"model":null}` under the reference, which moves there (nothing where its settings name no
-model). `/model` follows the same steps for the line.
+model). `/model` follows the same steps for the line (it is `Cursor.set_model`).
 
 ### machine
 *spike* `machine::Machine` · new
@@ -918,8 +925,10 @@ entry, `CONFIG_KEYS`, `Settings`, model entry
 How a step runs. Its data is a JSON object with at most two keys: `"model"`, a qualified
 name, and `"extensions"`, `{"<extension>": {"<option>": value}}` (D16 §4). It names a model
 and holds nothing resolved from the config files (no URL, no key variable, no settings;
-D13). A node holds just what it changes: `Cursor.set_model(model)`, `Cursor.set_options(**changes)`
-and `model_config(model=None, extensions=None)` (`tau._config`, the one builder) build it, and `config_fields(config)` reads it back, raising `ConfigError` for any other shape (a
+D13). A node holds just what it changes: `Cursor.set_model(model)` and `Cursor.set_options(**changes)`
+write it as a value (see *value node*: nothing where the settings in force say it already, an
+equal `Config` child stood on, else a new one in canonical text), and
+`model_config(model=None, extensions=None)` (`tau._config`) builds it with the default separators, and `config_fields(config)` reads it back, raising `ConfigError` for any other shape (a
 key other than those two, a `model` that is neither `null` nor a non-empty string, `extensions`
 that are not an object of objects). **`"model": null` clears the model** (`ConfigFields.clears_model`;
 D39 §3, proposed): from that node down no model is named until a later node names one, and the
@@ -1525,6 +1534,10 @@ under its last node (`prefix_length`).
 What prune and compaction share. A **line** is a walk. To shorten one they write a new line beside
 the old: under the last node of the prefix, a chain of `Planned` nodes (a body, and `copied_from`
 or `derived_from`), appended without moving any cursor; then the cursor moves onto its last node.
+The new line's leading run of `Config` nodes is not copied where it is already there (D39 §3,
+proposed 2026-12-12): one node at a time down the chain, an equal `Config` child of the node
+above (`equal_child`) is the line's node as it stands, with whatever provenance it has and no
+copy mark. `/clear` writes its line the same way.
 Nothing is awaited between the first append and the move. The old line stays in the tree, shown by
 the tree screen as a folded stub. `characters(body)` is the one count of what a node adds to a
 request (text, thinking, call arguments, outcomes; `Config` and `Custom` add none); characters
@@ -1540,7 +1553,8 @@ transcript**: `<pruned>`, then per turn `User: text`, `[pruned: M messages, K to
 turn N-1, all in one derived `User` node. Turn N-1 keeps its replies and calls with outcomes
 reduced to `ok` or `error` and no reasoning; turn N keeps its calls and results, without
 reasoning; in both, a string argument over 200 characters becomes `[pruned: N chars]`. `Config`
-and `Custom` nodes are copied. A conversation with nothing to prune writes nothing. `auto` must
+and `Custom` nodes are copied, except that the line's leading `Config` nodes reuse an equal one
+already there (see *line*). A conversation with nothing to prune writes nothing. `auto` must
 be `false` (automatic pruning is not built). The pruned line ends in an undo marker (D33: `/prune`, returning to where
 the cursor was).
 
@@ -1560,8 +1574,10 @@ allowance must fit under the limit that called; after the summary, the tail is c
 fits beside it, and a summary no shorter than what it replaces is not written. The summary is
 written by a **summarizer cursor**, labelled `compaction:N`: opened at the branch's node, sent the
 summary prompt (and the focus), waited for with `rest`, and closed. It is offered the branch's
-tools but refused any call, and compaction's own `pre_sample` skips it. The new line is the head's
-`Config` copies, the summary as a `User` node by `Extension("compaction")` with `derived_from` the
+tools but refused any call, and compaction's own `pre_sample` skips it. With a `model` option it is
+opened on a `Config` naming it, a value under the branch's node (a retried `/compact` stands on the
+same one). The new line is the head's `Config` copies (those it starts with reuse an equal `Config`
+already under the prefix's end; see *line*), the summary as a `User` node by `Extension("compaction")` with `derived_from` the
 summarizer's reply (whose reported `output` is the summary's count), a copy of the user message the turn in progress began with if the head held
 it, then a copy of every tail node, then an undo marker (D33: `/compact`, or `automatic
 compaction (soft limit)` / `(hard limit)`, returning to where the cursor was). Every figure is a
@@ -3210,7 +3226,8 @@ whose batch it is (`id` is the batch's node; `TreeHandle.cursor(c)` already read
 state, so the attribute is not `cursor`). A cursor handle adds `node`, `walk`,
 `options()` (also on a node handle, at its node), `set_model(model)` (the model must be in the
 catalog) and `set_options(**changes)` (the calling extension's own options, which folded with the
-walk's must fit their type; see *config*; nothing is written otherwise),
+walk's must fit their type; see *config*; nothing is written otherwise), each a `Config` written
+as a value (see *value node*) and returning the node the cursor is on,
 `save_options(**changes)` (the same options written into the user's config file for every session
 and read by the running driver at once, no node; also on a node handle, so a tool hook can save;
 see *UserConfig*), `saved_options()` (the fields the user's config file itself sets of the
@@ -3737,7 +3754,8 @@ hint for, so it is not a function. `Client.commands()` lists a `config` `Form` (
 the extension, a `Literal` of those that have options; absent if none has any) so a frontend
 learns of it, and `Client.configure(cursor, extension, values)` is the call: it checks the values
 against the extension's options folded at the cursor's `at` (`ConfigError`, nothing written), then
-writes a `Config` node as a step of the cursor, like a `Cursor` command (`Busy` unless at rest).
+writes a `Config` node as a step of the cursor, as a value (see *value node*: the same values
+twice write one node), like a `Cursor` command (`Busy` unless at rest).
 With `save=True` it first writes the values into the user's file too (`ExtensionOptions.save`;
 see *UserConfig*), after the same checks, so a refusal writes neither the node nor the file.
 `Client.run(cursor, "config", ...)` is a `ValueError`. A frontend reads the options of an extension

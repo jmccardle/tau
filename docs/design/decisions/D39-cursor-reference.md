@@ -163,13 +163,33 @@ each time the cursor generates, no more. The reply is written under that node.
 - **The tree says who wrote what, as it does today.** Usage, price, the context-window check and
   the model a client shows read the nearest `Config` on a reply's walk. A reply records nothing
   new.
-- **A `Config` is written canonically** by `/model`, `/cursor_model` and this step: keys sorted at
-  every level, compact separators, so equal settings are equal text. Equality is read from the
-  parsed values: key order and whitespace never matter, and an older node written with other
-  separators is equal to the same settings.
+- **A `Config` is written canonically** by `/model`, `/cursor_model`, this step and each writer
+  listed under the next point (a copy keeps its original's text): keys sorted at every level,
+  compact separators, so equal settings are equal text. Equality is read from the parsed values:
+  key order and whitespace never matter, and an older node written with other separators is
+  equal to the same settings.
 - **No point of the tree gets two equal `Config` children.** A cursor that generates again from
   one node, or two cursors with one override, share the node; their replies are siblings under
-  it.
+  it. The rule holds wherever a `Config` is written (2026-12-12; proposed, pending John), not only
+  for `/model`, `/cursor_model` and this step:
+  - The handle: `Cursor.set_model` and `Cursor.set_options` follow `/model`'s rule (below), and
+    `/model` is `set_model`. Each returns the node the cursor is on, which is the node it was on
+    when nothing is written. `/config` follows the same rule for the extension it names.
+  - `router`: a route is `set_model` and its `route` mark; putting back the model, or clearing it
+    where the line had none, follows the same rule. Two routes to one model from one node share
+    the `Config`, each with its own `route` mark under it. A route is still live exactly while
+    the `Config` its mark hangs under decides the model, since the mark is read on the walk it is
+    on.
+  - `Agents` writes an agent's model `Config` under the end of the prefix as a value, so agents
+    on one model start side by side under one `Config`; compaction's summarizer
+    stands on an equal `Config` child of the node it is opened at, so a retried `/compact` at
+    one node leaves one.
+  - A line rewrite (compaction, prune, `/clear`) copies the nodes it keeps onto a new line beside
+    the old, except the settings the new line starts with: for its leading run of `Config` nodes,
+    one node at a time down the chain, an equal `Config` child of the node above is the new
+    line's node as it stands. It gains no copy mark and keeps the provenance it has. So `/model
+    X` right after the system prompt, then `/compact`, hangs the new line under that `Config`,
+    beside the old line. Everything after the leading run is copied as before.
 - The config stays on the line. A cursor without an override that goes on from there uses it,
   and the node shows which config was acting. Two cursors that act at once from one node make
   two children.
@@ -183,7 +203,8 @@ each time the cursor generates, no more. The reply is written under that node.
 - **`/model X` sets the line's model**, as it does today, for every cursor on that line: it
   writes nothing when the settings in force at the node already say model X (a later node that
   sets an unrelated option does not matter), moves to an equal `Config` child where there is
-  one, and otherwise writes one (John, 2026-12-11). Today it writes a node each time.
+  one, and otherwise writes one (John, 2026-12-11). `Cursor.set_model` is that rule, and
+  `set_options` the same for an extension's options.
 - **`/cursor_model X`** writes nothing when the cursor's merged settings already say model X;
   otherwise it appends, as a value node, a `Config` setting only the model under the cursor's
   reference and moves the reference to it: this cursor alone, wherever it goes.

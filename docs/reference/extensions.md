@@ -761,9 +761,11 @@ cursor closes. `TypeError` for anything else.
 def set_model(self, model: Model) -> int
 ```
 
-Write a `Config` node under `at` that sets the branch's `model` (a qualified name)
-and move onto it, as `write` does. `ConfigError` if it is not configured; nothing is
-written then. Returns the new node's id.
+Put the branch on `model` (a qualified name) at `at`, a `Config` being a value (D39):
+nothing is written where the settings in force there say `model` already; else the
+cursor moves onto an equal `Config` child of its node, else one is written (canonical
+text) and the cursor moves onto it, as `write` does. `ConfigError` if it is not
+configured; nothing is written then. Returns the id of the node the cursor is on.
 
 ### Cursor.set_options
 
@@ -771,11 +773,12 @@ written then. Returns the new node's id.
 def set_options(self, **changes: object) -> int
 ```
 
-Write a `Config` node under `at` that sets these options of this extension (JSON
-values) and move onto it, as `write` does: each replaces the walk's earlier value.
-`ConfigError` if the extension has no options, or those that result, folded with the
-walk's, do not fit its options type (a `__post_init__` that raises refuses); nothing is
-written then. Returns the new node's id.
+Set these options of this extension (JSON values) at `at`, as `set_model` sets a
+model: nothing is written where the settings in force say them already, else the cursor
+moves onto an equal `Config` child, else onto a new one; each replaces the walk's
+earlier value. `ConfigError` if the extension has no options, or those that result,
+folded with the walk's, do not fit its options type (a `__post_init__` that raises
+refuses); nothing is written then. Returns the id of the node the cursor is on.
 
 ### Cursor.save_options
 

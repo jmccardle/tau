@@ -11,8 +11,9 @@ The router overrides the model where it is decided (proposed 2026-12-12, pending
 section 3), and writes nothing where the model in force there is already the one chosen:
 
 - A cursor that follows its line (its settings name no model): a `Config` node
-  (`cursor.set_model`) and a `Custom` node of kind `route` on the line, both before the `User`
-  node. The route belongs to that line.
+  (`cursor.set_model`, so an equal `Config` child is stood on: two routes to one model from one
+  node share it, each with its own `route` node under it) and a `Custom` node of kind `route` on
+  the line, both before the `User` node. The route belongs to that line.
 - A cursor with a model of its own (`/cursor_model`): the model is appended to its configuration
   branch under its reference, as `/cursor_model` does, and the `route` node after it there, and
   the reference moves. D39 section 3 places it on the line before the sample. The route follows
@@ -50,7 +51,7 @@ from tau._core import Body, Draft, Node, Stop
 from tau._handles import Cursor, Subject
 from tau._options import fold_nodes
 from tau._parents import values_of
-from tau._value_nodes import cleared_model
+from tau._value_nodes import cleared_model, stand_on_settings
 from tau._values import Model
 
 PREFIX = re.compile(r"!(\S+)\s+")
@@ -195,7 +196,7 @@ class Router:
         if on == CURSOR:  # it was the cursor's own model: §3 places it at its next sample
             await cursor_model(cursor, Model(cast("str", was)))
         elif was is None:  # the line had no model
-            cursor.write(cleared_model())
+            stand_on_settings(cursor, cleared_model())
         else:
             cursor.set_model(Model(was))
         return None

@@ -31,12 +31,13 @@ from typing import Annotated
 
 from tau._commands import CommandFailed
 from tau._complete import node_summary
-from tau._config import config_fields, model_config
+from tau._config import config_fields
 from tau._core import Body, Config, Node, NoSuchLabel, Tree
 from tau._handles import Cursor, TreeHandle
 from tau._lines import Planned, prefix_length, write_line
 from tau._markdown import to_markdown
 from tau._markers import UndoMarker
+from tau._value_nodes import canonical_config
 from tau._values import NodeId
 
 Settings = tuple[str | None, Mapping[str, Mapping[str, object]]]
@@ -106,7 +107,7 @@ class SessionCommands:
             if any(isinstance(n.body, Body.Config) and n.body.config.data is None for n in after):
                 planned.append(Planned(Body.Config(Config(None))))
             if model is not None or extensions:
-                planned.append(Planned(Body.Config(model_config(model, extensions or None))))
+                planned.append(Planned(canonical_config(model, extensions)))
         planned.append(Planned(UndoMarker("/clear", here, "clear").body()))
         ids = write_line(cursor, walk[prefix - 1].id, planned)
         cursor.move(ids[-1])

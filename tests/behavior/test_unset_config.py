@@ -175,13 +175,15 @@ async def test_clear_under_an_unset_root_keeps_a_model_set_after_the_system(
     )
     await h.run("model", {"model": FAKE_MODEL})
     await h.settle()
+    model = h.session.cursor(h.cursor).at
     await h.send("hello")
     await h.settle()
     await h.run("clear")
     await h.settle()
     walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
     assert [type(n.body) for n in walk] == [Body.Config, Body.System, Body.Config, Body.Custom]
-    assert walk[2].body == Body.Config(model_config(FAKE_MODEL))
+    assert walk[2].id == model, "the /model node itself: a leading setting is reused, not copied"
+    assert walk[2].copied_from is None
     assert (await h.view()).model == FAKE_MODEL
     await h.send("again")
     await h.settle()

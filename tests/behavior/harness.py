@@ -15,6 +15,7 @@ behavior suite passes in all three.
 import asyncio
 import contextlib
 import functools
+import json
 import shutil
 import tempfile
 import time
@@ -442,6 +443,23 @@ class Harness:
 
     def nodes(self) -> list[Node]:
         return [self.session.tree.node(i) for i in range(len(self.session.tree))]
+
+    def equal_config_children(self) -> list[list[int]]:
+        """Every set of two or more `Config` children of one node whose settings are equal as
+        parsed JSON (an unset one equals only an unset one): what D39's "no point of the tree gets
+        two equal `Config` children" forbids. `[]` where the rule holds."""
+        tree = self.session.tree
+        found: list[list[int]] = []
+        for parent in range(len(tree)):
+            seen: dict[str, list[int]] = {}
+            for child in tree.children(parent):
+                body = tree.node(child).body
+                if isinstance(body, Body.Config):
+                    data = body.config.data
+                    key = "unset" if data is None else json.dumps(json.loads(data), sort_keys=True)
+                    seen.setdefault(key, []).append(child)
+            found += [ids for ids in seen.values() if len(ids) > 1]
+        return found
 
     def bodies(self, cursor: int | None = None) -> list[Body]:
         c = self._c(cursor)

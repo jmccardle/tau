@@ -156,26 +156,26 @@ async def test_each_input_is_routed_by_its_text_and_a_node_is_written_only_on_a_
         "Core config None",  # the unset root (D39)
         'Core config {"model": "main"}',
         "System",
-        'Extension config {"model": "cheap"}',
+        'Extension config {"model":"cheap"}',
         'custom route {"model": "cheap", "why": "/^.{0,24}$/", "was": "main", "on": "line"}',
         "user 'hi'",
         "assistant",
         "user 'hello again'",
         "assistant",
-        'Extension config {"model": "think"}',
+        'Extension config {"model":"think"}',
         'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/", '
         '"was": "cheap", "on": "line"}',
         "user 'prove that the square root of 2 is irrational'",
         "assistant",
-        'Extension config {"model": "coder"}',
+        'Extension config {"model":"coder"}',
         'custom route {"model": "coder", "why": "/```/", "was": "think", "on": "line"}',
         "user '```py\\nprint(1)\\n```'",
         "assistant",
-        'Extension config {"model": "main"}',
+        'Extension config {"model":"main"}',
         'custom route {"model": "main", "why": "/(?s)./", "was": "coder", "on": "line"}',
         "user 'now explain what that code does, in detail please'",
         "assistant",
-        'Extension config {"model": "cheap"}',
+        'Extension config {"model":"cheap"}',
         'custom route {"model": "cheap", "why": "/^.{0,24}$/", "was": "main", "on": "line"}',
         "user 'ok'",
         "assistant",
@@ -304,7 +304,7 @@ async def test_once_puts_the_branch_back_after_the_turns_last_reply(tmp_path: Pa
     )
     await say_to(h, "prove it")
     assert used(provider) == ["think", "think"], "a tool batch is the same turn"
-    assert story(h)[-3:] == ["Results", "assistant", 'Extension config {"model": "main"}']
+    assert story(h)[-3:] == ["Results", "assistant", 'Extension config {"model":"main"}']
     await say_to(h, "tell me a long story about the sea")
     assert used(provider) == ["think", "think", "main"]
     assert len([line for line in story(h) if "config" in line]) == 4, "unset root, root, go, back"
@@ -325,7 +325,7 @@ async def test_once_puts_a_line_that_had_no_model_back_on_none(tmp_path: Path) -
     assert story(h) == [
         "Core config None",
         "System",
-        'Extension config {"model": "think"}',
+        'Extension config {"model":"think"}',
         'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/", '
         '"was": null, "on": "line"}',
         "user 'prove it'",
@@ -347,7 +347,7 @@ async def test_once_puts_back_a_route_of_an_earlier_turn_when_turned_on_later(
     await h.configure("router", {"once": True})
     await say_to(h, "tell me more about it")
     assert used(provider) == ["think", "think"]
-    assert story(h)[-1] == 'Extension config {"model": "main"}', "the route is put back now"
+    assert story(h)[-1] == 'Extension config {"model":"main"}', "the route is put back now"
     await h.close()
 
 
@@ -516,7 +516,7 @@ async def test_an_abort_in_the_tool_phase_leaves_the_branch_on_the_routed_model(
     assert story(h)[-3:] == ["user 'prove it'", "assistant", "Results"], "no reply, so no restore"
     assert [line for line in story(h) if "config" in line][
         -1
-    ] == 'Extension config {"model": "think"}'
+    ] == 'Extension config {"model":"think"}'
     await h.close()
 
 
