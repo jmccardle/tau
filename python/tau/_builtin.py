@@ -64,6 +64,14 @@ def place_config(cursor: Cursor) -> None:
         stand_on_value(cursor, body)
 
 
+def hint(command: str, args: Mapping[str, object]) -> str:
+    """What to add to the refused arguments `args` of the command qualified `command`: `/model
+    none` is told that `/cursor_model none` clears a cursor's model. Else nothing."""
+    if command == f"{NAME}:model" and args.get("model") == "none":
+        return "; /cursor_model none clears this cursor's own model"
+    return ""
+
+
 async def model(cursor: Cursor, model: Model) -> None:
     """Switch this branch to a configured model.
 

@@ -273,6 +273,7 @@ class CommandTable:
             raise ValueError(f"/{CONFIG} is not run with arguments: use configure")
         self._rescan()
         command = self._named(name)
+        typed = self._typed(command)
         with self._frontend():
             self._session.cursor(cursor)
             context = Context(
@@ -282,9 +283,9 @@ class CommandTable:
             )
             problem = check_object(command.described.fields, args, context)
             if problem is not None:
-                raise ValueError(f"/{name}: {problem}")
+                raise ValueError(f"/{typed}: {problem}{_builtin.hint(command.qualified, args)}")
             if command.on_cursor:
-                self._need_rest(cursor, name)
+                self._need_rest(cursor, typed)
             bound = convert_object(command.described.fields, args, context)
             return self._start(command, bound, client, cursor)
 
@@ -301,6 +302,15 @@ class CommandTable:
         if len(found) > 1:
             raise LookupError(ambiguous(name, [c.qualified for c in found]))
         return found[0]
+
+    def _typed(self, command: _Command) -> str:
+        """The name a person types for `command`: its bare name where that means it, else its
+        qualified name. A frontend sends the qualified name, which a message does not echo."""
+        try:
+            bare = self._named(command.described.name)
+        except LookupError:
+            return command.qualified
+        return command.described.name if bare is command else command.qualified
 
     def configure(
         self,

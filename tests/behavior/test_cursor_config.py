@@ -546,3 +546,26 @@ async def test_a_config_that_clears_the_model_on_a_line_fails_a_sample_naming_it
     )
     assert h.provider.requests == []
     await h.close()
+
+
+@scenario
+async def test_model_none_names_the_command_as_typed_and_points_to_cursor_model(
+    tmp_path: Path,
+) -> None:
+    """A frontend sends `/model none` as `tau:model`: the refusal says `/model`, the name the
+    person typed, and that `/cursor_model none` is what clears a cursor's model."""
+    h = await start(tmp_path)
+    nodes = len(h.session.tree)
+    said = (
+        r"^/model: argument 'model' must be a configured model, not 'none'; "
+        r"/cursor_model none clears this cursor's own model$"
+    )
+    for name in ("tau:model", "model"):
+        with pytest.raises(ValueError, match=said):
+            await h.run(name, {"model": "none"})
+    with pytest.raises(
+        ValueError, match=r"^/model: argument 'model' must be a configured model, not 'nope'$"
+    ):
+        await h.run("tau:model", {"model": "nope"})
+    assert len(h.session.tree) == nodes, "a refused command writes nothing"
+    await h.close()
