@@ -282,7 +282,7 @@ fn main() {
     for n in sizes {
         eprintln!("== {n} nodes: generating");
         let mut r = Rng(0x9E37_79B9_7F4A_7C15 ^ n as u64);
-        let (mut s, cur) = Session::create("{}", "You are a coding assistant.", 0);
+        let (mut s, cur) = Session::create(None, "You are a coding assistant.", 0);
         let mut tip = s.at(cur).unwrap();
         let mut call_no = 0;
         grow(&mut s, &mut tip, &c, &mut r, n, &mut call_no);

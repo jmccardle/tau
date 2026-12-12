@@ -1690,8 +1690,8 @@ the state it recorded. The `code` calls of one reply run one at a time in the or
 proposed). What does not pickle is not kept and the call says so; reading one
 allows only the classes a script's values are made of.
 
-### search (of a session), Index, Tuning, word, text (of a node), history (of a node)
-`tau_core::search` (`Index`, `Tuning`, `words`, `text`); `Tree.search(query, at, limit, k1, b)` ·
+### search (of a session), Index, Tuning, SearchError, word, text (of a node), history (of a node)
+`tau_core::search` (`Index`, `Tuning`, `SearchError`, `words`, `text`); `Tree.search(query, at, limit, k1, b)` ·
 D38 · new
 
 `Tree.search` returns the ids of the nodes whose text best matches a query's words (BM25), best
@@ -1704,6 +1704,11 @@ search finds only nodes of its history. An **`Index`** is one tree's words and c
 from the tree when a search asks (the nodes added since the last search are read first), kept
 beside an open session and saved nowhere. **`Tuning`** is `k1` (1.2) and `b` (0.75), given per
 search. Counts are over the whole session whatever part is searched.
+
+`SearchError` is a search's refusal: `Tree(NoSuchNode)` for an `at` that is no node, or `Invalid`
+for a number out of range (`k1` finite and at least 0, `b` from 0 to 1, `limit` 1 or more),
+which Python raises as `ValueError` naming the parameter, its value and its range. A query with no
+words is not refused: it finds no node.
 
 ### Recall (extension), recall
 `tau.Recall` (`_recall.py`: `Recall`, `Options`, `listed`, `ids`, `snippet`), key `recall`, tool

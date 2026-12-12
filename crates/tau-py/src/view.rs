@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use tau_core::machine::Machine;
-use tau_core::search::Tuning;
+use tau_core::search::{SearchError, Tuning};
 use tau_core::tree;
 
 use crate::error::Failure;
@@ -127,15 +127,16 @@ impl Tree {
     /// `User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; no
     /// other node is found. A word is a run of letters and digits, longer than one, lowercased.
     /// `k1` is how much a repeated word adds and `b` how much a long text is marked down. The
-    /// first search reads every node; a later one reads the nodes added since. `NoSuchNode` if
-    /// `at` is not a node.
+    /// first search reads every node; a later one reads the nodes added since. `ValueError`,
+    /// naming the parameter, its value and its range, if `k1` is not finite and at least 0, `b`
+    /// is not from 0 to 1 or `limit` is not 1 or more; `NoSuchNode` if `at` is not a node.
     #[pyo3(signature = (query, at = None, *, limit = 5, k1 = 1.2, b = 0.75))]
     fn search(
         &self,
         py: Python<'_>,
         query: &str,
         at: Option<u64>,
-        limit: usize,
+        limit: i64,
         k1: f64,
         b: f64,
     ) -> PyResult<Vec<u64>> {
@@ -143,6 +144,7 @@ impl Tree {
             .read(py, tracing::info_span!("py.tree.search"), |i| {
                 let mut index = i.index.lock().map_err(|_| Failure::Poisoned)?;
                 let tree = &i.machine.session.tree;
+                let limit = usize::try_from(limit).map_err(|_| SearchError::limit(limit))?;
                 Ok(index.search(tree, query, at, limit, Tuning { k1, b })?)
             })
     }

@@ -19,6 +19,12 @@
 //! `idf = ln((N - df + 0.5) / (df + 0.5) + 1)`. `N`, `df` and `avg` are counted over every node
 //! of the session that has text, whatever part of it is searched.
 //!
+//! The numbers are checked first (fail early): `k1` is finite and at least 0, `b` is from 0 to 1,
+//! `limit` is at least 1. Outside those the score is not a ranking: a negative `k1` or a `b`
+//! above 1 can make every score 0 or less, which the search would drop and answer as "nothing
+//! found". An empty query, or one with no words, is a real question with a real answer (no
+//! node), not an error.
+//!
 //! The **history** of a node is every node reached from it by a parent, `derived_from` or
 //! `copied_from`: its walk, and the walks compaction, prune and `/clear` left behind. A node
 //! that was copied forward is in it once, as the copy.
@@ -39,6 +45,73 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self { k1: 1.2, b: 0.75 }
+    }
+}
+
+/// Why a search was refused: a node that is not there, or a number outside its range.
+#[derive(Debug, PartialEq)]
+pub enum SearchError {
+    /// `at` is not a node of the tree.
+    Tree(Error),
+    /// A number outside its range: the parameter, its value as written, and the range.
+    Invalid {
+        name: &'static str,
+        value: String,
+        range: &'static str,
+    },
+}
+
+impl From<Error> for SearchError {
+    fn from(e: Error) -> Self {
+        Self::Tree(e)
+    }
+}
+
+impl std::fmt::Display for SearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tree(e) => e.fmt(f),
+            Self::Invalid { name, value, range } => {
+                write!(f, "{name} must be {range}, not {value}")
+            }
+        }
+    }
+}
+
+impl SearchError {
+    /// The refusal of a `limit` below 1 (`value` as the caller gave it).
+    #[must_use]
+    pub fn limit(value: impl std::fmt::Display) -> Self {
+        Self::Invalid {
+            name: "limit",
+            value: value.to_string(),
+            range: "1 or more",
+        }
+    }
+}
+
+impl Tuning {
+    /// `k1` finite and at least 0, `b` from 0 to 1 (NaN is neither).
+    ///
+    /// # Errors
+    ///
+    /// `Invalid`, naming the first number out of range.
+    pub fn check(self) -> Result<(), SearchError> {
+        if !(self.k1.is_finite() && self.k1 >= 0.0) {
+            return Err(SearchError::Invalid {
+                name: "k1",
+                value: format!("{:?}", self.k1),
+                range: "finite and at least 0",
+            });
+        }
+        if !(0.0..=1.0).contains(&self.b) {
+            return Err(SearchError::Invalid {
+                name: "b",
+                value: format!("{:?}", self.b),
+                range: "from 0 to 1",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -182,7 +255,8 @@ impl Index {
     ///
     /// # Errors
     ///
-    /// `NoSuchNode` if `at` is not a node of `tree`.
+    /// `Invalid` if `tuning` or `limit` is out of range (the module's doc); `Tree(NoSuchNode)`
+    /// if `at` is not a node of `tree`.
     #[allow(clippy::cast_precision_loss)]
     pub fn search(
         &mut self,
@@ -191,7 +265,11 @@ impl Index {
         at: Option<NodeId>,
         limit: usize,
         tuning: Tuning,
-    ) -> Result<Vec<NodeId>, Error> {
+    ) -> Result<Vec<NodeId>, SearchError> {
+        tuning.check()?;
+        if limit == 0 {
+            return Err(SearchError::limit(limit));
+        }
         let found = self.search_scored(tree, query, at, limit, tuning)?;
         Ok(found.into_iter().map(|(node, _)| node).collect())
     }
@@ -360,7 +438,7 @@ mod tests {
             queries in proptest::collection::vec(proptest::collection::vec(0usize..14, 0..5), 15),
             limits in proptest::collection::vec(0usize..40, 15),
         ) {
-            let (mut s, c) = Session::create("{}", "sys", 0);
+            let (mut s, c) = Session::create(None, "sys", 0);
             let mut ids = vec![s.at(c).unwrap()];
             for (parent, words) in &nodes {
                 let parent = ids[parent % ids.len()];
@@ -400,7 +478,7 @@ mod tests {
             usize::try_from(x >> 33).unwrap() % n
         };
         for size in [1usize, 7, 100, 2000] {
-            let (mut s, c) = Session::create("{}", "sys", 0);
+            let (mut s, c) = Session::create(None, "sys", 0);
             let mut ids = vec![s.at(c).unwrap()];
             for _ in 0..size {
                 let parent = ids[if next(4) == 0 {

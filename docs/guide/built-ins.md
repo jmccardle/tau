@@ -1434,10 +1434,12 @@ Two options tune the ranking, for a use that is sensitive to it:
 ```
 
 `k1` is how much a repeated word adds (0: a node holds the word or it does not). `b` is how much
-a long text is marked down, from 0 (not at all) to 1.
+a long text is marked down, from 0 (not at all) to 1. A `k1` below 0 (or not finite) or a `b`
+outside 0 to 1 is refused with an error that names it.
 
 An extension or a frontend searches with `session.tree.search(query, at, limit=5)`, which
-returns node ids: with `at`, in that node's history; without, in the whole session.
+returns node ids: with `at`, in that node's history; without, in the whole session. It raises
+`ValueError` for a `k1`, `b` or `limit` out of range; a query with no words finds nothing.
 
 ## Let the model write a script over its tools
 
