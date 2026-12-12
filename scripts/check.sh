@@ -72,6 +72,14 @@ DIAGRAMS="$(mktemp)"
 trap 'kill "$DIAGRAMS_PID" 2>/dev/null || true; rm -f "$DIAGRAMS"' EXIT
 scripts/diagrams.sh --check >"$DIAGRAMS" 2>&1 &   # builds a feature-enabled core apart
 DIAGRAMS_PID=$!
+# `-n auto` counts the host's cores; a container's CPU quota (cgroup v2 `cpu.max`, "quota period")
+# may be fewer, and a worker per host core then starves every test of time. One per quota core.
+CPU_MAX=/sys/fs/cgroup/cpu.max
+if [ -z "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" ] && [ -r "$CPU_MAX" ] \
+    && read -r QUOTA PERIOD <"$CPU_MAX" && [ "$QUOTA" != max ]; then
+    export PYTEST_XDIST_AUTO_NUM_WORKERS=$(( QUOTA / PERIOD > 0 ? QUOTA / PERIOD : 1 ))
+    echo "pytest: $PYTEST_XDIST_AUTO_NUM_WORKERS workers, the CPU quota ($QUOTA/$PERIOD)"
+fi
 step "pytest";       "$PY" -m pytest -q tests
 step "wire coding";  "$PY" scripts/check_wire.py
 step "wire schema";  "$PY" scripts/schema.py --check   # docs/protocol.schema.json is generated (D21 §8)

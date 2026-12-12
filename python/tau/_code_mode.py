@@ -171,7 +171,11 @@ class _Session:
         self.target = target
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
-        self.run.check()
+        try:
+            self.run.check()
+        except BaseException:
+            work.close()  # a stopped script's call never starts: close it, or Python warns
+            raise
         future = asyncio.run_coroutine_threadsafe(work, self._loop)
         with self.run.waiting():
             return future.result()

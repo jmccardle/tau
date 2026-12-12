@@ -62,7 +62,10 @@ CLIENT = "term"
 PASSES = 10_000
 SETTLE_SECONDS = 30.0
 """`settle` gives up after both: passes alone end too soon on a slow machine while a worker
-thread (a token count, a tool) is out, which keeps the driver busy and never parks."""
+thread (a token count, a tool) is out, which keeps the driver busy and never parks. The seconds
+count from the last node the session wrote: a run that keeps writing (two hundred jobs started
+and cancelled, on a starved CI runner) is slow, not stuck; one that writes nothing for this long
+is stuck. `SCENARIO_SECONDS` bounds the whole scenario."""
 
 
 @dataclass(frozen=True)
@@ -369,6 +372,7 @@ class Harness:
         the clock. Re-raises what an effect or the pump died of.
         """
         quiet = passes = 0
+        written = len(self.session.tree)
         deadline = time.monotonic() + SETTLE_SECONDS
         while passes < PASSES or time.monotonic() < deadline:
             self.check()
@@ -377,8 +381,13 @@ class Harness:
                 await self._flush()
                 return
             passes += 1
+            if len(self.session.tree) != written:  # still writing: slow, not stuck
+                written = len(self.session.tree)
+                deadline = time.monotonic() + SETTLE_SECONDS
             await asyncio.sleep(0)
-        raise AssertionError(f"settle: not quiet after {passes} passes and {SETTLE_SECONDS} s")
+        raise AssertionError(
+            f"settle: not quiet after {passes} passes, nothing written for {SETTLE_SECONDS} s"
+        )
 
     async def _flush(self) -> None:
         """Remote clients have heard what the driver published: a response arrives after the
