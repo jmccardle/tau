@@ -318,12 +318,12 @@ impl Index {
         scratch.resize(self.lengths.len(), 0.0);
         let mut touched = std::mem::take(&mut self.touched);
         for list in lists {
-            for entry in list {
-                let slot = &mut scratch[entry.0];
+            for held in list {
+                let slot = &mut scratch[held.0];
                 if *slot == 0.0 {
-                    touched.push(u32::try_from(entry.0).expect("a node id"));
+                    touched.push(u32::try_from(held.0).expect("a node id"));
                 }
-                *slot += term(list, entry);
+                *slot += term(list, held);
             }
         }
         let found = self.top(
