@@ -587,7 +587,8 @@ class CodeMode:
 
     async def store(self, node: NodeHandle, text: Annotated[str, "the text to keep"]) -> str:
         """Keep text outside the conversation and get the id of the node that holds it. It is
-        not shown to you again; read it back in `code` with `slots[id]`."""
+        not shown to you again; read it back in `code` with `slots[id]`. `recall` does not
+        search it."""
         return f"node {node.append(node.id, Body.Custom(SLOT, text))}"
 
     async def code(
@@ -600,9 +601,9 @@ class CodeMode:
         """Run a Python script that calls your tools, and get back what it prints and the value
         of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
         and the hook answers each message sent to it. A `def` installs nothing: call
-        `pre_sample(f)`; a background script that ends with no hook is finished. What a
-        background script starts reports to it once `job_can_read = True` (`pre_sample` sets
-        it), else to you. Every other tool you have is a function with the same name and
+        `pre_sample(f)`; a background script that ends with no hook is finished. Its prints
+        reach you only in its report when it ends (a bot's: its last hook's); `send` reaches you
+        at once. Every other tool you have is a function with the same name and
         arguments, returning the tool's text: `out = bash("ls -la")`; an
         error raises `ToolError`, and so does an image when your model takes none (it holds the
         tool's text: calling again gives the same). `store(text)` keeps text and returns its node
@@ -610,10 +611,12 @@ class CodeMode:
         returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
         of dicts with id, kind ("user", "assistant", "results", ...), by and text.
         `pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
-        next messages in place of the model, with the variables this script leaves. f takes
+        next messages in place of the model, with the variables this script leaves;
+        `unhook(f)` removes it. f takes
         exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
         job or cursor, None from a person. In a background script, `receive()` returns the
-        messages sent to it.
+        messages sent to it; set `job_can_read = True` first to get the results of what it
+        starts (`pre_sample` sets it), else they go to you.
         `help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
         script has. `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script; several code calls in one

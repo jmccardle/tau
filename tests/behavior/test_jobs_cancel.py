@@ -151,3 +151,36 @@ async def test_two_cancels_of_one_job_in_a_batch_end_it_once(tmp_path: Path) -> 
     assert Outcome.Err("job:0:1 is being cancelled already") in said
     assert len(custom(h, "job_done")) == 1
     await h.close()
+
+
+PARENT_JOB = """
+code(source="while True:\\n    sleep(0.001)", background=True)
+while True:
+    sleep(0.001)
+"""
+
+
+@scenario
+async def test_a_cancelled_job_leaves_the_jobs_it_started_running(tmp_path: Path) -> None:
+    gate = Gate()
+    provider = FakeProvider(
+        [
+            script(PARENT_JOB, background=True),
+            Reply([call("cancel", "c2", job="job:0:1")], Stop.Tools, gate=gate),
+            asks(call("jobs", "c3")),
+            asks(call("cancel", "c4", job="job:0:2")),
+            say("done"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.until(lambda: len(h.session.cursors()) == 3)  # the job, and the job it started
+    gate.release()
+    await h.settle()
+    _, cancelled, listed, second = outcomes(h.bodies())
+    assert cancelled == Outcome.Ok("job:0:1 cancelled")
+    assert isinstance(listed, Outcome.Ok)
+    assert listed.value.startswith("job:0:2  on cursor 2  running")
+    assert second == Outcome.Ok("job:0:2 cancelled")
+    assert h.session.cursors() == [h.cursor]
+    await h.close()

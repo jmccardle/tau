@@ -122,7 +122,10 @@ rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 removes them: for a script that keeps running and must hear without ending its step. Each is
 logged as a `code_received` node beside the reply. A message can reach a job between its
 cursor being opened and its first step; it is then input on the walk, and the first
-`receive()` of the job's own script returns it with the rest. `messages` is what arrived before the script
+`receive()` of the job's own script returns it with the rest. The `code` tool's description says the two together, where `receive()` is
+introduced: set `job_can_read = True` first to get the results of what the script starts. A
+background script's prints reach its starter only in the report that ends it (a bot's: its last
+hook's); `send` is how it says anything sooner. `messages` is what arrived before the script
 began; `receive()` is what arrived since.
 
 ## Consequences

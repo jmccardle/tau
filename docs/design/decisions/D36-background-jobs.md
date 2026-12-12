@@ -162,7 +162,8 @@ not variables.
 
 `jobs()` lists each job not over: label, running or at rest, who started it, and what it runs (a
 script's source, cut to one line). It and `cancel` find a job by its label, wherever the cursor
-that carries it is. `cancel(job)`. `sleep(seconds)`.
+that carries it is. `cancel(job)` ends that job alone: what it started reports past it (section
+3) and keeps running, and the tool's description says so. `sleep(seconds)`.
 
 `send(text, to)` sends a message to another cursor: a `User` message authored by `jobs`, begun
 with the sender's name (`[job:0:1]`, `[agent:0:1]`, or `[cursor 2]`), which wakes the receiver.
@@ -171,7 +172,8 @@ read from its label `kind:P:N` (`tau._parents`), which `Agents` and `Jobs` both 
 and a sub-agent report the same way, and a script reads the same number as the variable
 `parent` (`None` on a cursor nothing started). `send` fails, naming the open cursors, when the
 cursor has no parent and names no `to`, and when the target is not open: the error is about the
-target, not about who may call the tool.
+target, not about who may call the tool. A send to the sender itself names the jobs and agents
+labelled with its number (`job:0:1 is cursor 1`): that number is the label's P, not a cursor.
 
 ## Consequences
 

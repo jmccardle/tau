@@ -146,6 +146,19 @@ class Job:
         return line if len(line) <= _SHOWN else f"{line[:_SHOWN]}..."
 
 
+def _own(node: NodeHandle) -> str:
+    """The jobs and agents of `node`'s cursor (labelled `job:P:N` or `agent:P:N` for it, P its
+    number) and their cursors, for the error of a `send` to itself: their number is not P."""
+    mine = (f"job:{node.cursor_id}:", f"agent:{node.cursor_id}:")
+    found = [
+        f"{label} is cursor {c}"
+        for c in node.cursors()
+        for label in node.cursor(c).labels
+        if label.startswith(mine)
+    ]
+    return f" ({', '.join(found)})" if found else ""
+
+
 def _carried(labels: Sequence[str]) -> list[str]:
     """The labels among `labels` that are jobs' (`job:P:N`)."""
     return [label for label in labels if label.startswith(PREFIX)]
@@ -469,7 +482,7 @@ class Jobs:
         self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]
     ) -> str:
         """End a background job that has not finished. It sends nothing more; what it already
-        sent may still arrive."""
+        sent may still arrive. Jobs it started keep running: cancel those too."""
         found = next((f for f in self._open(node) if f[2].label == job), None)
         if found is None:
             running = ", ".join(f[2].label for f in self._open(node)) or "none"
@@ -519,7 +532,7 @@ class Jobs:
                 f"your reply, or name a cursor with to (open: {others})"
             )
         if target == node.cursor_id:
-            raise ToolError(f"cursor {target} is this cursor: say it in your reply")
+            raise ToolError(f"cursor {target} is this cursor: say it in your reply{_own(node)}")
         if target not in node.cursors():
             whose = ", this cursor's parent," if to is None else ""
             raise ToolError(f"cursor {target}{whose} is not open (open: {others})")

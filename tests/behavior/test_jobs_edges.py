@@ -282,3 +282,23 @@ async def test_a_background_script_that_defines_a_hook_but_never_installs_it_is_
     await h.settle()
     assert outcomes(h.bodies())[-1] == Outcome.Ok("ready")
     await h.close()
+
+
+@scenario
+async def test_send_to_itself_names_the_jobs_labelled_with_its_number(tmp_path: Path) -> None:
+    slow = FakeTool("slow", "never", gate=Gate())
+    provider = FakeProvider(
+        [
+            asks(call("slow", background=True)),
+            asks(call("send", "c2", text="hi", to=0)),
+            asks(call("cancel", "c3", job="job:0:1")),
+            say("done"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, tools=[slow], extensions=[Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert outcomes(h.bodies())[1] == Outcome.Err(
+        "cursor 0 is this cursor: say it in your reply (job:0:1 is cursor 1)"
+    )
+    await h.close()
