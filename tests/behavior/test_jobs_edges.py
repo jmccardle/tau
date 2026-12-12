@@ -254,3 +254,31 @@ async def test_a_job_whose_starter_is_closed_tells_the_session_instead(tmp_path:
         for n in h.notices()
     ), h.notices()
     await h.close()
+
+
+@scenario
+async def test_a_background_script_that_defines_a_hook_but_never_installs_it_is_told(
+    tmp_path: Path,
+) -> None:
+    source = "def on_message(messages):\n    return 'hi'\ndef other(x):\n    pass\n'ready'"
+    provider = FakeProvider(
+        [
+            script(source, background=True),
+            say("started"),
+            say("oh"),
+            script(source, "c2"),
+            say("done"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    assert users(h)[1] == (
+        "[job:0:1] code finished:\nready\n[note: on_message(messages) is defined, not installed, "
+        "so this job is over: a bot calls pre_sample(on_message) before its script ends]"
+    )
+    assert h.session.cursors() == [h.cursor]
+    await h.send("again")  # on a cursor that is no job, defining a function says nothing more
+    await h.settle()
+    assert outcomes(h.bodies())[-1] == Outcome.Ok("ready")
+    await h.close()

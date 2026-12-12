@@ -264,8 +264,8 @@ async def test_send_with_no_parent_says_so_and_names_the_open_cursors(tmp_path: 
     await h.settle()
     assert outcomes(h.bodies()) == [
         Outcome.Err(
-            "this cursor has no parent to send to (no job or agent started it): "
-            "name a cursor with to (open: none)"
+            "this cursor has no parent to send to (no job or agent started it): say it in "
+            "your reply, or name a cursor with to (open: none)"
         )
     ]
     await h.close()

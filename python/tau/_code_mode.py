@@ -63,7 +63,7 @@ from tau._code_run import (
 from tau._code_state import NAMESPACE, Result, State, latest, local_function, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
-from tau._parents import CODE_READS, parent, reads, unsigned, values_of
+from tau._parents import CODE_READS, is_job, parent, reads, unsigned, values_of
 from tau._protocols import CallDraft, Progress
 from tau._recall import (
     SLOT,
@@ -599,8 +599,11 @@ class CodeMode:
     ) -> str:
         """Run a Python script that calls your tools, and get back what it prints and the value
         of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
-        and the hook answers each message sent to it. Every other tool you have is a function
-        with the same name and arguments, returning the tool's text: `out = bash("ls -la")`; an
+        and the hook answers each message sent to it. A `def` installs nothing: call
+        `pre_sample(f)`; a background script that ends with no hook is finished. What a
+        background script starts reports to it once `job_can_read = True` (`pre_sample` sets
+        it), else to you. Every other tool you have is a function with the same name and
+        arguments, returning the tool's text: `out = bash("ls -la")`; an
         error raises `ToolError`, and so does an image when your model takes none (it holds the
         tool's text: calling again gives the same). `store(text)` keeps text and returns its node
         id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
@@ -610,8 +613,7 @@ class CodeMode:
         next messages in place of the model, with the variables this script leaves. f takes
         exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
         job or cursor, None from a person. In a background script, `receive()` returns the
-        messages sent to it, and `job_can_read = True` makes what it starts report to it, not to
-        your parent.
+        messages sent to it.
         `help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
         script has. `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script; several code calls in one
@@ -660,8 +662,24 @@ class CodeMode:
         groups = session.result(kept if installs else None, ran.error is not None)
         if groups != session.installed:
             extend(node, node.cursor_id, hooks_body(groups), value=True)
+        if not groups and ran.error is None:
+            notes.extend(_uninstalled(node, script, namespace))
         said, error = _said(script, ran, "".join(session.printed))
         return _answer(said, [*notes, *lost], error)
+
+
+def _uninstalled(node: NodeHandle, script: Script, namespace: dict[str, object]) -> list[str]:
+    """For a job's script that ends with no hook: a note for each top-level `def` of it whose one
+    parameter is `messages`, a hook it defined but did not install, so the job is over."""
+    if not is_job(node.cursor(node.cursor_id).labels, node.reference_walk(node.cursor_id)):
+        return []
+    return [
+        f"note: {name}(messages) is defined, not installed, so this job is over: a bot calls "
+        f"pre_sample({name}) before its script ends"
+        for name, _ in script.definitions
+        if isinstance(made := namespace.get(name), types.FunctionType)
+        and list(inspect.signature(made).parameters) == ["messages"]
+    ]
 
 
 def _firing(node: NodeHandle, extension: str) -> bool:

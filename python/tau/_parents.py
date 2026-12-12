@@ -153,13 +153,13 @@ def reply_to(node: "NodeHandle") -> int:
     from the cursor's labels and its reference walk, never from where it stands."""
     labels = node.cursor(node.cursor_id).labels
     definition = node.reference_walk(node.cursor_id)
-    if not _is_job(labels, definition) or reads(configuration_branch(definition) or []):
+    if not is_job(labels, definition) or reads(configuration_branch(definition) or []):
         return node.cursor_id
     own = parent(labels)
     return node.cursor_id if own is None else own
 
 
-def _is_job(labels: Iterable[str], definition: Sequence[Node]) -> bool:
+def is_job(labels: Iterable[str], definition: Sequence[Node]) -> bool:
     """Whether a cursor that carries `labels` and has the reference walk `definition` is a job:
     it carries the label that a `job` node on that walk records. Where it stands says nothing."""
     carried = set(labels)
