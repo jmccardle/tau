@@ -192,7 +192,8 @@ async def test_clear_under_an_unset_root_keeps_a_model_set_after_the_system(
 @scenario
 async def test_an_agent_on_a_branch_whose_prefix_has_no_model_gets_one(tmp_path: Path) -> None:
     """An agent opens at the end of the prefix; where the prefix has no model (it was set after
-    the System) a `Config` naming the branch's model is written there first."""
+    the System) a `Config` naming the branch's model is put there first, as a value (D39 section
+    1): the one `/model` wrote there is equal, so the agent's line starts under it."""
     call = json.dumps({"task": "look"})
     h = await Harness.create(
         tmp_path,
@@ -214,7 +215,10 @@ async def test_an_agent_on_a_branch_whose_prefix_has_no_model_gets_one(tmp_path:
     assert sample_errors(h) == []
     agent_walk = [h.session.tree.node(i) for i in h.provider.requests[1].walk]
     assert [type(n.body) for n in agent_walk[:3]] == [Body.Config, Body.System, Body.Config]
-    assert agent_walk[2].body == Body.Config(model_config(FAKE_MODEL))
+    assert agent_walk[2].body == Body.Config(
+        Config(json.dumps({"model": FAKE_MODEL}, separators=(",", ":")))
+    )
+    assert agent_walk[2].id in h.provider.requests[0].walk, "the Config `/model` wrote"
     await h.close()
 
 

@@ -14,6 +14,7 @@ from shipped import shipped
 from tau import (
     Agents,
     Body,
+    Config,
     Ending,
     Labels,
     ModelCatalog,
@@ -486,6 +487,77 @@ async def test_the_model_option_picks_the_agents_model_and_without_it_the_branch
         config=model_config("cheap"),
     )
     assert [r.model.model for r in h.provider.requests] == ["cheap", "cheap", "cheap"]
+    await h.close()
+
+
+def model_children(h: Harness, under: int) -> list[int]:
+    """The children of `under` that are `Config` nodes setting a model."""
+    tree = h.session.tree
+    return [
+        c
+        for c in tree.children(under)
+        if isinstance(body := tree.node(c).body, Body.Config)
+        and body.config.data is not None
+        and "model" in json.loads(body.config.data)
+    ]
+
+
+def task_parent(h: Harness, task: str) -> int | None:
+    """The parent of the `User` node that gave an agent `task`."""
+    return next(n.parent for n in h.nodes() if n.body == Body.User(task))
+
+
+@scenario
+async def test_two_agents_on_one_model_share_one_config_their_lines_siblings_under_it(
+    tmp_path: Path,
+) -> None:
+    """D39 section 1: a model `Config` is a value, written once under a node."""
+    script = [
+        delegating(agent("a", "x")),
+        say("r1"),
+        delegating(agent("b", "y")),
+        say("r2"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        catalog=two_models(),
+        config=model_config(FAKE_MODEL, {"agents": {"model": "cheap"}}),
+    )
+    prefix_end = h.provider.requests[0].walk[2]
+    [cheap] = model_children(h, prefix_end)
+    assert h.session.tree.node(cheap).body == Body.Config(Config('{"model":"cheap"}'))
+    assert task_parent(h, "x") == task_parent(h, "y") == cheap
+    assert [r.model.model for r in h.provider.requests] == [
+        FAKE_MODEL,
+        "cheap",
+        FAKE_MODEL,
+        "cheap",
+        FAKE_MODEL,
+    ]
+    await h.close()
+
+
+@scenario
+async def test_an_agent_reuses_an_equal_config_already_under_the_prefix(tmp_path: Path) -> None:
+    """Equal as JSON: the existing child's spacing differs from what the agent would write."""
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([delegating(agent("a", "x")), say("r"), say("done")]),
+        extensions=[Agents()],  # pyright: ignore[reportArgumentType]
+        config=model_config(FAKE_MODEL, {"agents": {"model": "cheap"}}),  # pyright: ignore[reportArgumentType]
+        catalog=two_models(),
+    )
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    there = h.session.append(at, Body.Config(Config('{"model": "cheap"}')), by, 0)
+    await h.send("go")
+    await h.settle()
+    assert h.provider.requests[0].walk[2] == at, "the prefix ends where the cursor stood"
+    assert model_children(h, at) == [there]
+    assert task_parent(h, "x") == there
+    assert h.provider.requests[1].model.model == "cheap"
     await h.close()
 
 

@@ -32,13 +32,13 @@ from dataclasses import dataclass
 from typing import Annotated, cast
 
 from tau._code_hooks import first_place
-from tau._config import configured, model_config
+from tau._config import configured
 from tau._core import Body, CursorClosed, Ending, Node, NoSuchLabel, Part
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._lines import prefix_length
 from tau._parents import configuration_branch, reply_to, values_of
 from tau._tools import ToolError
-from tau._value_nodes import value_child
+from tau._value_nodes import canonical_config, value_child
 from tau._values import Model
 
 TOOL = "agent"
@@ -162,13 +162,14 @@ class Agents:
 
     def _start(self, node: NodeHandle, model: str | None) -> tuple[int, str]:
         """A new agent: a cursor at the end of the prefix, on `model` (the branch's own if none;
-        a `Config` naming it is written there unless the prefix is on it already, as it is not
-        where none is configured, D39), labelled `agent:P:N` for the calling cursor `P` and the
-        first `N` it has not used."""
+        a `Config` naming it is put there as a value unless the prefix is on it already, as it is
+        not where none is configured, D39: an equal child of the prefix's end is reused, so the
+        agents on one model start side by side under one `Config`), labelled `agent:P:N` for the
+        calling cursor `P` and the first `N` it has not used."""
         at = self._prefix_end(node)
         wanted = model or node.model()
         if wanted != configured(lambda: node.model(at=at)):
-            at = node.append(at, Body.Config(model_config(wanted)))
+            at = value_child(node, at, canonical_config(wanted, {}))
         child = node.open(at)
         number = 1
         to = reply_to(node)
