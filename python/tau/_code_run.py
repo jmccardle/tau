@@ -229,16 +229,18 @@ class Run:
         self._seconds = seconds
         self._left = seconds
         self._since = time.monotonic()
+        self._waiting = False
         self._stopped = threading.Event()
 
     def stop(self) -> None:
         self._stopped.set()
 
     def check(self) -> None:
-        """`Stopped` if the run is to end."""
+        """`Stopped` if the run is to end. While it waits, only an abort ends it: the lines run
+        then (the wait's own Python, traced like the script's) are not the script's time."""
         if self._stopped.is_set():
             raise Stopped("the call was aborted")
-        if time.monotonic() - self._since > self._left:
+        if not self._waiting and time.monotonic() - self._since > self._left:
             raise Stopped(
                 f"the script ran for over {self._seconds:g} s, not counting its tool calls"
             )
@@ -246,10 +248,12 @@ class Run:
     @contextlib.contextmanager
     def waiting(self) -> Generator[None]:
         self._left -= time.monotonic() - self._since
+        self._waiting = True
         try:
             yield
-        finally:
+        finally:  # in this order: each line is checked before it runs
             self._since = time.monotonic()
+            self._waiting = False
 
     def _watch(self, _where: object, _event: str, _arg: object) -> object:
         self.check()

@@ -4,6 +4,7 @@ A script calls the step's tools as functions, through their hooks. What it does 
 the reply that called it; what it leaves (definitions and variables) is saved there too, and the
 next script on that branch starts from it."""
 
+import asyncio
 import base64
 import json
 import pickle
@@ -501,6 +502,24 @@ async def test_a_script_over_its_seconds_is_stopped(tmp_path: Path) -> None:
     await h.send("go")
     await h.settle()
     assert said(h) == ("ERR stopped: the script ran for over 0.05 s, not counting its tool calls")
+    await h.close()
+
+
+@scenario
+async def test_a_tool_call_longer_than_the_scripts_seconds_is_not_counted(tmp_path: Path) -> None:
+    async def hold() -> str:
+        """Answer once longer than the script's seconds have passed."""
+        await asyncio.sleep(0.2)  # the condition under test: the call outlasts the 0.05 s budget
+        return "held"
+
+    provider = FakeProvider([script("a = hold()\nb = hold()\na + b"), say("done")])
+    config: Config = model_config(FAKE_MODEL, {"code": {"seconds": 0.05}})
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[hold], extensions=[CodeMode()], config=config
+    )
+    await h.send("go")
+    await h.settle()
+    assert said(h) == "heldheld"
     await h.close()
 
 
