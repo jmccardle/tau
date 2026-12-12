@@ -7,12 +7,15 @@ latest keeps its results. The result is a new line beside the old, and the curso
 import json
 from pathlib import Path
 
+import pytest
 from fakes import FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 
 from tau import (
     Author,
     Body,
+    CommandFailed,
+    Config,
     Node,
     Outcome,
     Part,
@@ -314,4 +317,27 @@ async def test_long_strings_inside_lists_and_objects_are_pruned_too(tmp_path: Pa
         'assistant call:e:{"path": "p.txt", "edits": [{"old": "[pruned: 300 chars]", '
         '"new": "short"}], "n": 3}'
     ]
+    await h.close()
+
+
+@scenario
+async def test_prune_on_a_branch_that_cleared_the_model_refuses_naming_the_clear(
+    tmp_path: Path,
+) -> None:
+    """D39 section 3: `{"model": null}` clears the model from that node down. Prune needs the
+    model (its image rule), so it refuses and writes nothing; a clear it passes is copied like
+    every `Config` (`test_prune_keeps_the_config_nodes_it_passes`): no line it writes loses one."""
+    h = await talked(tmp_path)
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    cleared = h.session.append(at, Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.settle()
+    nodes = len(h.session.tree)
+    with pytest.raises(
+        CommandFailed, match=rf"no model is configured: the Config at node {cleared} clears"
+    ):
+        await prune(h)
+    assert len(h.session.tree) == nodes
+    assert h.session.cursor(h.cursor).at == cleared
     await h.close()

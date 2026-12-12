@@ -16,6 +16,7 @@ from world import World, loaded
 from tau import (
     Body,
     CommandFailed,
+    Config,
     Ending,
     Part,
     Skills,
@@ -288,4 +289,30 @@ async def test_clear_refuses_a_branch_with_no_system_prompt(tmp_path: Path) -> N
     await h.settle()
     with pytest.raises(CommandFailed, match="no system prompt"):
         await h.run("clear")
+    await h.close()
+
+
+@scenario
+async def test_clear_keeps_a_branch_that_cleared_the_prefix_model_without_one(
+    tmp_path: Path,
+) -> None:
+    """D39 section 3: `{"model": null}` clears the model from that node down. The prefix names a
+    model; the branch cleared it, so a sample fails naming the clear, after `/clear` as before."""
+    h = await session(tmp_path, "one", catalog=MODELS, config=model_config("a"))
+    await talk(h, "hello")
+    by = h.session.tree.node(at(h)).by
+    cleared = h.session.append(at(h), Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.settle()
+    await h.run("clear")
+    await h.settle()
+    walk = h.session.tree.walk(at(h))
+    configs = [n for n in walk if isinstance(n.body, Body.Config)]
+    assert configs[-1].body == Body.Config(Config('{"model":null}'))
+    await talk(h, "again")
+    assert (await h.view()).ending == Ending.Failed(
+        f"no model is configured: the Config at node {configs[-1].id} clears the model; /model "
+        "sets one (`--model NAME` or the `default_model` setting starts with one)"
+    )
+    assert len(h.provider.requests) == 1, "only the first message was sampled"
     await h.close()

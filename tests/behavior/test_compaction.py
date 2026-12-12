@@ -22,6 +22,7 @@ from tau import (
     Body,
     CommandFailed,
     Compaction,
+    Config,
     Ending,
     ModelCatalog,
     Next,
@@ -924,4 +925,28 @@ async def test_a_first_message_too_big_by_its_bytes_says_why_and_how_to_send_it(
     )
     await say(h, "word " * 50_000)
     assert (await h.view()).hook_error is None, "with automatic compaction off it is sent"
+    await h.close()
+
+
+@scenario
+async def test_compact_on_a_branch_that_cleared_the_model_refuses_naming_the_clear(
+    tmp_path: Path,
+) -> None:
+    """D39 section 3: `{"model": null}` clears the model from that node down. Compaction counts
+    the line for its model, so it refuses and writes nothing; the `Config` nodes it passes are
+    copied (`test_the_config_nodes_of_the_head_are_copied_so_the_branch_keeps_its_options`), so
+    no line it writes loses a clear."""
+    h = await talk_to_the_edge(tmp_path, model="b")
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    cleared = h.session.append(at, Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.settle()
+    nodes = len(h.session.tree)
+    with pytest.raises(
+        CommandFailed, match=rf"no model is configured: the Config at node {cleared} clears"
+    ):
+        await h.run("compact")
+    assert len(h.session.tree) == nodes
+    assert h.session.cursor(h.cursor).at == cleared
     await h.close()
