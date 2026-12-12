@@ -463,7 +463,7 @@ class Jobs:
     async def cancel(
         self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]
     ) -> str:
-        """End a background job now. Nothing more is sent to you from it."""
+        """End a background job that has not finished. Nothing more is sent to you from it."""
         found = next((f for f in self._open(node) if f[2].label == job), None)
         if found is None:
             running = ", ".join(f[2].label for f in self._open(node)) or "none"
@@ -496,7 +496,7 @@ class Jobs:
         """Send a message to another cursor now, and keep going. With no `to` it goes to your
         parent: the cursor that started you, if you are a background job or a sub-agent (in a
         script, `parent` is its number). For a script that watches something: send when it
-        changes."""
+        changes. A job's or agent's cursor closes when it finishes."""
         labels = node.cursor(node.cursor_id).labels
         target = parent(labels) if to is None else to
         others = ", ".join(str(c) for c in node.cursors() if c != node.cursor_id) or "none"

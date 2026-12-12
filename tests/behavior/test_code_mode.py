@@ -276,8 +276,10 @@ async def test_builtins_that_compose_are_there_and_files_are_not(tmp_path: Path)
         "open('x')",
         "import os",
         "eval('1')",
+        "import time",
+        tools=(shout, FakeTool("sleep", "slept")),
     )
-    first, second, third, fourth = outcomes(h)
+    first, second, third, fourth, fifth = outcomes(h)
     assert first == Outcome.Ok(repr(('[["a", 2], ["b", 1]]', 6, 2)))
     assert isinstance(second, Outcome.Err)
     assert second.error.startswith("NameError: name 'open' is not defined")
@@ -285,6 +287,9 @@ async def test_builtins_that_compose_are_there_and_files_are_not(tmp_path: Path)
     assert third.error.startswith("ImportError: cannot import os: a script has collections, ")
     assert isinstance(fourth, Outcome.Err)
     assert fourth.error.startswith("NameError: name 'eval' is not defined")
+    assert isinstance(fifth, Outcome.Err)
+    assert "everything else; to wait, call the sleep tool: sleep(seconds)" in fifth.error
+    assert "sleep tool" not in third.error, "only `time` is pointed to `sleep`"
     await h.close()
 
 
@@ -317,16 +322,17 @@ async def test_variables_functions_and_classes_stay_for_the_next_script(tmp_path
 async def test_what_cannot_be_pickled_is_not_kept_and_the_call_says_so(tmp_path: Path) -> None:
     h = await scripted(
         tmp_path,
-        "kept = 1\ngen = (i for i in range(3))\nfn = lambda: 1\n'ok'",
-        "kept, 'gen' in dir(), 'fn' in dir()",
+        "def make():\n    def inner():\n        pass\n    return inner\n"
+        "kept = 1\ngen = (i for i in range(3))\nfn = lambda: 1\nmade = make()\n'ok'",
+        "kept, 'gen' in dir(), 'fn' in dir(), 'made' in dir()",
     )
     first, second = outcomes(h)
-    assert isinstance(first, Outcome.Ok)
-    lines = first.value.split("\n")
-    assert lines[0] == "ok"
-    assert lines[1].startswith("[fn was not kept (")
-    assert lines[2] == "[gen was not kept (TypeError: cannot pickle 'generator' object)]"
-    assert second == Outcome.Ok(repr((1, False, False)))
+    assert first == Outcome.Ok(
+        "ok\n[fn was not kept: it is a lambda; only a top-level def is kept]\n"
+        "[gen was not kept (TypeError: cannot pickle 'generator' object)]\n"
+        "[made was not kept: it is inner, defined inside make; only a top-level def is kept]"
+    )
+    assert second == Outcome.Ok(repr((1, False, False, False)))
     await h.close()
 
 

@@ -42,7 +42,8 @@ async def agent(
 ```
 
 Give a task to a sub-agent that starts with a fresh context and returns its final
-reply. With `to`, send a follow-up to an agent you used before; it remembers its work.
+reply. With `to`, send a follow-up to an agent you used before; it remembers its work. It
+ends when it answers: for one that stays and handles messages, start a bot with `code`.
 
 ## Attachments
 
@@ -397,18 +398,20 @@ async def code(
 ```
 
 Run a Python script that calls your tools, and get back what it prints and the value
-of its last expression. Every other tool you have is a function with the same name and
-arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`,
-and so does an image when your model takes none (it holds the tool's text: calling again
-gives the same). `store(text)` keeps text and returns its node id, and `slots[id]` reads
-a node's text. If you have the `recall` tool, `recall(query)` returns the ids of matching
-nodes, not text. `walk()` is the conversation so far,
-a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-`pre_sample(f)` (or `@pre_sample` on a def) makes f answer this cursor's next messages
-in place of the model, with the variables this script leaves. f takes exactly one
-argument, the new messages: `def f(messages):`. In a background script, `receive()`
-returns the messages sent to
-it, and `job_can_read = True` makes what it starts report to it, not to your parent.
+of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
+and the hook answers each message sent to it. Every other tool you have is a function
+with the same name and arguments, returning the tool's text: `out = bash("ls -la")`; an
+error raises `ToolError`, and so does an image when your model takes none (it holds the
+tool's text: calling again gives the same). `store(text)` keeps text and returns its node
+id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
+returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
+of dicts with id, kind ("user", "assistant", "results", ...), by and text.
+`pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
+next messages in place of the model, with the variables this script leaves. f takes
+exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
+job or cursor, None from a person. In a background script, `receive()` returns the
+messages sent to it, and `job_can_read = True` makes what it starts report to it, not to
+your parent.
 `help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
 script has. `parent` is the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script; several code calls in one
@@ -1079,7 +1082,7 @@ result is sent to you when it finishes.
 async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
 ```
 
-End a background job now. Nothing more is sent to you from it.
+End a background job that has not finished. Nothing more is sent to you from it.
 
 ### Jobs.sleep
 
@@ -1105,7 +1108,7 @@ async def send(
 Send a message to another cursor now, and keep going. With no `to` it goes to your
 parent: the cursor that started you, if you are a background job or a sub-agent (in a
 script, `parent` is its number). For a script that watches something: send when it
-changes.
+changes. A job's or agent's cursor closes when it finishes.
 
 ## LabelName
 

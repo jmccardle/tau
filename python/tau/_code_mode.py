@@ -60,7 +60,7 @@ from tau._code_run import (
     safe_builtins,
     tool_function,
 )
-from tau._code_state import NAMESPACE, Result, State, latest, restore, save
+from tau._code_state import NAMESPACE, Result, State, latest, local_function, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject
 from tau._parents import CODE_READS, parent, reads, unsigned, values_of
@@ -280,6 +280,11 @@ class _Session:
                 return name
             if self._decorating(hook, name):
                 return name
+            if (local := local_function(hook)) is not None:
+                raise TypeError(
+                    f"a hook is a top-level def, not {local}, which is not kept: write "
+                    "def name(messages): at the top level, reading the script's variables"
+                )
         raise TypeError(
             "a hook is a function this script or an earlier one defined with def, at the top level"
         )
@@ -300,7 +305,8 @@ class _Session:
     def pre_sample(self, hook: Any) -> Any:
         """Install `hook(messages)` on this cursor: from now on, when new messages arrive, it
         runs as a script in place of the model, with `messages` the new ones (as `walk()` gives
-        them; `m["sender"]` says who sent one). What it returns is the reply; on a cursor with a
+        them; `m["sender"]` names the job or cursor that sent one, such as `job:0:1` or `cursor 2`,
+        and is None for a person's message). What it returns is the reply; on a cursor with a
         model, returning None lets the model answer. Returns `hook`, so `@pre_sample` on a `def`
         works too. `unhook(hook)` removes it. In a background script it makes the job a bot: it
         stays, handling what is sent to it, until its last hook is removed.
@@ -592,18 +598,20 @@ class CodeMode:
         source: Annotated[str, "the Python script to run"],
     ) -> str:
         """Run a Python script that calls your tools, and get back what it prints and the value
-        of its last expression. Every other tool you have is a function with the same name and
-        arguments, returning the tool's text: `out = bash("ls -la")`; an error raises `ToolError`,
-        and so does an image when your model takes none (it holds the tool's text: calling again
-        gives the same). `store(text)` keeps text and returns its node id, and `slots[id]` reads
-        a node's text. If you have the `recall` tool, `recall(query)` returns the ids of matching
-        nodes, not text. `walk()` is the conversation so far,
-        a list of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-        `pre_sample(f)` (or `@pre_sample` on a def) makes f answer this cursor's next messages
-        in place of the model, with the variables this script leaves. f takes exactly one
-        argument, the new messages: `def f(messages):`. In a background script, `receive()`
-        returns the messages sent to
-        it, and `job_can_read = True` makes what it starts report to it, not to your parent.
+        of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
+        and the hook answers each message sent to it. Every other tool you have is a function
+        with the same name and arguments, returning the tool's text: `out = bash("ls -la")`; an
+        error raises `ToolError`, and so does an image when your model takes none (it holds the
+        tool's text: calling again gives the same). `store(text)` keeps text and returns its node
+        id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
+        returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
+        of dicts with id, kind ("user", "assistant", "results", ...), by and text.
+        `pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
+        next messages in place of the model, with the variables this script leaves. f takes
+        exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
+        job or cursor, None from a person. In a background script, `receive()` returns the
+        messages sent to it, and `job_can_read = True` makes what it starts report to it, not to
+        your parent.
         `help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
         script has. `parent` is the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script; several code calls in one

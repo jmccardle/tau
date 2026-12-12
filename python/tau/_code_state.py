@@ -25,6 +25,7 @@ import builtins
 import io
 import json
 import pickle
+import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -233,6 +234,24 @@ def _named(
     return named
 
 
+def local_function(value: object) -> str | None:
+    """What `value` is, if it is a function that cannot be kept because it has no top-level
+    name to be found by (`"a lambda"`, `"f, defined inside g"`); `None` for anything else."""
+    if not isinstance(value, types.FunctionType):
+        return None
+    if value.__name__ == "<lambda>":
+        return "a lambda"
+    outer, local, _ = value.__qualname__.rpartition(".<locals>.")
+    return f"{value.__name__}, defined inside {outer}" if local else None
+
+
+def _not_kept(name: str, value: object, error: Exception) -> str:
+    local = local_function(value)
+    if local is not None:
+        return f"{name} was not kept: it is {local}; only a top-level def is kept"
+    return f"{name} was not kept ({type(error).__name__}: {error})"
+
+
 def _pickled(
     values: dict[str, object],
     named: Mapping[int, tuple[str, str]],
@@ -248,7 +267,7 @@ def _pickled(
             try:
                 _copied({name: values[name]}, named, namespace)
             except Exception as e:
-                lost.append(f"{name} was not kept ({type(e).__name__}: {e})")
+                lost.append(_not_kept(name, values[name], e))
                 del values[name]
         return _copied(values, named, namespace), lost
 

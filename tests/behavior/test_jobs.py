@@ -628,6 +628,38 @@ async def test_only_a_function_a_script_defined_is_a_hook(tmp_path: Path) -> Non
 
 
 @scenario
+async def test_a_closure_or_a_lambda_is_refused_as_a_hook_when_it_is_installed(
+    tmp_path: Path,
+) -> None:
+    closure = "\n".join(
+        [
+            "def make():",
+            "    def hook(messages):",
+            "        pass",
+            "    return hook",
+            "pre_sample(make())",
+        ]
+    )
+    lam = "pre_sample(lambda messages: None)"
+    provider = FakeProvider([script(closure), script(lam, "c2"), say("done")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    fix = "which is not kept: write def name(messages): at the top level, reading the script's "
+    assert outcomes(h.bodies()) == [
+        Outcome.Err(
+            f"TypeError: a hook is a top-level def, not hook, defined inside make, {fix}"
+            "variables (line 5: pre_sample(make()))"
+        ),
+        Outcome.Err(
+            f"TypeError: a hook is a top-level def, not a lambda, {fix}variables "
+            "(line 1: pre_sample(lambda messages: None))"
+        ),
+    ]
+    await h.close()
+
+
+@scenario
 async def test_a_bot_whose_own_script_fails_is_over_and_says_so(tmp_path: Path) -> None:
     source = "def f(messages):\n    pass\npre_sample(f)\nprint('up', flush=True)\n1 / 0"
     provider = FakeProvider([script(source, background=True), say("started"), say("oh")])
