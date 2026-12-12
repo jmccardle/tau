@@ -827,10 +827,16 @@ that matches decides.
 }
 ```
 
-A switch writes a `Config` node and a `Custom` node of kind `route` saying why (`prefix`, or the
-regex), both before your message, and tells every client `now on local:coder (/```/)`, under the
-router's name: a model switch on a branch concerns everyone watching it. Nothing is written when the branch is on that model already. `once` puts the branch back on
-the model it was on before the router first switched it, after the turn's last reply. `/route off`
+A switch tells every client `now on local:coder (/```/)`, under the router's name, and writes
+where the model is decided. On a cursor that follows its line's model, it writes a `Config` node and
+a `Custom` node of kind `route` before your message: the switch belongs to that line, for every
+cursor on it. On a cursor with a model of its own (`/cursor_model`), it changes that cursor's own
+model instead, as `/cursor_model` would, and writes the `route` node beside it: the switch goes with
+that cursor wherever it is moved. The `route` node says why (`prefix`, or the regex) and what model
+it replaced. Nothing is written when the model in force is already the one chosen. `once`, after
+the turn's last reply, puts back the model the switch replaced, where it was; if something else
+(`/model`, `/cursor_model`) has changed the model since, it leaves it alone. (This rule is proposed
+for 0.19 and pending review.) `/route off`
 (or `/config router enabled=false`) stops the table and leaves the prefix. A `!name` that is not a
 configured model is not a prefix: it goes to the model as typed.
 

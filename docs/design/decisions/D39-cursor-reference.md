@@ -193,7 +193,8 @@ each time the cursor generates, no more. The reply is written under that node.
   appends, as a value node, the canonical `{"model":null}` under the cursor's reference and moves
   the reference to it. **A `Config` whose `model` is `null` clears the model** from that node
   down, until a later node names one; the options are as they were. This is a rule of the one
-  fold every reader of settings uses (and of each reader of the model alone: `/fork`'s, `router`'s).
+  fold every reader of settings uses (and of each reader of the model alone: `/fork`'s, and
+  `router`'s, which reads which `Config` decides the model).
   So the cursor follows its line's model again and keeps every other setting, hook and tool; a
   line its model was already placed on keeps that model, as any line keeps its `Config`. It writes
   nothing for a cursor whose settings name no model, so repeating it writes nothing; `/cursor_model
@@ -203,6 +204,20 @@ each time the cursor generates, no more. The reply is written under that node.
   `None` where a parameter is nullable and `none` is not a text it takes as itself
   (`tau.commandline.value`): a model named `none` is therefore not one `/cursor_model` can be
   typed, and a bare `/cursor_model` removes the override too.
+
+- **An override records what it replaced** (John, 2026-12-12; proposed, pending John). An
+  extension that overrides a setting writes it at the level where that setting is decided (the
+  line, or the cursor's configuration branch when its settings name it), and records what it
+  replaced in a node of its own written beside it. Undoing reads that node, walking for its own
+  nodes on the line and on the reference walk; it never guesses the earlier setting from who wrote
+  the `Config` nodes. The first user is `router`: on a cursor with its own model, a route is the
+  model appended under the reference (as `/cursor_model` does) with a `route` node recording the
+  cursor's model before; on a cursor that follows its line, both go on the line as before. `once`
+  puts back what the newest `route` node records, at its level, only while the `Config` written with
+  it still decides the model there. A `route` node on a configuration branch is a mark of one
+  event, as `job_called` is (section 1). So a route that is not undone on a cursor with its own
+  model follows that cursor wherever it is moved; on a line-following cursor it belongs to the line.
+  Routes written before this record nothing, and nothing is put back for them.
 
 ### 4. Definitions: jobs, bots, agents
 

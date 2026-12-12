@@ -2397,10 +2397,26 @@ built-in `router` (`_router.py`; not exported), options `when`, `use`, `enabled`
 
 The built-in extension that picks the model for a turn at `pre_input`: a `!model ` prefix naming a
 configured model (`cursor.models()`) is stripped from the text and decides; else the first regex
-of `when` that matches picks the model at the same index of `use`. A change writes a `Config`
-node and a `Custom` node of kind `route` (`{"model", "why"}`) before the `User` node, and a
-`Notice` to every client (`now on MODEL (WHY)`); nothing is written when `cursor.model()` is already it. `once` restores
-the model the branch had before the router's first `Config`, after the turn's last reply.
+of `when` that matches picks the model at the same index of `use`. A change sends a `Notice` to every
+client (`now on MODEL (WHY)`). Proposed 2026-12-12, pending John: it overrides the model **at the
+level where it is decided** (D39 section 3, "An override records what it replaced"), and writes
+nothing where the model in force there is already the one chosen. For a cursor that follows its line
+it writes a `Config` node and a `Custom` node of kind `route` on the line, before the `User` node:
+the route belongs to the line. For a cursor with a model of its own (`/cursor_model`) it appends the
+model to the cursor's configuration branch under its reference, as `/cursor_model` does, then the
+`route` node, and moves the reference: section 3 places the model on the line before the sample,
+and the route follows the cursor wherever it is moved. There the `route` node is a mark of one event,
+as `job_called` is; no reader of values reads it.
+
+A `route` node's data is `{"model", "why", "was", "on"}`: the model chosen, why (`/REGEX/` or
+`prefix`), what it replaced (`was`: the model in force at that level, `null` for none), and the level
+(`on`: `"line"` or `"cursor"`). `once`, after the turn's last reply, reads the router's newest `route`
+node on the line and on the configuration branch, and puts back `was` at its level (on the line a
+`Config` that clears the model for `null`; on the cursor a model appended under the reference, which
+is not moved back). It puts back only what the router changed: only while the `Config` written with
+that route still decides the model at its level, so after a `/model`, a `/cursor_model` or a putting
+back it writes nothing. A `route` node without `was` (written before 2026-12-12) records nothing to
+put back.
 
 ### tool not offered
 `Err("tool not offered: X")` · D24 section 8, driver · new (8E-4)
