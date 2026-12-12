@@ -9,7 +9,7 @@ on a branch concerns all of them). `!model text` forces a model and is stripped 
 model sees: `model` must be a configured model (`cursor.models()`), else the text goes to the
 model as typed. `/route off` (or `/config router enabled=false`) stops the table, not the prefix.
 With `once`, the router puts the branch back on the model it was on before it ever routed, after
-the turn's last reply.
+the turn's last reply: on a line that had none, a `Config` that clears the model (D39).
 
 The table is two lists because the type language has no mapping or pair; their lengths and every
 regex are checked when the options are set. With no table it routes nothing but the prefix.
@@ -23,6 +23,7 @@ from typing import Annotated, Literal, cast
 from tau._config import configured
 from tau._core import Author, Body, Draft, Node, Stop
 from tau._handles import Cursor, Subject
+from tau._value_nodes import cleared_model
 from tau._values import Model
 
 PREFIX = re.compile(r"!(\S+)\s+")
@@ -122,8 +123,12 @@ class Router:
         assert reply is not None
         if not cursor.options().once or not isinstance(reply.body, Body.Assistant):
             return None
-        if reply.body.stop != Stop.Tools:  # a tool batch is still the same turn
-            home = model_on(cursor.walk(), skip=cursor.by)
-            if home and home != configured(cursor.model):
-                cursor.set_model(Model(home))
+        if reply.body.stop == Stop.Tools:  # a tool batch is still the same turn
+            return None
+        home = model_on(cursor.walk(), skip=cursor.by)
+        now = configured(cursor.model)
+        if home is None and now is not None:  # it had none: only the router's names one
+            cursor.write(cleared_model())
+        elif home is not None and home != now:
+            cursor.set_model(Model(home))
         return None

@@ -268,6 +268,32 @@ async def test_once_puts_the_branch_back_after_the_turns_last_reply(tmp_path: Pa
 
 
 @scenario
+async def test_once_puts_a_line_that_had_no_model_back_on_none(tmp_path: Path) -> None:
+    provider = FakeProvider([say("done"), say("again")])
+    h = await Harness.create(
+        tmp_path,
+        provider=provider,
+        extensions=[shipped("router")],
+        catalog=catalog(once=True),
+        unconfigured=True,
+    )
+    await say_to(h, "prove it")
+    assert story(h) == [
+        "Core config None",
+        "System",
+        'Extension config {"model": "think"}',
+        'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/"}',
+        "user 'prove it'",
+        "assistant",
+        'Extension config {"model":null}',
+    ], "back to no model: a Config that clears the one the router set"
+    await say_to(h, "tell me a long story about the sea")
+    assert used(provider) == ["think", "main"], "the next turn is routed from no model again"
+    assert story(h)[-1] == 'Extension config {"model":null}'
+    await h.close()
+
+
+@scenario
 async def test_an_abort_in_the_tool_phase_leaves_the_branch_on_the_routed_model(
     tmp_path: Path,
 ) -> None:
