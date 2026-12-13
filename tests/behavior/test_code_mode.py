@@ -345,6 +345,36 @@ async def test_builtins_that_compose_are_there_and_files_are_not(tmp_path: Path)
     assert isinstance(fifth, Outcome.Err)
     assert "everything else; to wait, call the sleep tool: sleep(seconds)" in fifth.error
     assert "sleep tool" not in third.error, "only `time` is pointed to `sleep`"
+    assert "files are tools" not in third.error, "with no read or bash, none is named"
+    await h.close()
+
+
+@scenario
+async def test_files_and_a_tools_name_in_the_wrong_case_point_to_the_tool(tmp_path: Path) -> None:
+    """Batch 11 of the stories: a model that met `import os`, `open(...)` or `Agent(...)` (for
+    the `agent` tool) concluded that the script could not do it. Each error names the tool."""
+    h = await scripted(
+        tmp_path,
+        "import os",
+        "from subprocess import run",
+        "open('x')",
+        "Shout(text='a')",
+        "import math\nmath.Floor(2)",
+        tools=(shout, FakeTool("read", "text"), FakeTool("bash", "out")),
+    )
+    errors = [o.error for o in outcomes(h) if isinstance(o, Outcome.Err)]
+    files = "; files are tools: read(path=...), bash(command=...)"
+    assert errors == [
+        "ImportError: cannot import os: a script has collections, functools, itertools, json, "
+        f"math, re, textwrap, and the tools for everything else{files} (line 1: import os)",
+        "ImportError: cannot import subprocess: a script has collections, functools, itertools, "
+        f"json, math, re, textwrap, and the tools for everything else{files} "
+        "(line 1: from subprocess import run)",
+        f"NameError: name 'open' is not defined{files} (line 1: open('x'))",
+        "NameError: name 'Shout' is not defined; names are case-sensitive: the tool is shout(...) "
+        "(line 1: Shout(text='a'))",
+        "AttributeError: module 'math' has no attribute 'Floor' (line 2: math.Floor(2))",
+    ]
     await h.close()
 
 

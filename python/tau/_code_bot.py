@@ -32,6 +32,8 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Protocol, cast
 
 from tau._code_hooks import groups_on, hook_names
+from tau._code_names import Tools, name_hint
+from tau._code_run import ToolFailed
 from tau._code_state import Result
 from tau._jobs import MAX_SLEEP
 from tau._parents import is_job, name, values_of
@@ -104,14 +106,21 @@ class Bots:
     `m["sender"]`: the job or agent that sent it, None from a person). With `on_message`,
     what the script starts after `Bot(...)` returns reports to the bot, and comes to `f`; what it
     starts before reports to whoever started the script: start agents after `Bot(...)`, or from
-    `f` or `g`. `g()`, a top-level def with no arguments, is called at most every `s`
-    seconds (`every` is a def, `rate` the number), on ticks from a timer, a second job the bot
-    starts; ticks that wait are one call. Give `f`, `g` with `s`, or both. State is the
-    script's top-level variables: set one in `f` or `g` with `global`; an attribute set on a
-    function is not kept (a def is kept as its source). `cancel` of the bot's job ends it and
-    its timer; cancel of the timer alone is refused. An error is sent to whoever started the
-    bot; the third failure in a row ends it. A `while True: sleep` loop cannot hear messages; a
-    watcher that only sends is `Bot(every=check, rate=15)`. (`bot_hook`, the hook it installs, calls
+    `f` or `g`. A result of what the bot started comes with `m["sender"]` its job's label
+    (`job:P:N`; `agent(task=t, background=True)` returns a sentence that starts with it, not the
+    label alone), so key what you collect on `m["sender"]`. Its `m["text"]` is the notice:
+    `agent finished:\\nagent:P:K answered:\\n` then the answer, which is
+    `m["text"].split("answered:\\n", 1)[-1]` (`agent failed:\\n` and the error if it failed).
+    `g()`, a top-level def with no arguments, is called at most every `s` seconds (`every` is a
+    def, `rate` the number), on ticks from a timer, a second job the bot starts; ticks that wait
+    are one call. Give `f`, `g` with `s`, or both. State is the script's top-level variables:
+    set one in `f` or `g` with `global`; an attribute set on a function is not kept (a def is
+    kept as its source). `cancel` of the bot's job ends it and its timer; cancel of the timer
+    alone is refused. An error raised in `f` or `g` (a `ToolError` too) is sent to whoever
+    started the bot, which keeps running; the third firing in a row that fails ends it. So do
+    not catch errors to keep the bot alive: that hides them. A `while True: sleep` loop cannot
+    hear messages; a watcher that only sends is `Bot(every=check, rate=15)`. (`bot_hook`, the
+    hook it installs, calls
     `Bot.answer`.)"""
 
     def __init__(self, script: BotCall, cursor: int, labels: Sequence[str], job: bool) -> None:
@@ -273,7 +282,10 @@ def _failure(
         function(*args)
     except Exception as e:
         where = _line(script, e)
-        return [f"{role} ({function.__name__}) failed: {type(e).__name__}: {e}{where}"]
+        tools = script.names.get("tools")
+        hint = name_hint(e, tools.keys()) if isinstance(tools, Tools) else ""
+        kind = "ToolError" if isinstance(e, ToolFailed) else type(e).__name__  # the script's name
+        return [f"{role} ({function.__name__}) failed: {kind}: {e}{hint}{where}"]
     return []
 
 

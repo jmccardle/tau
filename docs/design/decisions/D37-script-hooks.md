@@ -174,6 +174,14 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   background=True)` per task, each answer one `report(m)`: in batch 10 (TQ-06) models started
   the agents before `Bot` although the text said not to, and their answers went to the
   starter (proposed 2026-12-13, pending John; a test holds the example true).
+- **Results, by sender.** A result of what the bot started comes to `on_message` with `sender`
+  its job's label and `text` the notice without its `[job:P:N] ` (section 2): for an agent,
+  `agent finished:`, `agent:P:K answered:` and the answer (`agent failed:` and the error). In
+  batch 11 (B-02) a secretary keyed its answers on what `agent(..., background=True)` returned,
+  a sentence that starts with the label (`job:P:N started on cursor C. ...`), and kept the
+  whole text. The `code` tool's text and `help(Bot)` say to key on `m["sender"]` and take the
+  answer with `m["text"].split("answered:\n", 1)[-1]` (proposed 2026-12-13, pending John; a
+  test holds both true).
 - **Ending.** `cancel` of the bot closes its cursor; the timer's next send fails and it ends,
   within `rate`, with a notice to the clients (its starter, the bot, is closed), and no message
   to anyone. A tick already sent when the bot closes is dropped with the cursor's items.
@@ -189,7 +197,10 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   timer is cancelled, the ticks waiting are dropped, `bot_hook` is removed, and the starter reads
   the job's result, `the bot is over: 3 firings in a row failed; the last: ...`. A firing that
   succeeds starts the count again. So a function that fails on every tick costs two reports and
-  an end, not a report per tick.
+  an end, not a report per tick. A `ToolError` is reported as one. In batch 11 (B-08) watchers
+  wrapped `every` in `except ToolError: return`, which hid every failure: the `code` tool's text
+  and `help(Bot)` say that an error is sent to the starter and ends the bot only on the third
+  in a row, so not to catch it (proposed 2026-12-13, pending John).
 - **Refused.** `Bot` in a script that is not a background job raises `a bot runs in the
   background: code(source, background=True)` (`pre_sample` there installs a hook on the
   model's own cursor, section 1; a timer there has no bot to tick). Missing or extra arguments

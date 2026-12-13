@@ -1672,8 +1672,12 @@ with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a 
 (D35; a tool it is not free for is **shadowed**, said once per cursor and on each script that reads
 the name bare) (arguments by keyword, or positionally: the required ones in `required` order, then the others in schema order, `tau._code_run.positional`; a `Result` back; `ToolError` for an error),
 and `store` and `slots` are Python's own (`recall`, where that tool is offered, answers node ids: D38). The builtins are reduced and `import` finds
-`MODULES`; this is not a security boundary. The call answers what was printed, then the last
-expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
+`MODULES`; this is not a security boundary. A script that reaches for what it lacks is pointed
+to the tool that does it (`_code_names.files_hint`, `name_hint`; proposed, pending John): an
+import of `os`, `subprocess`, `pathlib`, `shutil`, `glob` or `io`, or a call of `open`, adds
+`files are tools: read(path=...), bash(command=...)` (those of the two it has), and a `NameError`
+for a tool's name in another case (`Agent`) names the tool. The call answers what was printed,
+then the last expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
 `seconds` of its own time.
 
 ### slot, slots, Result
@@ -1787,7 +1791,10 @@ bot `tick`, and ends on the first send that fails, when the bot's cursor is not 
 variable **`bot_state`** holds `rate`, the labels of the bot's timers (a tick is a message whose
 sender is the newest of them) and the firings in a row that failed. With `on_message` the script
 reads (`job_can_read`), so what the functions start reports to the bot; without it, to the
-starter. `CodeMode.start` sends each bot `RESTART`, and `bot_hook` cancels the timer a restart
+starter. A result of what the bot started comes to `f` with `sender` its job's label and
+`text` the notice without its `[job:P:N] ` (`agent finished:`, `agent:P:K answered:`, then the
+answer); `agent(..., background=True)` answers a sentence that starts with the label.
+`CodeMode.start` sends each bot `RESTART`, and `bot_hook` cancels the timer a restart
 cut off and starts another. A job is a bot's timer (`timer_of`) when it runs `TIMER` for the cursor
 it reports to and that cursor is open: `jobs` lists it as `(timer of the bot job:P:N: cancel the
 bot, not this)`, and `cancel` of it from any cursor but the bot's is refused, naming the bot. A

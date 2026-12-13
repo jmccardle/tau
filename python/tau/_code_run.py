@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from types import CodeType, ModuleType
 from typing import cast
 
+from tau._code_names import files_hint
 from tau._code_state import Result
 from tau._protocols import Tool
 
@@ -110,11 +111,16 @@ def _import(
     level: int = 0,
 ) -> ModuleType:
     if level or name.split(".", maxsplit=1)[0] not in MODULES:
-        tools = (globals or {}).get("tools")
-        wait = name == "time" and isinstance(tools, Mapping) and "sleep" in tools
+        found = (globals or {}).get("tools")
+        tools: Mapping[str, object] = (
+            cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
+        )
+        wait = name == "time" and "sleep" in tools
         raise ImportError(
             f"cannot import {name}: a script has {', '.join(MODULES)}, and the tools for "
-            "everything else" + ("; to wait, call the sleep tool: sleep(seconds)" if wait else "")
+            "everything else"
+            + ("; to wait, call the sleep tool: sleep(seconds)" if wait else "")
+            + files_hint(name, tools)
         )
     return builtins.__import__(name, globals, locals, fromlist, level)
 

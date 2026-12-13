@@ -5,10 +5,14 @@ only where its name is free: not a module, a builtin or a helper of the script, 
 A tool that is not is **shadowed**, and is never silently so: the first `code` call of a cursor
 says which (`notice`), and each script that reads a shadowed name bare is told what it got
 (`misuses`).
+
+A script that reaches for what it does not have is pointed to the tool that does it: an import
+of `os` or a call of `open` to `read` and `bash` (`files_hint`), and a tool's name in the wrong
+case (`Agent`) to the tool (`name_hint`).
 """
 
 import ast
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 
 from tau._code_state import Result
 
@@ -96,6 +100,32 @@ def misuses(source: str, shadowed: dict[str, str]) -> list[str]:
             f"note: `{name}` here is the script's {kind}; the tool named {name} is tools.{name}",
         )
     return list(notes.values())
+
+
+_FILES = frozenset({"os", "subprocess", "pathlib", "shutil", "glob", "io", "open"})
+"""What a script reaches for to touch files or run a process: modules, and the builtin `open`."""
+
+
+def files_hint(name: str, tools: Collection[str]) -> str:
+    """For `name`, a module or builtin a script reaches for to touch files or run a process
+    (`os`, `open`, ...): `"; files are tools: read(path=...), bash(command=...)"`, naming those
+    of the two it has; `""` for any other name, or with neither tool."""
+    if name.split(".", maxsplit=1)[0] not in _FILES:
+        return ""
+    shown = [f"{t}({a}=...)" for t, a in (("read", "path"), ("bash", "command")) if t in tools]
+    return f"; files are tools: {', '.join(shown)}" if shown else ""
+
+
+def name_hint(error: BaseException, tools: Collection[str]) -> str:
+    """What to add to a script's `NameError`: the files hint (`files_hint`) for `open`, or, for a
+    name that is a tool's but for its case (`Agent`, `Bash`), that tool's name."""
+    name = getattr(error, "name", None) if isinstance(error, NameError) else None
+    if not isinstance(name, str):
+        return ""
+    if found := files_hint(name, tools):
+        return found
+    same = [t for t in tools if t != name and t.lower() == name.lower()]
+    return f"; names are case-sensitive: the tool is {same[0]}(...)" if same else ""
 
 
 def notice(shadowed: dict[str, str]) -> str:

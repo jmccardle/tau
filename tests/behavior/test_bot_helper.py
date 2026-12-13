@@ -9,6 +9,8 @@ A bot with a timer never lets the session settle (its timer always has a `sleep`
 tests wait for what they need with `waits` and settle only once the timer is gone."""
 
 import asyncio
+import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -237,6 +239,52 @@ async def test_agents_started_after_bot_answer_once_each_to_report(tmp_path: Pat
     await h.close()
 
 
+SECRETARY_BY_SENDER = """
+def report(m):
+    texts[m["sender"]] = m["text"]
+    answers[m["sender"]] = m["text"].split("answered:\\n", 1)[-1]
+    if len(answers) == 2:
+        send(json.dumps({"started": started, "texts": texts, "answers": answers}))
+
+started, texts, answers = [], {}, {}
+Bot(on_message=report)
+for t in ["read a.txt", "read b.txt"]:
+    started.append(agent(task=t, background=True))
+"""
+
+
+@scenario
+async def test_a_secretary_tells_answers_apart_by_sender_and_takes_the_answer_after_its_header(
+    tmp_path: Path,
+) -> None:
+    """What the `code` tool's text and `help(Bot)` say (batch 11 of the stories, where a bot
+    keyed its answers on what `agent` returned and kept the whole notice): `agent(...,
+    background=True)` returns a sentence, not the label; the answer's `m["sender"]` is its job's
+    label, which the sentence starts with; `m["text"]` is the notice without its `[job:P:N] `:
+    `agent finished:`, `agent:P:K answered:` and the answer, which follows the first `answered:`
+    line."""
+    provider = FakeProvider([script(SECRETARY_BY_SENDER, background=True), *[say("ok")] * 4])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs(), Agents()])
+    await h.send("go")
+    await waits(h, lambda: any(u.startswith("[job:0:1] {") for u in users(h)), "the report")
+    await h.settle()
+    bot = h.session.label("job:0:1")
+    (report,) = [u for u in users(h) if u.startswith("[job:0:1] {")]
+    got = json.loads(report.removeprefix("[job:0:1] "))
+    labels = [f"job:{bot}:1", f"job:{bot}:2"]
+    assert [s.split()[0] for s in got["started"]] == labels
+    assert all(s != label for s, label in zip(got["started"], labels, strict=True)), (
+        "a sentence, not the label"
+    )
+    assert sorted(got["answers"]) == labels
+    assert got["answers"] == dict.fromkeys(labels, "ok")
+    for label in labels:
+        assert re.fullmatch(
+            rf"agent finished:\nagent:{bot}:[12] answered:\nok", got["texts"][label]
+        ), got["texts"][label]
+    await h.close()
+
+
 # every: ticks from a timer, joined when they wait
 
 
@@ -401,6 +449,45 @@ async def test_a_person_typing_tick_is_a_message_not_the_timer(tmp_path: Path) -
 
 
 # failures
+
+
+UNCAUGHT = """
+def note(m):
+    if m["text"] == "case":
+        Shout(text=m["text"])
+    shout(text=m["text"])
+
+Bot(on_message=note)
+"""
+
+
+@scenario
+async def test_what_a_bots_function_raises_reaches_the_starter_with_its_hint(
+    tmp_path: Path,
+) -> None:
+    """Batch 11 of the stories: watchers wrapped their functions in `except ToolError: return`,
+    not told that what raises reaches the starter anyway. A tool's error and a `NameError` (with
+    its hint, as a script's has) are said to the starter, and the bot keeps running."""
+    failing = FakeTool("shout", RuntimeError("too loud"))
+    provider = FakeProvider([script(UNCAUGHT, background=True), *[say(f"r{n}") for n in range(4)]])
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[failing], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await h.settle()
+    bot = h.session.label("job:0:1")
+    for text in ("loud", "case"):
+        await h.send(text, cursor=bot)
+        await h.settle()
+    still = "[job:0:1] a hook failed; the bot is still running:\n"
+    assert users(h)[1:] == [
+        still + "on_message (note) failed: ToolError: RuntimeError: too loud (line 4 of note: "
+        'shout(text=m["text"]))',
+        still + "on_message (note) failed: NameError: name 'Shout' is not defined; names are "
+        'case-sensitive: the tool is shout(...) (line 3 of note: Shout(text=m["text"]))',
+    ]
+    assert bot in h.session.cursors()
+    await h.close()
 
 
 FAILS = """

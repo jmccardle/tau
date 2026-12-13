@@ -1618,7 +1618,26 @@ attribute set on a function is not kept (a def is kept as its source and made ag
 starts a new timer. `jobs` lists the timer as `(timer of the bot job:0:1: cancel the bot, not
 this)`, and `cancel` refuses it: `cancel` of the bot's job ends it, and its timer within `rate`
 seconds; a timer that ends any other way is replaced, and you are told. A function that raises is reported to you (`a hook failed; the bot is still running:`,
-with the function and its line); a third failing call in a row ends the bot. A bot with no
+with the function and its line); a third failing call in a row ends the bot, so a function does not
+need to catch its errors, and catching them only hides them.
+
+A result of what the bot started comes to `on_message` with `m["sender"]` its job's label, and
+`m["text"]` the notice without that label: `agent finished:`, `agent:P:K answered:`, then the
+answer. `agent(..., background=True)` answers a sentence that starts with the label, not the label
+alone. So a secretary keys what it collects on the sender:
+
+```text
+answers = {}
+
+def report(m):
+    answers[m["sender"]] = m["text"].split("answered:\n", 1)[-1]
+    if len(answers) == len(tasks):
+        send("\n\n".join(answers.values()))
+
+Bot(on_message=report)
+for t in tasks:
+    agent(task=t, background=True)
+``` A bot with no
 `on_message` hears nothing: what its `every` starts reports to you.
 
 `Bot` is made of the pieces below, which stay for anything it does not fit. A bot made with

@@ -50,7 +50,7 @@ from tau._code_hooks import (
     hooks_body,
     new_messages,
 )
-from tau._code_names import Tools, misuses, notice, shadowed
+from tau._code_names import Tools, misuses, name_hint, notice, shadowed
 from tau._code_run import (
     Ran,
     Run,
@@ -438,8 +438,9 @@ def _undecorated(source: str) -> str:
     return ast.unparse(made)
 
 
-def _said(script: Script, ran: Ran, printed: str) -> tuple[str, str | None]:
-    """A run as text: what it printed and its value, and the error that ended it if one did."""
+def _said(script: Script, ran: Ran, printed: str, tools: Collection[str]) -> tuple[str, str | None]:
+    """A run as text: what it printed and its value, and the error that ended it if one did,
+    with a hint for a `NameError` that has one (`name_hint`, over the script's `tools`)."""
     if ran.error is None:
         value = ran.value
         shown = "" if value is None else value if isinstance(value, str) else repr(value)
@@ -450,7 +451,14 @@ def _said(script: Script, ran: Ran, printed: str) -> tuple[str, str | None]:
     if isinstance(error, BotFailed):  # it says where: the firing's own line would not
         return printed, str(error)
     name = "ToolError" if isinstance(error, ToolFailed) else type(error).__name__
-    return printed, f"{name}: {error}{script.line_of(error)}"
+    return printed, f"{name}: {error}{name_hint(error, tools)}{script.line_of(error)}"
+
+
+def _tools(given: Mapping[str, object]) -> Collection[str]:
+    """The names of the tools in a namespace `_Session.namespace` made."""
+    tools = given["tools"]
+    assert isinstance(tools, Tools)
+    return tools.keys()
 
 
 def _capped(text: str) -> str:
@@ -615,40 +623,40 @@ class CodeMode:
         progress: Progress,
         source: Annotated[str, "the Python script to run"],
     ) -> str:
-        """Run a Python script that calls your tools, and get back what it prints and the value
-        of its last expression. Every other tool you have is a function of the same name that
-        returns its text; give arguments by name: `out = read(path="x.txt")` (positional ones
-        fill the required first). An error raises `ToolError`, as does an image when your model
-        takes none. `store(text)` keeps text
-        and returns its node id; `slots[id]` reads a node's text. With the `recall` tool,
-        `recall(query)` returns node ids, not text. `walk()` is the conversation so far: a list
-        of dicts with id, kind ("user", "assistant", ...), by and text.
-        Only a background script (`background=True`) can call `Bot(...)`, and it then stays, as
-        a bot: `Bot(on_message=scan, every=send_update, rate=30)` collects, reports,
+        """Run a Python script that calls your tools, and get back what it prints and the value of
+        its last expression. Every other tool you have is a function of the same name that returns
+        its text; give arguments by name: `out = read(path="x.txt")` (positional ones fill the
+        required first). An error raises `ToolError`, as does an image when your model takes none.
+        `store(text)` keeps text and returns its node id; `slots[id]` reads a node's text. With
+        the `recall` tool, `recall(query)` returns node ids. `walk()` is the conversation so far:
+        a list of dicts with id, kind ("user", ...), by and text.
+        Only a background script (`background=True`) can call `Bot(...)`; it then stays, as a
+        bot: `Bot(on_message=scan, every=send_update, rate=30)` collects, reports,
         `Bot(on_message=report)` answers messages, `Bot(every=check, rate=30)` watches.
-        `on_message` and `every` are top-level defs (seconds are `rate`): `def scan(m):` gets
-        one message (`m["text"]`; `m["sender"]`, the job or agent that sent it, results of what
-        the bot starts included; None from a person); `def send_update():` takes nothing and
-        runs at most every `rate` seconds, on ticks from a timer job: cancel the bot, never its
-        timer. State is top-level variables (`global n` in a def to set one); a function's
-        attributes are not kept. What the script starts after `Bot(...)` reports to the bot,
-        before it to you: `Bot(on_message=report)`, then `agent(task=t, background=True)` per
-        task `t`; each answer is one `report(m)`. A `while True: sleep` loop cannot hear
-        messages; a watcher that only sends is `Bot(every=check, rate=15)`. Without `Bot` a
-        background script is over when it ends; its prints reach you then, `send` at once.
-        `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else: `help(pre_sample)`.
-        `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is
-        the cursor that started you, or None.
+        `on_message` and `every` are top-level defs: `def scan(m):` gets one message, `m["text"]`
+        and `m["sender"]` (the job or agent that sent it; None from a person);
+        `def send_update():` takes nothing and runs at most every `rate` seconds, on ticks from a
+        timer job: cancel the bot, never its timer. State is top-level variables (`global n` in a
+        def to set one). What the script starts after `Bot(...)` reports to the bot, before it to
+        you: `Bot(on_message=report)`, then
+        `agent(task=t, background=True)` per task `t`; each answer is one `report(m)`:
+        `m["sender"]` is its job's label (`agent` returns a sentence starting with it),
+        `m["text"]` is `agent finished:\\nagent:P:K answered:\\n` then the answer:
+        `m["text"].split("answered:\\n", 1)[-1]`. An error in a def is sent to you; the third in a
+        row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
+        Without `Bot` a background script is over when it ends; its prints reach you then, `send`
+        at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else.
+        `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+        that started you, or None.
         Variables, functions and classes stay for your next script; code calls in one reply run
-        in the order listed, each starting with what those before it left.
+        in order, each starting with what those before it left.
         Only collections, functools, itertools, json, math, re and textwrap import; there is no
-        `open`, `eval`, `exec`, `compile`, `globals`, `locals` or `vars`: files, processes and
-        network are the tools'. Every tool is also `tools.name` or `tools["name"]`; `tools` is
-        not imported. `store`,
-        `slots`, `walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`,
-        `ToolError`, `parent` and `job_can_read` are helpers, not tools; `messages` is a list:
-        the messages this reply answers (in a hook, the new ones). A tool named like a module,
-        builtin or helper is only `tools.name`; you are told which."""
+        `open`, `eval` or `exec`: files, processes and network are the tools'. `store`, `slots`,
+        `walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
+        `parent` and `job_can_read` are helpers, not tools; `messages` is a list: the messages
+        this reply answers (in a hook, the new ones).
+        Every tool is also `tools.name` (`tools["name"]`); one named like a module, builtin or
+        helper is only that: you are told which."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
@@ -685,7 +693,7 @@ class CodeMode:
             extend(node, node.cursor_id, hooks_body(groups), value=True)
         if not groups and ran.error is None:
             notes.extend(_uninstalled(node, script, namespace))
-        said, error = _said(script, ran, "".join(session.printed))
+        said, error = _said(script, ran, "".join(session.printed), _tools(given))
         return _answer(said, [*notes, *lost], error)
 
 
@@ -745,7 +753,7 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
     written on the line. The answer is what the hooks printed and what the last one returned."""
     notes: list[str] = []
     changed: list[tuple[_Held, State]] = []
-    last: tuple[Script, Ran] | None = None
+    last: tuple[Script, Ran, Collection[str]] | None = None
     for held in list(session.groups):
         if not held.hooks:
             continue
@@ -758,7 +766,7 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
         # that unpickles and pickles to other bytes (a set built with deletions, in another
         # process) would otherwise look changed by a hook that only read it.
         before, _ = save(namespace, given, session.defined, limit)
-        last = (script, ran := await _ran(session, script, namespace))
+        last = (script, ran := await _ran(session, script, namespace), _tools(given))
         state, lost = save(namespace, given, session.defined, limit)
         notes += lost
         if state != before:
@@ -768,7 +776,7 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
     if last is None:
         return NOTHING
     _keep(session, node, changed, failed=last[1].error is not None)
-    said, error = _said(last[0], last[1], "".join(session.printed))
+    said, error = _said(last[0], last[1], "".join(session.printed), last[2])
     return _answer(said, notes, error)
 
 
