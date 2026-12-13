@@ -101,14 +101,17 @@ class BotCall(Protocol):
 class Bots:
     """`Bot(on_message=f, every=g, rate=s)` makes this background job a bot. `f(m)`, a top-level
     def, is called once for each message sent to the bot, with that one message (`m["text"]`,
-    `m["sender"]`: the job or agent that sent it, None from a person); what the bot starts
-    reports to it so. `g()`, a top-level def with no arguments, is called at most every `s`
+    `m["sender"]`: the job or agent that sent it, None from a person). With `on_message`,
+    what the script starts after `Bot(...)` returns reports to the bot, and comes to `f`; what it
+    starts before reports to whoever started the script: start agents after `Bot(...)`, or from
+    `f` or `g`. `g()`, a top-level def with no arguments, is called at most every `s`
     seconds (`every` is a def, `rate` the number), on ticks from a timer, a second job the bot
     starts; ticks that wait are one call. Give `f`, `g` with `s`, or both. State is the
     script's top-level variables: set one in `f` or `g` with `global`; an attribute set on a
     function is not kept (a def is kept as its source). `cancel` of the bot's job ends it and
     its timer; cancel of the timer alone is refused. An error is sent to whoever started the
-    bot; the third failure in a row ends it. (`bot_hook`, the hook it installs, calls
+    bot; the third failure in a row ends it. A `while True: sleep` loop cannot hear messages; a
+    watcher that only sends is `Bot(every=check, rate=15)`. (`bot_hook`, the hook it installs, calls
     `Bot.answer`.)"""
 
     def __init__(self, script: BotCall, cursor: int, labels: Sequence[str], job: bool) -> None:

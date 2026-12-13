@@ -171,6 +171,44 @@ async def test_what_a_bot_starts_comes_to_on_message_with_its_sender(tmp_path: P
     await h.close()
 
 
+ORDER = """
+def report(m):
+    send(f"heard {m['sender']}: {m['text']}")
+
+shout(text="early", background=True)
+Bot(on_message=report)
+shout(text="late", background=True)
+"""
+
+
+@scenario
+async def test_what_a_script_starts_after_bot_reports_to_the_bot_and_before_to_its_starter(
+    tmp_path: Path,
+) -> None:
+    """`job_can_read` turns on when `Bot(...)` installs its hook: the job the script started
+    before it reports to the starter; the one started after reports to `on_message`."""
+    provider = FakeProvider(
+        [script(ORDER, background=True), say("started"), say("read"), say("ok")]
+    )
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[shout], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await waits(
+        h,
+        lambda: any(u.startswith("[job:0:1] heard") for u in users(h)),
+        "the late job's result heard by the bot",
+    )
+    await h.settle()
+    bot = h.session.label("job:0:1")
+    heard = [u for u in users(h) if u.startswith("[job:0:1] heard")]
+    assert heard == [f"[job:0:1] heard job:{bot}:1: shout finished:\nLATE"]
+    assert [u for u in users(h) if "EARLY" in u] == ["[job:0:2] shout finished:\nEARLY"], (
+        "the early one reports to the one who started the script"
+    )
+    await h.close()
+
+
 # every: ticks from a timer, joined when they wait
 
 
