@@ -152,6 +152,39 @@ async def test_a_tool_is_a_function_with_its_arguments_by_position_or_keyword(
     await h.close()
 
 
+def clip(limit: int = 0, offset: int = 0, *, path: str) -> str:
+    """Read `path` from line `offset`, `limit` lines (0: all), like the base `read`, whose schema
+    lists its parameters by name: `limit, offset, path`."""
+    return f"{path} {offset} {limit}"
+
+
+@scenario
+async def test_positional_arguments_go_to_the_required_parameters_first(tmp_path: Path) -> None:
+    """`read("x.txt")` is `read(path="x.txt")` whatever order the schema lists its properties
+    in: the required ones in `required` order, then the others in schema order. One too many
+    is a `TypeError` that says the order."""
+    h = await scripted(
+        tmp_path,
+        'clip("x.txt") + "|" + clip("y.txt", 5) + "|" + clip("z.txt", 5, 2)',
+        "clip('a', 1, 2, 3)",
+        "help(clip)",
+        tools=[clip],
+    )
+    first, many, described = outcomes(h)
+    assert first == Outcome.Ok("x.txt 0 0|y.txt 0 5|z.txt 2 5")
+    logged = [json.loads(json.loads(data(n))["args"]) for n in beside(h, "code_call")]
+    assert logged == [
+        {"path": "x.txt"},
+        {"path": "y.txt", "limit": 5},
+        {"path": "z.txt", "limit": 5, "offset": 2},
+    ]
+    assert isinstance(many, Outcome.Err)
+    assert many.error.startswith("TypeError: clip() takes 3 arguments (path, limit, offset), not 4")
+    assert isinstance(described, Outcome.Ok)
+    assert described.value.startswith("clip(path, limit, offset)\n")
+    await h.close()
+
+
 @scenario
 async def test_a_scripts_calls_are_logged_in_order_beside_the_reply(tmp_path: Path) -> None:
     h = await scripted(tmp_path, 'shout("a")\nstore("mid")\nshout("b")')

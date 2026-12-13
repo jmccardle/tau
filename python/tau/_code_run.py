@@ -145,12 +145,24 @@ def _described(tool: Tool, names: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
+def positional(parameters: Mapping[str, object]) -> tuple[str, ...]:
+    """The order a tool function takes its arguments in, for a tool's JSON Schema `parameters`:
+    the required ones in the order `required` lists them, then the others in the order
+    `properties` lists them. A schema's properties may come in any order (a map, often sorted
+    by name: `read`'s are `limit, offset, path`), while `required` is a list its author wrote:
+    `read("x.txt")` is `read(path="x.txt")`."""
+    properties = cast("Mapping[str, object]", parameters.get("properties", {}))
+    required = [
+        name for name in cast("Sequence[str]", parameters.get("required", ())) if name in properties
+    ]
+    return (*required, *(name for name in properties if name not in required))
+
+
 def tool_function(tool: Tool, call: Callable[[str, str], Result]) -> Callable[..., Result]:
-    """The function a script calls `tool` by: its arguments are the tool's, by keyword or in the
-    order its schema lists them, and it returns the tool's answer as a `Result` (`ToolFailed`
-    if the tool answered an error). `call(name, args_raw)` makes the call."""
-    properties = cast("Mapping[str, object]", tool.parameters.get("properties", {}))
-    names = tuple(properties)
+    """The function a script calls `tool` by: its arguments are the tool's, by keyword or in
+    `positional` order, and it returns the tool's answer as a `Result` (`ToolFailed` if the tool
+    answered an error). `call(name, args_raw)` makes the call."""
+    names = positional(tool.parameters)
 
     def function(*args: object, **kwargs: object) -> Result:
         if len(args) > len(names):
