@@ -149,6 +149,7 @@ from tau._project_read import TrustError
 from tau._protocol import PROTOCOL, ProtocolError, ProtocolMismatch, Welcome
 from tau._protocols import (
     CURSOR_POINTS,
+    LIFECYCLE_HOOKS,
     TOOL_POINTS,
     CallDraft,
     Clock,
@@ -208,6 +209,7 @@ __version__ = version("ffwf-tau")
 
 __all__ = [
     "CURSOR_POINTS",
+    "LIFECYCLE_HOOKS",
     "MAX_INPUT_BYTES",
     "MAX_INPUT_IMAGES",
     "PROTOCOL",

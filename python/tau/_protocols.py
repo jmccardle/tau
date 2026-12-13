@@ -290,6 +290,18 @@ CURSOR_POINTS = (
 """The names of the cursor hook points, in the order a step reaches them."""
 TOOL_POINTS = ("pre_tool", "pre_result")
 """The names of the tool hook points."""
+LIFECYCLE_HOOKS = (
+    "on_open",
+    "on_reopen",
+    "on_close",
+    "on_abort",
+    "session_new",
+    "session_reload",
+    "session_close",
+)
+"""The names of an extension's lifecycle hooks (D32 section 4, proposed): what happened to a
+cursor (`on_*`) or to the session (`session_*`). Not hook points: core makes no job of them, and
+the driver calls them between steps, each a coroutine function."""
 
 
 class CursorHook(Protocol):
@@ -362,6 +374,17 @@ class Extension(Protocol):
     hook (D33): `async def reverse(self, cursor: Cursor, marker: UndoMarker) -> None`, which
     reverses what an undo marker the extension wrote marks (a file checkpoint), called only
     through `Cursor.reverse`; one that is not a coroutine function is refused the same way.
+
+    And the lifecycle hooks (`LIFECYCLE_HOOKS`, D32 section 4, proposed), each `async`, each
+    handed a tree handle bound to the extension that is retired when it returns, run one at a
+    time, in load order, between steps: `on_open(tree, cursor)` once a cursor is opened (a
+    reopen too), `on_reopen(tree, cursor, closed)` once `cursor` has taken the closed cursor's
+    labels and reference, `on_close(tree, cursor)` once a cursor is closed, `on_abort(tree,
+    cursor)` once an aborted cursor is at rest (at once for one that was); `session_new(tree)`
+    once every `start` has returned (a loaded session too: it is new to this driver),
+    `session_reload(tree)` once a reload has started its new extensions, and
+    `session_close(tree)` at shutdown, before the `stop`s. A `session_new` that fails fails the
+    start as a `start` does; any other that fails is reported as a `stop` is.
     """
 
     @property
@@ -408,9 +431,9 @@ def reverser_of(extensions: Sequence[object], name: str) -> Callable[..., Awaita
 
 def _check_hooks(name: str, candidate: object) -> None:
     """`DefinitionError` if the extension `name` has a `pre_`/`post_` attribute that is not a
-    hook point, a hook that is not callable, or a `start`, `stop` or `reverse` that is not a
-    coroutine function."""
-    for attr in (*LIFECYCLE, REVERSE):
+    hook point, a hook that is not callable, or a `start`, `stop`, lifecycle hook
+    (`LIFECYCLE_HOOKS`) or `reverse` that is not a coroutine function."""
+    for attr in (*LIFECYCLE, *LIFECYCLE_HOOKS, REVERSE):
         method = getattr(candidate, attr, None)
         if method is not None and not inspect.iscoroutinefunction(method):
             what = "undo hook (D33)" if attr == REVERSE else "lifecycle"

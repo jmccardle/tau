@@ -775,3 +775,12 @@ def _with_bytes(session: Session | None, image: Image) -> Image:
     if image.data is not None or session is None:
         return image
     return session.tree.image(image)
+
+
+def offer_of(
+    made: tuple[int, tuple[str, ...]] | None, parent: int | None
+) -> tuple[str, ...] | None:
+    """The names of the tools offered to the sample that wrote a reply whose parent is `parent`,
+    if this driver took that sample from `made` (its cursor's last: where it began, what it was
+    offered). A reply from before a reload, or one a cursor went back to, is not known."""
+    return made[1] if made is not None and made[0] == parent else None

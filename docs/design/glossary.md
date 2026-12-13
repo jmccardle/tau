@@ -3214,6 +3214,70 @@ both lists is neither stopped nor started. A failed start stops those this reloa
 leaves the kept extensions alone (`ExtensionLoadError`). Best effort for well-behaved extensions:
 restarting is the safer path.
 
+### lifecycle hooks, LIFECYCLE_HOOKS
+`tau.LIFECYCLE_HOOKS` (`_protocols.py`); `LifecycleHooks` (`_lifecycle_hooks.py`, private);
+`Hub`'s `seen` · D32 §4 (amended 2026-12-13) · new (0.19), **proposed, pending John**
+
+An extension's optional methods, besides `start` and `stop`, that tell it what happened to a cursor
+(`on_open`, `on_reopen`, `on_close`, `on_abort`) or to the session (`session_new`,
+`session_reload`, `session_close`). Each is a coroutine function (else `DefinitionError`). They
+are not hook points: core makes no job of them, they never run inside a step, and they never hold
+up the call that caused them. Each is handed a **tree handle** bound to the extension (no
+`Cursor`: no hook job is out for the cursor, so its own `move`, `write` and `set_auto` would be
+refused), retired when it returns; the cursor is an argument. The cursor hooks are queued as the
+driver sees the event and run one at a time on a task of the driver's, each extension's in load
+order; a harness's quiet waits for them (`DriverState.queued`). A cursor hook,
+`session_reload` or `session_close` that raises or outlives the extension's stop timeout is
+reported as a `stop` is (stderr, and an `error` `Notice` `POINT failed: Type: msg`) and the next
+one runs. Opens and closes are seen at one place: where the hub publishes what changed.
+
+### on_open
+`async on_open(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+A cursor was opened, by anyone (a client, a handle, a tool's sub-agent, a command, a reopen): run
+once the hub has published it. Cursors a loaded session already has are not opened.
+
+### on_reopen
+`async on_reopen(tree, cursor, closed)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` reopens `closed` (a client's or a handle's `reopen`): after its `on_open`, once the closed
+cursor's labels and reference are on it.
+
+### on_close
+`async on_close(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` was closed: run **after** the close (it is in `closed()`, not in `cursors()`), so it
+cannot stop or delay it. The abort a close begins with is not an `on_abort`.
+
+### on_abort
+`async on_abort(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` was aborted, by a client's `abort` or a handle's: at once for a cursor that was at rest
+(core does nothing then but turn auto-step off), and for a busy one once it is at rest with no
+effect out. A `go_to` is not an abort, nor is a close's. `Jobs` uses it to end a job at rest
+(D36 §3).
+
+### session_new
+`async session_new(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+Once every `start` has returned, at `Driver.start`, before the pump runs; for a loaded session
+too (it is new to this driver). Run as a `start` is: within the start timeout, a `tell` to
+everyone stands, `rest` and `close_cursor` are refused, and one that fails fails the start
+(`extension 'X' did not start: session_new: Type: msg`), stopping what started.
+
+### session_reload
+`async session_reload(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+After a `Driver.reload` that succeeded: on every extension of the new set (kept and new), once the
+new ones have started and dispatching is released. Not after a reload whose start failed.
+
+### session_close
+`async session_close(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+At `Driver.stop`, once every task is cancelled (cursor hooks still due are dropped), in reverse
+load order, before the `stop`s. The driver is stopped: the handle reads and writes the tree, but
+`rest` and `spawn` raise `ConnectionError`.
+
 ### TreeHandle.tell, TreeHandle.spawn, TreeHandle.reassemble, TreeHandle.send(images=)
 Python `TreeHandle` · D32 §2, §4 · new
 
