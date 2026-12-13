@@ -99,6 +99,10 @@ class Stopped(BaseException):
     script's `except Exception` does not swallow it."""
 
 
+class OutOfTime(Stopped):
+    """The run used up its `seconds`: the `Stopped` that a hint of how a script waits follows."""
+
+
 class ToolFailed(Exception):
     """A tool a script called answered an error: its message. A script sees it as `ToolError`."""
 
@@ -261,7 +265,7 @@ class Run:
         if self._stopped.is_set():
             raise Stopped("the call was aborted")
         if not self._waiting and time.monotonic() - self._since > self._left:
-            raise Stopped(
+            raise OutOfTime(
                 f"the script ran for over {self._seconds:g} s, not counting its tool calls"
             )
 

@@ -50,8 +50,9 @@ from tau._code_hooks import (
     hooks_body,
     new_messages,
 )
-from tau._code_names import Tools, misuses, name_hint, notice, shadowed
+from tau._code_names import Tools, misuses, name_hint, notice, shadowed, wait_hint
 from tau._code_run import (
+    OutOfTime,
     Ran,
     Run,
     Script,
@@ -187,11 +188,11 @@ class _Session:
             )
 
     def receive(self) -> list[dict[str, object]]:
-        """The messages sent to this cursor that it has not taken yet, oldest first, each a
-        dict with `text`, `sender` and `by` as `messages` has them. They are removed: a
-        message is received once. In a job's own script the first call also gives what
-        reached the job before it began. For a script that keeps running and must hear: call it in
-        the loop. What a background script never receives goes to its parent when it ends."""
+        """The messages sent to this cursor and not yet taken, oldest first, each a dict with
+        `text`, `sender` and `by` as in `messages`, or `[]` at once: it never waits (to wait,
+        `sleep(seconds)` between calls, or `Bot(on_message=...)` in a background script). Each
+        is received once; a job's script's first call also gives what reached the job before it
+        began. What a background script never receives goes to its parent when it ends."""
 
         async def taken() -> list[dict[str, object]]:
             found = self._early
@@ -447,7 +448,8 @@ def _said(script: Script, ran: Ran, printed: str, tools: Collection[str]) -> tup
         return printed + shown, None
     error = ran.error
     if isinstance(error, Stopped):
-        return printed, f"stopped: {error}"
+        told = wait_hint(script.lines, tools) if isinstance(error, OutOfTime) else ""
+        return printed, f"stopped: {error}{told}"
     if isinstance(error, BotFailed):  # it says where: the firing's own line would not
         return printed, str(error)
     name = "ToolError" if isinstance(error, ToolFailed) else type(error).__name__
@@ -645,8 +647,8 @@ class CodeMode:
         `m["text"].split("answered:\\n", 1)[-1]`. An error in a def is sent to you; the third in a
         row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
         Without `Bot` a background script is over when it ends; its prints reach you then, `send`
-        at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else.
-        `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+        at once. `pre_sample(f)`, `unhook(f)` and `receive()` (it never waits) remain for anything
+        else. `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
         that started you, or None.
         Variables, functions and classes stay for your next script; code calls in one reply run
         in order, each starting with what those before it left.

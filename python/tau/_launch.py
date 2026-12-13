@@ -109,7 +109,10 @@ def launch_parser(
         description="τ, an agent harness. `tau` opens the terminal UI; `tau -p MESSAGE` sends one "
         "message, prints the answer and exits.",
         parents=[*parents, verbose_flag()],
-        epilog="commands (tau COMMAND --help): " + ", ".join(commands),
+        epilog="commands (tau COMMAND --help): "
+        + ", ".join(commands)
+        + ". In a session (or as -p's MESSAGE), a message that starts with / runs a slash "
+        "command, such as /model or /cursor_model: `tau ext list` names every extension's.",
     )
     parser.add_argument(
         "-p",

@@ -429,8 +429,8 @@ you: `Bot(on_message=report)`, then
 `m["text"].split("answered:\n", 1)[-1]`. An error in a def is sent to you; the third in a
 row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
 Without `Bot` a background script is over when it ends; its prints reach you then, `send`
-at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else.
-`help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+at once. `pre_sample(f)`, `unhook(f)` and `receive()` (it never waits) remain for anything
+else. `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
 that started you, or None.
 Variables, functions and classes stay for your next script; code calls in one reply run
 in order, each starting with what those before it left.

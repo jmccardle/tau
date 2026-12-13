@@ -1678,7 +1678,10 @@ import of `os`, `subprocess`, `pathlib`, `shutil`, `glob` or `io`, or a call of 
 `files are tools: read(path=...), bash(command=...)` (those of the two it has), and a `NameError`
 for a tool's name in another case (`Agent`) names the tool. The call answers what was printed,
 then the last expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
-`seconds` of its own time.
+`seconds` of its own time (`tau._code_run.OutOfTime`, whose error says how a script waits, `_code_names.wait_hint`;
+proposed, pending John): `receive()` does not wait, so a script that calls it is told to call `sleep(seconds)` between
+calls (where it has that tool) or use `Bot(on_message=...)` in a background script, and any other
+is told of `sleep`, whose time, a tool's, is not counted.
 
 ### slot, slots, Result
 `Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script (`tau._code_state.Slots`); `tau._code_state.Result` ·
@@ -1816,7 +1819,8 @@ reads are read from its labels and its reference walk (its configuration branch 
 reads; proposed, D39 §4). The variable's value is
 recorded when it changes as a `code_reads` node written as a value under the cursor's
 reference, which moves to it. **`receive()`** in a script returns and removes
-the messages pending on its cursor, logging each as a `code_received` node.
+the messages pending on its cursor, logging each as a `code_received` node. It returns at once,
+`[]` when none is pending: it never waits.
 
 ### sender (of a message), signed
 `tau._parents.signed`, `unsigned`, `name` · D36 §5, D37 §2 · new

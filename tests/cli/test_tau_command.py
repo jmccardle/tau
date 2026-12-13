@@ -469,3 +469,21 @@ def test_the_no_extensions_help_names_every_built_in_that_load_switches(world: W
     assert switched, "the built-ins are listed"
     for key in switched:
         assert key in shown, key
+
+
+def test_the_help_says_where_the_slash_commands_are_listed(world: World) -> None:
+    system = {k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}  # Winsock needs it
+    helped = subprocess.run(
+        [sys.executable, "-m", "tau", "--help"],
+        env={**system, **world.environ},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert helped.returncode == 0, helped.stderr
+    shown = " ".join(helped.stdout.split())  # argparse wraps the help
+    assert "a message that starts with / runs a slash command" in shown
+    assert "`tau ext list` names every extension's" in shown
+    listed = tau(world, "ext", "list")
+    assert listed.code == 0, listed.err
+    assert "commands: /model, /cursor_model" in listed.out
