@@ -142,6 +142,8 @@ async def test_a_permission_question_shows_the_call_the_rule_and_its_three_answe
     async with running(h, tmp_path) as (app, pilot):
         await shows(pilot, app, "bash: git push origin master")
         await shows(pilot, app, "(ask rule: bash)  [yes / always / no]")
+        labels = [str(b.label) for b in app.query(".question-buttons Button").results(Button)]
+        assert labels == ["yes", "always", "no"], "a question with a no choice has no Decline"
         await answer(pilot, app)
         await shows(pilot, app, "done")
         assert tool.calls == [{"command": "git push origin master"}]
@@ -175,23 +177,6 @@ async def test_a_question_asked_by_a_step_the_user_started_in_the_tui_is_answere
         await answer(pilot, app)
         await shows(pilot, app, "done")
         assert asks.answers == ["yes"]
-    await h.close()
-
-
-@scenario
-async def test_a_question_with_a_no_choice_has_no_decline_button_beside_it(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path,
-        provider=FakeProvider([Reply([Part.Call("a", "bash", '{"command": "ls"}')], Stop.Tools)]),
-        tools=[FakeTool("bash", "ran")],
-        extensions=[Permissions(tmp_path)],
-        config=model_config(FAKE_MODEL, {"permissions": {"ask": ["bash"]}}),
-    )
-    await h.send("go")
-    async with running(h, tmp_path) as (app, pilot):
-        await shows(pilot, app, "bash: ls")
-        labels = [str(b.label) for b in app.query(".question-buttons Button").results(Button)]
-        assert labels == ["yes", "always", "no"]
     await h.close()
 
 

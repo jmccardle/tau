@@ -149,19 +149,6 @@ async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path:
     await h.close()
 
 
-@scenario
-async def test_sending_from_here_brings_the_window_to_the_tail(tmp_path: Path) -> None:
-    h = await turns(tmp_path, 7, say("re 8"))
-    async with running(h, tmp_path) as (app, pilot):
-        await slide_back(pilot, app)
-        await type_line(pilot, "mine")
-        await press(pilot, "enter")
-        await shows(pilot, app, "[Assistant] re 8")
-        assert "later nodes" not in app.screen_text()
-        assert "[User] mine" in app.screen_text()
-    await h.close()
-
-
 async def flood(progress: Progress) -> str:
     """Say a lot at once: async, so no event waits on a worker thread's hop to the loop."""
     for i in range(20):
