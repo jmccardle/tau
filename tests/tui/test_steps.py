@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fakes import Fail, FakeProvider, FakeTool, Gate, Reply, edits
 from harness import Harness, scenario
 from tuikit import Greeter, Showy, press, running, say, shows, type_line, until
@@ -52,6 +53,7 @@ async def test_ctrl_c_aborts_when_busy_then_clears_the_draft_then_asks_twice_to_
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_line_sent_while_busy_is_pending_with_its_author_until_the_step_takes_it(
     tmp_path: Path,
@@ -146,6 +148,7 @@ async def test_a_notice_toast_has_its_extension_as_title_and_its_level_as_severi
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_the_status_bar_says_a_provider_is_waiting_to_retry_until_the_reply_comes(
     tmp_path: Path,
@@ -178,6 +181,7 @@ async def test_the_status_bar_says_a_provider_is_waiting_to_retry_until_the_repl
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_an_app_that_falls_behind_a_reply_of_parallel_calls_draws_it_when_it_lands(
     tmp_path: Path,

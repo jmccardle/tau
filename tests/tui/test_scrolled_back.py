@@ -78,7 +78,12 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
     await h.close()
 
 
-@pytest.mark.parametrize("delay", range(4, 12))
+# How many loop turns the slide has had when the node arrives: every build runs the two ends of
+# the sweep, and the rest before a tag.
+@pytest.mark.parametrize(
+    "delay",
+    [d if d in (4, 11) else pytest.param(d, marks=pytest.mark.release) for d in range(4, 12)],
+)
 @scenario
 async def test_a_node_arriving_during_a_slide_is_drawn_in_order(tmp_path: Path, delay: int) -> None:
     h = await turns(tmp_path, 7, say("re 8"))
@@ -118,6 +123,7 @@ def streaming(gate: Gate) -> Reply:
     )
 
 
+@pytest.mark.wire
 @scenario
 async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path: Path) -> None:
     gate = Gate()
@@ -168,6 +174,7 @@ class Floody:
     commands = (flood,)
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_reconnect_while_slid_back_keeps_the_place_and_a_send_returns(
     tmp_path: Path,

@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 from textual.widgets import Button
@@ -26,6 +27,7 @@ async def asking(tmp_path: Path) -> tuple[Harness, FakeTool, Gatekeeper]:
     return h, tool, gate
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_choice_question_is_answered_by_a_click_and_the_tool_proceeds(
     tmp_path: Path,
@@ -73,6 +75,7 @@ async def test_escape_in_a_question_declines_it_and_does_not_abort(tmp_path: Pat
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_question_for_another_client_is_shown_with_its_name_and_no_buttons(
     tmp_path: Path,

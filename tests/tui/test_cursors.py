@@ -3,6 +3,7 @@ last message, and taking back a pending line (D23 sections 2 and 10, 8C-2)."""
 
 from pathlib import Path
 
+import pytest
 from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from textual.app import App
@@ -85,6 +86,7 @@ async def test_alt_arrows_view_the_next_cursor_and_its_walk(tmp_path: Path) -> N
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_switching_watches_the_new_cursor_and_its_sample_in_flight(tmp_path: Path) -> None:
     gate = Gate()
@@ -272,6 +274,7 @@ async def test_up_on_an_empty_editor_takes_back_the_pending_line(tmp_path: Path)
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_up_does_not_take_back_another_clients_line(tmp_path: Path) -> None:
     gate = Gate()
@@ -475,6 +478,7 @@ async def test_ctrl_n_on_a_busy_cursor_asks_before_leaving(tmp_path: Path) -> No
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_line_that_met_a_lost_connection_may_have_been_delivered(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([]))

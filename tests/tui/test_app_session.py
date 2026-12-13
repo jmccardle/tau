@@ -25,6 +25,7 @@ class Floody:
     commands = (flood,)
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_client_that_fell_behind_is_cut_off_and_the_app_reconnects(tmp_path: Path) -> None:
     h = await Harness.create(
@@ -62,6 +63,7 @@ async def test_a_client_that_fell_behind_is_cut_off_and_the_app_reconnects(tmp_p
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_driver_that_failed_is_shown_and_quitting_exits_1(tmp_path: Path) -> None:
     gate = Gate()

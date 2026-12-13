@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
 from fakes import FAKE_PROVIDER, FakeProvider
 from harness import Harness, scenario
 from textual.app import App
@@ -286,6 +287,7 @@ async def test_a_theme_that_cannot_be_saved_is_not_worn(tmp_path: Path) -> None:
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_the_options_form_shows_the_values_now_not_those_from_when_the_app_began(
     tmp_path: Path,

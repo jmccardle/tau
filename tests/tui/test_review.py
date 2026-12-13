@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
 from textual.widgets import Button
@@ -59,6 +60,7 @@ async def test_two_lines_typed_at_once_are_both_sent(tmp_path: Path) -> None:
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_line_the_session_cannot_take_stays_in_the_editor(tmp_path: Path) -> None:
     gate = Gate()
@@ -79,6 +81,7 @@ async def test_a_line_the_session_cannot_take_stays_in_the_editor(tmp_path: Path
     await h.driver.stop()
 
 
+@pytest.mark.wire
 @scenario
 async def test_tab_after_the_session_is_lost_is_a_toast_not_a_crash(tmp_path: Path) -> None:
     gate = Gate()
@@ -146,6 +149,7 @@ async def test_an_empty_answer_is_none_when_the_question_allows_none(tmp_path: P
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_reconnect_mid_reply_does_not_draw_the_live_text_twice(tmp_path: Path) -> None:
     async def flood(progress: Progress) -> str:

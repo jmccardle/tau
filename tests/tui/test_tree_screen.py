@@ -6,6 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
 from rich.text import Text
@@ -406,6 +407,7 @@ class Floody:
     commands = (flood,)
 
 
+@pytest.mark.wire
 @scenario
 async def test_after_a_reconnect_the_tree_reads_the_new_session_view(tmp_path: Path) -> None:
     h = await Harness.create(

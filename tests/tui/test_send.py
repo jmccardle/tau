@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from fakes import FAKE_PROVIDER, Fail, FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from pngs import png
@@ -24,6 +25,7 @@ from tau import (
 )
 
 
+@pytest.mark.wire
 @scenario
 async def test_enter_sends_the_draft_and_shows_the_reply(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("hello back")]))
@@ -54,6 +56,7 @@ async def test_the_sent_draft_leaves_the_editor_and_ctrl_j_starts_a_line(tmp_pat
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_the_live_reply_is_drawn_until_its_node_arrives(tmp_path: Path) -> None:
     gate = Gate()
@@ -118,6 +121,7 @@ async def test_a_failed_sample_is_an_error_box(tmp_path: Path) -> None:
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_another_clients_message_appears_with_its_author(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("noted")]))
@@ -130,6 +134,7 @@ async def test_another_clients_message_appears_with_its_author(tmp_path: Path) -
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_branch_by_another_client_reads_the_walk_again(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
@@ -232,6 +237,7 @@ def _shot() -> list[str | Image]:
     return ["the screen", Image(png(12, 8))]
 
 
+@pytest.mark.wire
 @scenario
 async def test_an_image_in_a_result_shows_as_one_line(tmp_path: Path) -> None:
     """D30 section 9: the TUI draws `[image WxH mime]` under the result's text, no pixels."""
