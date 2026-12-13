@@ -60,7 +60,10 @@ change to core, to the wire, or to the handles.
 `code(source)` runs Python with `exec`, in the driver's process, on a worker thread. In it:
 
 - each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
-  tool's, by keyword or in the order its schema lists them; it returns the tool's text and raises
+  tool's, by keyword or by position: the required ones in the order `required` lists them, then
+  the others in the order its schema lists them (a schema's properties may be sorted by name, as
+  the base tools' are: `read("x.txt")` is `read(path="x.txt")`; this order proposed
+  2026-12-13, pending John); it returns the tool's text and raises
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
 - `store(text)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
   is offered, `recall(query, scope, limit)` returns a list of node ids;

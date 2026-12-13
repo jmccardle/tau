@@ -152,6 +152,17 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   them by their sender, the timer's label, kept in the variable `bot_state`. A person's `tick`
   has no sender and goes to `on_message`. What the timer says when it ends goes to the bot
   (it is started while the script reads), never to the starter.
+- **The timer is not cancelled alone.** Models (batch 8 of the stories) took the timer for a
+  stray job in `jobs()` and cancelled it; `cancel` tells no one, so the bot never ticked again.
+  `jobs()` lists a timer as `job:Q:1 (timer of the bot job:P:N: cancel the bot, not this)`, and
+  `cancel` of a timer whose bot is open is refused from any cursor but the bot's own, naming
+  the bot (the bot cancels its own when it replaces it). A job is a timer when it runs the
+  timer's source for the cursor it reports to (`timer_of`). A timer that ends any other way
+  (aborted, halted) reports to its bot, which starts another and tells the starter which took
+  over.
+- **State is top-level variables.** A def is kept as its source and made again for each
+  firing, so an attribute set on `on_message` or `every` is gone at the next; a top-level
+  variable set with `global` in them, or a list or dict they change, is kept (section 2).
 - **Ticks that wait are one call.** A firing calls `every` at most once, however many ticks
   wait; a cursor runs one firing at a time, so `every` never overlaps itself, and a firing that
   outlasts `rate` costs one call, not one per tick. `rate` is the timer's sleep: calls are at

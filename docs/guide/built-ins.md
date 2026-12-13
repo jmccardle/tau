@@ -1497,7 +1497,8 @@ sent to the model.
 
 **It is not a sandbox.** A script has a reduced set of Python's builtins (no `open`, no `eval`)
 and can import only `collections`, `functools`, `itertools`, `json`, `math`, `re` and `textwrap`,
-so that its work goes through the tools. Python has ways around that, and the script runs inside
+so that its work goes through the tools. A tool function takes its arguments by name, or by
+position with the tool's required parameters first: `read("x.txt")` is `read(path="x.txt")`. Python has ways around that, and the script runs inside
 τ itself. Turn code mode on where running the model's code is acceptable, such as a container.
 An abort stops a script at its next line; one long call into C cannot be stopped.
 
@@ -1611,9 +1612,12 @@ such as `agent(task=..., background=True)`, answers it as a message whose `sende
 and `Bot(every=check, rate=30)` watches. `on_message(m)` gets one message (`text`, `sender`,
 `by`); `every()` runs at most once per tick of a timer the bot starts, a job of its own that
 sends it `tick` every `rate` seconds. Ticks that wait while the bot is busy are one call. The
-variables the functions set are kept from one call to the next, across a restart too, and a
-restart starts a new timer. `cancel` of the bot's job ends it, and its timer within `rate`
-seconds. A function that raises is reported to you (`a hook failed; the bot is still running:`,
+script's top-level variables are kept from one call to the next, across a restart too: a
+function sets one with `global`, or changes a list or dict in place, as `scan` does. An
+attribute set on a function is not kept (a def is kept as its source and made again). A restart
+starts a new timer. `jobs` lists the timer as `(timer of the bot job:0:1: cancel the bot, not
+this)`, and `cancel` refuses it: `cancel` of the bot's job ends it, and its timer within `rate`
+seconds; a timer that ends any other way is replaced, and you are told. A function that raises is reported to you (`a hook failed; the bot is still running:`,
 with the function and its line); a third failing call in a row ends the bot. A bot with no
 `on_message` hears nothing: what its `every` starts reports to you.
 
