@@ -1586,9 +1586,40 @@ next run, wherever its cursor is moved, across a restart too. They are its own: 
 that line do not see them, and the hook does not see theirs. The hooks one script installs share
 them; hooks installed by another script have that script's. A script that fails installs nothing.
 
-**A bot** is a background script that installs a hook. It stays after its script ends, takes
-what is sent to it, and may start background calls of its own, whose results come to its hook.
-It is over when it removes its last hook; what that call returns is sent to whoever started it.
+**A bot** is a background script that stays after it ends, takes what is sent to it, and may
+start background calls of its own, whose results come to it. The plain way to make one is
+`Bot(...)` (proposed), with functions the script defines at the top level:
+
+```text
+inbox = []
+
+def scan(m):                          # once for each message, with that one message
+    if "error" in m["text"]:
+        inbox.append(m["text"])
+
+def send_update():                    # no arguments: reads what scan kept
+    if inbox:
+        send(f"{len(inbox)} errors:\n" + "\n".join(inbox))
+        inbox.clear()
+
+Bot(on_message=scan, every=send_update, rate=30)
+```
+
+Three shapes cover most bots: `Bot(on_message=scan, every=send_update, rate=30)` collects and
+reports, `Bot(on_message=report)` answers each message as it comes (a secretary: what it starts,
+such as `agent(task=..., background=True)`, answers it as a message whose `sender` is that job),
+and `Bot(every=check, rate=30)` watches. `on_message(m)` gets one message (`text`, `sender`,
+`by`); `every()` runs at most once per tick of a timer the bot starts, a job of its own that
+sends it `tick` every `rate` seconds. Ticks that wait while the bot is busy are one call. The
+variables the functions set are kept from one call to the next, across a restart too, and a
+restart starts a new timer. `cancel` of the bot's job ends it, and its timer within `rate`
+seconds. A function that raises is reported to you (`a hook failed; the bot is still running:`,
+with the function and its line); a third failing call in a row ends the bot. A bot with no
+`on_message` hears nothing: what its `every` starts reports to you.
+
+`Bot` is made of the pieces below, which stay for anything it does not fit. A bot made with
+`pre_sample` is over when it removes its last hook; what that call returns is sent to whoever
+started it.
 
 ```text
 def triage(messages):
