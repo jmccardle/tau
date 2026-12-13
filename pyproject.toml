@@ -77,8 +77,12 @@ pythonpath = ["tests/behavior", "tests/providers", "tests/tui", "tests/tokens", 
 # Every test owns what it touches (a temporary directory, a socket in one, a port the system
 # picks), so the suite runs a worker per core. `-n 0` runs it in this process: for `-s`, a
 # debugger, or anything that reads the tests' own output in order.
-addopts = ["--strict-markers", "-n", "auto"]
+# Every run leaves out the tests marked `release`; `-m "release or not release"` (what
+# `scripts/check.sh --release` passes) runs them all, and any `-m` of the caller's replaces this one.
+addopts = ["--strict-markers", "-n", "auto", "-m", "not release"]
 markers = [
+    "release: slow and worth it before a tag, not on every build: stress and soak runs, exhaustive sweeps, the behavior suite over the HTTP edge and on an eager loop, the slowest real-process tests",
+    "wire: a TUI test of something the wire changes (a reconnect, a cut stream, another client); it runs remote on every build, where the other TUI tests run remote only with `release`",
     "local_only(reason): a behavior test of something a wire cannot carry; it runs with local clients only",
     "tokenizers: needs the tokenizer wheel (ffwf-tau-tokens); every test under tests/tokens has it, and without the wheel it is an error unless the run says -m 'not tokenizers'",
 ]
