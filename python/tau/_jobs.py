@@ -93,6 +93,8 @@ JOB_CALLED = "job_called"
 PREFIX = "job:"
 """What every job's label starts with: `job:P:N`, for the cursor `P` that started it."""
 MAX_SLEEP = 3600.0
+HOOK_FAILED = "a hook failed; the bot is still running"
+"""What a bot's starter is told, before the error, when one of its hooks' calls fails."""
 _SHOWN = 200
 
 
@@ -418,7 +420,7 @@ class Jobs:
                 return None  # a bot stays for as long as it has a hook
             if whose == "hook":  # a hook's call, not the job's own
                 if job.by in cursor.cursors():
-                    cursor.send(job.by, signed(job.label, f"a hook failed:\n{failed}"))
+                    cursor.send(job.by, signed(job.label, f"{HOOK_FAILED}:\n{failed}"))
                 return None
         cursor.append(node.id, Body.Custom(JOB_DONE, message))
         cursor.set_auto(False)
