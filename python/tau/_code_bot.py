@@ -29,7 +29,7 @@ import json
 import re
 import types
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from tau._code_hooks import groups_on, hook_names
 from tau._code_state import Result
@@ -60,6 +60,23 @@ TIMER = """while True:
 "cursor {bot}, the bot, is not open: its timer stops"
 """
 """The source of a bot's timer, for `rate` and the bot's cursor `bot`."""
+
+
+def _timer_pattern() -> re.Pattern[str]:
+    """`TIMER` as a pattern: any `rate`, and the same `bot` wherever it is named."""
+    pattern, named = "", False
+    for part in re.split(r"(\{rate!r\}|\{bot\})", TIMER):
+        if part == "{rate!r}":
+            pattern += r"[0-9.e+-]+"
+        elif part == "{bot}":
+            pattern += "(?P=bot)" if named else r"(?P<bot>\d+)"
+            named = True
+        else:
+            pattern += re.escape(part)
+    return re.compile(pattern)
+
+
+_TIMER = _timer_pattern()
 
 
 class BotFailed(Exception):
@@ -274,6 +291,24 @@ def _line(script: BotCall, error: BaseException) -> str:
 def bots(tree: Any) -> list[int]:
     """The open cursors whose hooks include `bot_hook`: the bots `Bot` made."""
     return [c for c in tree.cursors() if BOT_HOOK in hook_names(groups_on(values_of(tree, c)))]
+
+
+def timer_of(tree: Any, tool: str, args_raw: str, by: int) -> str | None:
+    """The label of the bot whose timer a job is, for the job's `tool`, its arguments `args_raw`
+    and `by`, the cursor it reports to: a `code` job running `TIMER` for `by`, while `by` is open
+    (from the moment `Bot` starts the timer, before its hook is installed). `None` for any other
+    job, or a timer whose bot is closed."""
+    if tool != "code" or by not in tree.cursors():
+        return None
+    try:
+        args: object = json.loads(args_raw)
+    except ValueError:
+        return None
+    source = cast("dict[str, object]", args).get("source") if isinstance(args, dict) else None
+    found = _TIMER.fullmatch(source) if isinstance(source, str) else None
+    if found is None or int(found["bot"]) != by:
+        return None
+    return name(by, tree.cursor(by).labels)
 
 
 def bot_helper(script: BotCall, node: Any) -> Bots:

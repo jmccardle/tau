@@ -526,3 +526,84 @@ async def test_help_of_bot_describes_it(tmp_path: Path) -> None:
     assert isinstance(said, Outcome.Ok)
     assert said.value.startswith("`Bot(on_message=f, every=g, rate=s)` makes this background job")
     await h.close()
+
+
+# the timer is the bot's: listed as such, not cancelled alone, replaced when it ends
+
+
+SLOW = """
+def beat():
+    pass
+
+Bot(every=beat, rate=3600)
+"""
+
+
+@scenario
+async def test_jobs_names_a_bots_timer_and_cancel_of_it_names_the_bot(tmp_path: Path) -> None:
+    """A model that took the timer for a stray job: `jobs()` says whose timer it is, and
+    `cancel` of it is refused, naming the bot to cancel; the timer goes on ticking."""
+    provider = FakeProvider(
+        [
+            script(SLOW, background=True),
+            say("started"),
+            asks(call("jobs", "c2"), call("cancel", "c3", job="job:1:1")),
+            say("refused"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await waits(h, lambda: open_jobs(h) == ["job:0:1", "job:1:1"], "the bot and its timer")
+    await waits(h, lambda: replied(h) == "started", "the start read")
+    await h.send("tidy up")
+    await waits(h, lambda: replied(h) == "refused", "the refusal read")
+    listed, refused = outcomes(h.bodies())[-2:]
+    assert isinstance(listed, Outcome.Ok)
+    timer_line = next(line for line in listed.value.splitlines() if line.startswith("job:1:1"))
+    assert timer_line.startswith("job:1:1 (timer of the bot job:0:1: cancel the bot, not this)")
+    bot_line = next(line for line in listed.value.splitlines() if line.startswith("job:0:1"))
+    assert "timer of" not in bot_line
+    assert refused == Outcome.Err(
+        'job:1:1 is the timer of the bot job:0:1: cancel("job:0:1") to end the bot (and its '
+        "timer); its timer alone is not cancelled"
+    )
+    assert open_jobs(h) == ["job:0:1", "job:1:1"], "both still run"
+    await h.close()
+
+
+@scenario
+async def test_a_timer_that_ends_while_its_bot_runs_is_replaced_and_the_starter_told(
+    tmp_path: Path,
+) -> None:
+    """A timer aborted on its own cursor reports to the bot, which starts another and tells its
+    starter which took over; `every` goes on ticking from the new one."""
+    mark = FakeTool("mark", "marked")
+    provider = FakeProvider(
+        [
+            script(RESTARTED, background=True),
+            say("started"),
+            say("noted"),
+            asks(call("cancel", "c2", job="job:0:1")),
+            say("cancelled"),
+        ]
+    )
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[mark], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await waits(h, lambda: len(mark.calls) >= 1, "a tick")
+    bot = h.session.label("job:0:1")
+    first = h.session.label(f"job:{bot}:1")
+    await h.abort(first)
+    await waits(h, lambda: f"job:{bot}:2" in open_jobs(h), "a new timer")
+    before = len(mark.calls)
+    await waits(h, lambda: len(mark.calls) >= before + 2, "ticks from the new timer")
+    await waits(h, lambda: len(users(h)) == 2, "the starter told")
+    said = users(h)[1]
+    assert said.startswith(f"[job:0:1] the bot's timer job:{bot}:1 ended ("), said
+    assert said.endswith(f"): job:{bot}:2 took over"), said
+    await waits(h, lambda: replied(h) == "noted", "the note read")
+    await h.send("stop it")
+    await waits(h, lambda: h.session.cursors() == [0], "the bot and its timer gone")
+    await h.settle()
+    await h.close()

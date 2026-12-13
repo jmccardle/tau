@@ -161,6 +161,19 @@ def _own(node: NodeHandle) -> str:
     return f" ({', '.join(found)})" if found else ""
 
 
+def _bot_of(node: NodeHandle, job: Job) -> str | None:
+    """The label of the live bot whose timer `job` is (`tau._code_bot.timer_of`), or `None`."""
+    from tau._code_bot import timer_of  # noqa: PLC0415 - tau._code_bot imports this module
+
+    return timer_of(node, job.tool, job.args_raw, job.by)
+
+
+def _timer(node: NodeHandle, job: Job) -> str:
+    """What `jobs` says of a job that is a bot's timer, after its label; `""` for any other."""
+    bot = _bot_of(node, job)
+    return "" if bot is None else f" (timer of the bot {bot}: cancel the bot, not this)"
+
+
 def _carried(labels: Sequence[str]) -> list[str]:
     """The labels among `labels` that are jobs' (`job:P:N`)."""
     return [label for label in labels if label.startswith(PREFIX)]
@@ -467,7 +480,7 @@ class Jobs:
         running, the cursor that started it, and what it runs. Not for waiting on a job: its
         result is sent to you when it finishes."""
         lines = [
-            f"{job.label}  on cursor {cursor}  {self._state(node, cursor)}  "
+            f"{job.label}{_timer(node, job)}  on cursor {cursor}  {self._state(node, cursor)}  "
             f"reports to cursor {job.by}  {job.tool}: {job.source()}"
             for cursor, _, job in self._open(node)
         ]
@@ -489,9 +502,15 @@ class Jobs:
         if found is None:
             running = ", ".join(f[2].label for f in self._open(node)) or "none"
             raise ToolError(f"there is no running job {job!r} (running: {running})")
-        cursor, at, _ = found
+        cursor, at, record = found
         if cursor == node.cursor_id:
             raise ToolError("a job ends itself by finishing: return from the script")
+        bot = _bot_of(node, record)
+        if bot is not None and node.cursor_id != record.by:  # the bot replaces its own
+            raise ToolError(
+                f'{job} is the timer of the bot {bot}: cancel("{bot}") to end the bot (and its '
+                "timer); its timer alone is not cancelled"
+            )
         if cursor in self._cancelling:
             raise ToolError(f"{job} is being cancelled already")
         self._cancelling.add(cursor)
