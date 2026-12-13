@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -308,7 +309,9 @@ async def test_progress_after_the_call_is_over_does_nothing(tmp_path: Path, how:
 @scenario
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows: the bash tool is not ported (README)")
 async def test_bash_shows_its_output_as_it_arrives(tmp_path: Path) -> None:
-    command = "echo a; sleep 1; echo b"
+    go = tmp_path / "go"
+    os.mkfifo(go)
+    command = f"echo a; read -r _ < {go}; echo b"  # b waits until the test has seen a
     provider = calling(Part.Call("c1", "bash", json.dumps({"command": command})))
     h = await Harness.create(
         tmp_path, provider=provider, tools=base_tools(tmp_path, overflow_dir=tmp_path / "o")
@@ -317,6 +320,8 @@ async def test_bash_shows_its_output_as_it_arrives(tmp_path: Path) -> None:
     await h.send("go")
     assert await next_progress(stream) == ToolProgress(BATCH, "c1", "a\n")
     assert not any(isinstance(b, Body.Results) for b in h.bodies()), "b is not out yet"
+    with go.open("w") as fifo:  # waits only for bash to open its end, which needs no loop
+        fifo.write("\n")
     assert await next_progress(stream) == ToolProgress(BATCH, "c1", "b\n")
     await h.settle()
     assert h.bodies()[-2] == Body.Results([("c1", Outcome.Ok("a\nb\n"), Author.Tools())])
