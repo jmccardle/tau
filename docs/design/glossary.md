@@ -1706,7 +1706,8 @@ last. Never on the walk.
 What a script left for the next: a JSON object with **`definitions`** (the source of each
 top-level `def` and `class` still bound to what it defined, in order) and **`variables`** (base64
 of one pickle of every other name; what the script defined or was given is saved by name). Hung
-directly under the `Assistant` node that called `code`. The next `code` call starts from the
+directly under the `Assistant` node that called `code`, only when the call changed it (or
+installs a hook; D35 §4, proposed). The next `code` call starts from the
 nearest one in its lineage (`tau._recall.lineage`); a `job` node on the way ends the search with
 the state it recorded. The `code` calls of one reply run one at a time in the order it lists them
 (`CodeMode.pre_tool`, order -1000; a background one takes its turn only to start; D35 §4,

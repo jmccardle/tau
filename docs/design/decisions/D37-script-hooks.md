@@ -30,7 +30,8 @@ so the next script that defines it again installs nothing). `unhook(f)` removes 
 - **A hook runs from the state its script left.** The hooks one `code` call installs are a
   **hook group**. The record is written when the call's script ends, naming the `code_state`
   node it left (D35 §4), which the group's hooks share; the state is written then even where it
-  would be empty. A script that fails installs and removes nothing: its `pre_sample` and
+  would be empty or unchanged (a script that installs nothing and changes nothing writes none:
+  D35 §4, proposed 2026-12-13, pending John). A script that fails installs and removes nothing: its `pre_sample` and
   `unhook` act inside it as before (what they return, the errors they raise), and are dropped at
   its end. Installing a name again moves it to the new group; `unhook(f)` removes the name
   wherever it is, so a script that cannot see a hook names it with a function of its name; a

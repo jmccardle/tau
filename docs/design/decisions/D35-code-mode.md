@@ -151,6 +151,12 @@ recorded the state its line's scripts start from when it took its turn to start 
 - Following `derived_from` and `copied_from` gives a compacted or pruned line the variables of
   the line it was made from.
 - It is in the tree, so it survives a reload (I7) and needs no replay of earlier scripts.
+- **Proposed, 2026-12-13, pending John:** a call whose namespace, saved, equals the state it
+  started from (that state restored and saved again, as a firing compares, D37 §2) writes no
+  `code_state`: the next call finds the same state where it was. A call that installs a hook
+  still writes one (D37 §1). Before, every call that left anything wrote its whole state, and a
+  tree of jobs that only read their starter's variables wrote a copy of them per job: a story run
+  (TQ-14) logged 845 states, 124 MB of a 128 MB log; in another, 336 of 389 states were copies.
 
 A state is **definitions** and **variables**:
 
@@ -199,8 +205,9 @@ Replaced by D38 (2026-12-08): the search is `Tree.search` in core, the tool is t
 - A tool list narrowed in `pre_sample` narrows what a script can call. Hiding a tool's schema
   from the model while leaving it callable from a script (to save context) is not possible yet:
   it needs "offered" and "callable" to be two sets. Not decided here.
-- Each `code` call that leaves anything writes its whole state. A session with many calls and
-  large variables grows (D14); `state_bytes` bounds one state, nothing bounds their sum.
+- Each `code` call that changes its namespace writes its whole state (one that changes nothing
+  writes none, §4). A session with many such calls and large variables grows (D14);
+  `state_bytes` bounds one state, nothing bounds their sum.
 - Calls within a script run one after another. A script that starts five sub-agents saves the
   preamble and loses the parallelism. A helper that runs several at once is the next step.
 

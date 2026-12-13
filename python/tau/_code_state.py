@@ -1,10 +1,11 @@
 """What a script leaves for the next one: its definitions and its variables (D35 section 4).
 
-After each `code` call the script's namespace is saved in a `Custom` node of kind `code_state`,
-hung beside the node that made the call. The next call on that branch starts from the nearest one
-in its lineage, so a cursor that goes back, or a second cursor opened earlier, has the variables
-of where it stands and never of a future it is not on. A job's line starts from the state its
-`job` node recorded when the job took its turn to start (`started_from`).
+After each `code` call that changed it, the script's namespace is saved in a `Custom` node of
+kind `code_state`, hung beside the node that made the call. The next call on that branch starts
+from the nearest one in its lineage, so a cursor that goes back, or a second cursor opened
+earlier, has the variables of where it stands and never of a future it is not on. A job's line
+starts from the state its `job` node recorded when the job took its turn to start
+(`started_from`).
 
 A state is two things:
 

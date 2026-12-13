@@ -1482,7 +1482,7 @@ script's `bash` too, and a tool the model was not offered is not there to call. 
 call `code`.
 
 **Variables stay.** What a script defines or assigns is there for the next one: numbers, lists,
-functions, classes and their instances. It is saved in the session after each call, so it is
+functions, classes and their instances. It is saved in the session after each call that changes it, so it is
 still there after a restart, and each branch has its own: go back to an earlier message and the
 variables are the ones from then. Several `code` calls in one reply run one after another, in the
 order the reply lists them, like a notebook's cells: each starts from what the one before it left

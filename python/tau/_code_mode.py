@@ -16,9 +16,9 @@ Two tools:
 
 What a script does is logged beside the reply that called `code`, never on the walk: one
 `code_call` node per tool call, in order, each under the last; the slots it stores, in the same
-line; and one `code_state` node (`tau._code_state`) with what it leaves for the next script. The
-call itself answers as any tool does: what the script printed, then the value of its last
-expression.
+line; and one `code_state` node (`tau._code_state`) with what it leaves for the next script, if
+that differs from what it started with (the next script finds that where it was). The call
+itself answers as any tool does: what the script printed, then the value of its last expression.
 
 A script's hooks (`pre_sample(f)`, `tau._code_hooks`) are recorded when it ends, naming the
 `code_state` it left. A `code` call that `pre_sample` drafted to run them (a **firing**) runs each
@@ -677,6 +677,8 @@ class CodeMode:
         session.enter(namespace, script, session.target)
         before = latest(node.tree, node.id)
         notes = [] if before is None else restore(before, namespace, session.defined)
+        # As in `_fire`: the baseline is the restored namespace saved again, not the stored bytes.
+        baseline, _ = save(namespace, given, session.defined, options.state_bytes)
         told = (node.cursor_id, tuple(session.shadowed))
         if session.shadowed and told not in self._told:  # once for a cursor, not on every call
             self._told.add(told)
@@ -686,7 +688,7 @@ class CodeMode:
         state, lost = save(namespace, given, session.defined, options.state_bytes)
         installs = bool(session.target.hooks) and ran.error is None
         kept: int | None = None
-        if installs or not (state.empty and (before is None or before.empty)):
+        if installs or state != baseline:  # an unchanged namespace is found where it was
             kept = node.append(node.id, state.body())
         groups = session.result(kept if installs else None, ran.error is not None)
         if groups != session.installed:

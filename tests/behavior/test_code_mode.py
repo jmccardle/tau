@@ -532,6 +532,29 @@ async def test_two_scripts_of_one_batch_run_in_turn(tmp_path: Path) -> None:
 
 
 @scenario
+async def test_a_script_that_changes_no_variable_writes_no_state(tmp_path: Path) -> None:
+    """Only the two scripts that change what is kept leave a `code_state` node; the ones that
+    read it, call a tool or print find what the last one left. A set, which may pickle to other
+    bytes once loaded again, does not count as a change."""
+    h = await scripted(
+        tmp_path,
+        "seen = {'b', 'a', 'c'}\nn = 1",
+        "print(sorted(seen))",
+        "shout('x')",
+        "n = 5",
+        "n, len(seen)",
+    )
+    assert [o.value for o in outcomes(h) if isinstance(o, Outcome.Ok)][1:] == [
+        "['a', 'b', 'c']",
+        "X",
+        "(the script printed nothing and its last line has no value)",
+        "(5, 3)",
+    ]
+    assert len(beside(h, "code_state")) == 2
+    await h.close()
+
+
+@scenario
 async def test_a_state_from_elsewhere_cannot_name_a_class_a_script_could_not_hold(
     tmp_path: Path,
 ) -> None:

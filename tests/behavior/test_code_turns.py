@@ -206,3 +206,28 @@ async def test_a_job_cut_off_by_a_restart_and_stepped_starts_again_from_its_reco
     assert len(slow.calls) == 2
     assert "[job:0:1] code finished:\n1" in users(h)
     await h.close()
+
+
+def code_states(h: Harness) -> list[int]:
+    found = (n for n in h.nodes() if isinstance(n.body, Body.Custom))
+    return [n.id for n in found if isinstance(n.body, Body.Custom) and n.body.kind == "code_state"]
+
+
+@scenario
+async def test_a_job_whose_script_changes_nothing_writes_no_state(tmp_path: Path) -> None:
+    """A job's script starts from its starter's state; one that only reads it leaves no copy
+    of it (a tree of jobs would otherwise write the starter's variables once per job)."""
+    h = await jobs_harness(
+        tmp_path,
+        script(STARTER),
+        say("set"),
+        asks(call("code", "c1", source=USES, background=True)),
+        say("started"),
+        say("read"),
+    )
+    for text in ("one", "two"):
+        await h.send(text)
+        await h.settle()
+    assert "[job:0:1] code finished:\n42" in users(h)
+    assert code_states(h) == [job_state(h)], "only the starter's state, which the job read"
+    await h.close()
