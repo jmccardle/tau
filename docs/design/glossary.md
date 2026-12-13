@@ -1670,19 +1670,24 @@ The built-in extension that lets the model write a **script**: Python source the
 with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function: always
 `tools["name"]` (`tools.name` for an identifier), and the bare name too where the script has it free
 (D35; a tool it is not free for is **shadowed**, said once per cursor and on each script that reads
-the name bare) (arguments by keyword or in schema order; a `Result` back; `ToolError` for an error),
+the name bare) (arguments by keyword, or positionally: the required ones in `required` order, then the others in schema order, `tau._code_run.positional`; a `Result` back; `ToolError` for an error),
 and `store` and `slots` are Python's own (`recall`, where that tool is offered, answers node ids: D38). The builtins are reduced and `import` finds
-`MODULES`; this is not a security boundary. The call answers what was printed, then the last
-expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
+`MODULES`; this is not a security boundary. A script that reaches for what it lacks is pointed
+to the tool that does it (`_code_names.files_hint`, `name_hint`; proposed, pending John): an
+import of `os`, `subprocess`, `pathlib`, `shutil`, `glob` or `io`, or a call of `open`, adds
+`files are tools: read(path=...), bash(command=...)` (those of the two it has), and a `NameError`
+for a tool's name in another case (`Agent`) names the tool. The call answers what was printed,
+then the last expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
 `seconds` of its own time.
 
 ### slot, slots, Result
-`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script; `tau._code_state.Result` ·
+`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script (`tau._code_state.Slots`); `tau._code_state.Result` ·
 D35 §3 · new
 
 A **slot** is a `Custom` node holding text the `store` tool was given, hung beside the reply that
 made the call: never on the walk, never sent, read by its node id from any branch. `slots[id]` in
-a script is the text of node `id`, a slot or any other node. A **`Result`** is what a tool
+a script is the text of node `id`, a slot or any other node of the tree, on any branch;
+`id in slots` is whether that node exists, and `slots` cannot be listed (`walk()` can). A **`Result`** is what a tool
 function returns in a script: the text (a `str`), and `node`, the id of the `code_call` node that
 logs the call; `store` of one returns that id and writes nothing.
 
@@ -1701,7 +1706,8 @@ last. Never on the walk.
 What a script left for the next: a JSON object with **`definitions`** (the source of each
 top-level `def` and `class` still bound to what it defined, in order) and **`variables`** (base64
 of one pickle of every other name; what the script defined or was given is saved by name). Hung
-directly under the `Assistant` node that called `code`. The next `code` call starts from the
+directly under the `Assistant` node that called `code`, only when the call changed it (or
+installs a hook; D35 §4, proposed). The next `code` call starts from the
 nearest one in its lineage (`tau._recall.lineage`); a `job` node on the way ends the search with
 the state it recorded. The `code` calls of one reply run one at a time in the order it lists them
 (`CodeMode.pre_tool`, order -1000; a background one takes its turn only to start; D35 §4,
@@ -1766,9 +1772,38 @@ a real hook: it runs as a tool call.
 ### bot
 D37 §3 · new
 
-A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
-installed (on its configuration branch: a bot that is moved keeps it): it receives messages, may start
-jobs, and is over when its last hook is removed.
+A job (D36) whose script installed a hook, with `Bot(...)` or `pre_sample(f)`. `Jobs` keeps its
+cursor open while a hook is installed (on its configuration branch: a bot that is moved keeps
+it): it receives messages, may start jobs, and is over when its last hook is removed. A hook's
+call that fails tells its starter `a hook failed; the bot is still running:` and the error.
+
+### Bot (a script's helper), bot_hook, bot_state, timer (a bot's), tick
+`tau._code_bot` (`Bots`, `BotCall`, `BotFailed`, `BOT_HOOK`, `BOT_STATE`, `TICK`, `TIMER`, `RESTART`,
+`MAX_FAILURES`, `READS`, `bots`, `bot_helper`, `timer_of`); `CodeMode.start`, `_Session.install`, `remove`, `drop`;
+`Jobs` `HOOK_FAILED` · D37 §5 (proposed, pending John) · new
+
+**`Bot(on_message=f, every=g, rate=s)`** in a background script makes its job a bot of plain
+functions, as sugar over hooks and jobs. It installs one hook of its own, **`bot_hook`**, a
+top-level `def` it writes, which shares the script's variables. A firing of it calls `f(m)`
+once for each message that arrived (as `walk()` gives a node: `text`, `sender`, `by`), and
+`g()` once if the bot's **timer** sent one or more **ticks** since the last firing. The timer
+is a second job the bot starts (`code(TIMER, background=True)`): it sleeps `s` seconds, sends the
+bot `tick`, and ends on the first send that fails, when the bot's cursor is not open. The
+variable **`bot_state`** holds `rate`, the labels of the bot's timers (a tick is a message whose
+sender is the newest of them) and the firings in a row that failed. With `on_message` the script
+reads (`job_can_read`), so what the functions start reports to the bot; without it, to the
+starter. A result of what the bot started comes to `f` with `sender` its job's label and
+`text` the notice without its `[job:P:N] ` (`agent finished:`, `agent:P:K answered:`, then the
+answer); `agent(..., background=True)` answers a sentence that starts with the label.
+`CodeMode.start` sends each bot `RESTART`, and `bot_hook` cancels the timer a restart
+cut off and starts another. A job is a bot's timer (`timer_of`) when it runs `TIMER` for the cursor
+it reports to and that cursor is open: `jobs` lists it as `(timer of the bot job:P:N: cancel the
+bot, not this)`, and `cancel` of it from any cursor but the bot's is refused, naming the bot. A
+timer that ends any other way reports to its bot, which starts another and tells the starter. A
+function's state is the script's top-level variables (`global` in it to set one); an attribute
+set on the function is not kept, since a def is kept as its source. A function that raises is
+reported as `BotFailed` (the function, the error, its line); the third firing in a row that fails
+ends the bot (`MAX_FAILURES`).
 
 ### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
 `tau._parents.reply_to`, `reads`, `CODE_READS`; `tau._code_mode.CAN_READ`, `RECEIVED` · D36 §3,

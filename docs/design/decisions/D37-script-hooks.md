@@ -1,8 +1,9 @@
-# D37: A script's hooks, and bots (`pre_sample(f)`, `unhook(f)`)
+# D37: A script's hooks, and bots (`pre_sample(f)`, `unhook(f)`, `Bot(...)`)
 
 **Status:** proposed 2026-12-08; built on branch `code-mode` as a proof of concept, awaiting
 review. Sections 1 and 2 as changed by D39 §4 (hook groups, a hook's state on the reference walk)
-are built on `exp/TAU-q-cursor-reference`: proposed, pending John. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
+are built on `exp/TAU-q-cursor-reference`: proposed, pending John. Section 5 (`Bot(...)`) is
+built on `release/0.19.0`: proposed 2026-12-13, pending John. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
 Companion: the guide, `docs/guide/built-ins.md` ("Let a script answer in place of the model").
 
 ## Context
@@ -29,7 +30,8 @@ so the next script that defines it again installs nothing). `unhook(f)` removes 
 - **A hook runs from the state its script left.** The hooks one `code` call installs are a
   **hook group**. The record is written when the call's script ends, naming the `code_state`
   node it left (D35 §4), which the group's hooks share; the state is written then even where it
-  would be empty. A script that fails installs and removes nothing: its `pre_sample` and
+  would be empty or unchanged (a script that installs nothing and changes nothing writes none:
+  D35 §4, proposed 2026-12-13, pending John). A script that fails installs and removes nothing: its `pre_sample` and
   `unhook` act inside it as before (what they return, the errors they raise), and are dropped at
   its end. Installing a name again moves it to the new group; `unhook(f)` removes the name
   wherever it is, so a script that cannot see a hook names it with a function of its name; a
@@ -100,6 +102,8 @@ hook's reply lands there (D39's watcher).
   told as for any job. A hook's call that fails leaves the bot there and sends its starter
   `[job:P:N] a hook failed:` and the error: a bot that fails in silence is waited for for ever.
 - `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
+- **Proposed, 2026-12-13, pending John:** the starter's message says the bot is still running:
+  `[job:P:N] a hook failed; the bot is still running:` and the error (section 5).
 - A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
   message to itself in a minute. A script may call `code` for this and nothing else (D35 §1,
   §2).
@@ -128,13 +132,89 @@ background script's prints reach its starter only in the report that ends it (a 
 hook's); `send` is how it says anything sooner. `messages` is what arrived before the script
 began; `receive()` is what arrived since.
 
+### 5. `Bot(...)`: a bot of plain functions
+
+**Proposed, 2026-12-13, pending John.** Models (a local Qwen 35B in the stories) confused a bot,
+which runs when a message arrives, with a loop that acts every N seconds: they put loops in hooks
+that never ran, or wrote `receive()` loops without `job_can_read`. `Bot(on_message=f, every=g,
+rate=s)` in a background script is sugar over sections 1 to 4 that says which is which; nothing
+it does is new to the tree, and `pre_sample`, `unhook`, `receive()` and `job_can_read` stay as
+they are. Its three shapes: an inbox aggregator `Bot(on_message=scan, every=send_update,
+rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rate=30)`.
+
+- **One hook.** `Bot` defines and installs `bot_hook`, a top-level `def` it writes, sharing the
+  script's variables as any hook does (section 1). Its firing calls `on_message(m)` once for
+  each message (one dict, as `messages` gives it: `text`, `sender`, `by`), so variables are
+  saved per firing and the bot is at rest between firings. `on_message` and `every` are the
+  script's own top-level defs: `def f(m)` and `def g()` (`every` reads what `on_message` kept).
+- **The timer is a job.** With `every`, `Bot` starts a second job, a script that sleeps `rate`
+  seconds and sends the bot `tick`, in a loop that ends on the first send that fails: when the
+  bot's cursor is not open (cancelled, over, closed). Its ticks are messages; `bot_hook` knows
+  them by their sender, the timer's label, kept in the variable `bot_state`. A person's `tick`
+  has no sender and goes to `on_message`. What the timer says when it ends goes to the bot
+  (it is started while the script reads), never to the starter.
+- **The timer is not cancelled alone.** Models (batch 8 of the stories) took the timer for a
+  stray job in `jobs()` and cancelled it; `cancel` tells no one, so the bot never ticked again.
+  `jobs()` lists a timer as `job:Q:1 (timer of the bot job:P:N: cancel the bot, not this)`, and
+  `cancel` of a timer whose bot is open is refused from any cursor but the bot's own, naming
+  the bot (the bot cancels its own when it replaces it). A job is a timer when it runs the
+  timer's source for the cursor it reports to (`timer_of`). A timer that ends any other way
+  (aborted, halted) reports to its bot, which starts another and tells the starter which took
+  over.
+- **State is top-level variables.** A def is kept as its source and made again for each
+  firing, so an attribute set on `on_message` or `every` is gone at the next; a top-level
+  variable set with `global` in them, or a list or dict they change, is kept (section 2).
+- **Ticks that wait are one call.** A firing calls `every` at most once, however many ticks
+  wait; a cursor runs one firing at a time, so `every` never overlaps itself, and a firing that
+  outlasts `rate` costs one call, not one per tick. `rate` is the timer's sleep: calls are at
+  least `rate` apart on average, not measured from the end of the last call.
+- **Who hears what is started.** With `on_message`, the bot reads (`job_can_read`): what its
+  functions start reports to it and comes to `on_message` with its sender. A watcher has nothing
+  to hear with: what `every` starts reports to the starter, as a job's does. The `code` tool's
+  text shows the order as one line, `Bot(on_message=report)` then `agent(task=t,
+  background=True)` per task, each answer one `report(m)`: in batch 10 (TQ-06) models started
+  the agents before `Bot` although the text said not to, and their answers went to the
+  starter (proposed 2026-12-13, pending John; a test holds the example true).
+- **Results, by sender.** A result of what the bot started comes to `on_message` with `sender`
+  its job's label and `text` the notice without its `[job:P:N] ` (section 2): for an agent,
+  `agent finished:`, `agent:P:K answered:` and the answer (`agent failed:` and the error). In
+  batch 11 (B-02) a secretary keyed its answers on what `agent(..., background=True)` returned,
+  a sentence that starts with the label (`job:P:N started on cursor C. ...`), and kept the
+  whole text. The `code` tool's text and `help(Bot)` say to key on `m["sender"]` and take the
+  answer with `m["text"].split("answered:\n", 1)[-1]` (proposed 2026-12-13, pending John; a
+  test holds both true).
+- **Ending.** `cancel` of the bot closes its cursor; the timer's next send fails and it ends,
+  within `rate`, with a notice to the clients (its starter, the bot, is closed), and no message
+  to anyone. A tick already sent when the bot closes is dropped with the cursor's items.
+- **A restart.** It cuts the timer's call off and nothing steps it again (D36 §3). `CodeMode`'s
+  `start` sends each bot `Bot` made a message from `code`; `bot_hook` then cancels the timer
+  that was cut off and starts another. `bot_state` and the functions' variables are the hook's
+  state, kept as section 2 says. A timer that ends while its bot runs is replaced the same way,
+  and the starter is told which took over.
+- **Failures.** A function that raises fails the firing: the starter reads `[job:P:N] a hook
+  failed; the bot is still running:` (true of every bot, section 3) and `on_message (f) failed:
+  Type: message (line N of f: the line)`. A firing whose messages fail on several calls names
+  the first and counts the rest. **The third firing in a row that fails ends the bot**: its
+  timer is cancelled, the ticks waiting are dropped, `bot_hook` is removed, and the starter reads
+  the job's result, `the bot is over: 3 firings in a row failed; the last: ...`. A firing that
+  succeeds starts the count again. So a function that fails on every tick costs two reports and
+  an end, not a report per tick. A `ToolError` is reported as one. In batch 11 (B-08) watchers
+  wrapped `every` in `except ToolError: return`, which hid every failure: the `code` tool's text
+  and `help(Bot)` say that an error is sent to the starter and ends the bot only on the third
+  in a row, so not to catch it (proposed 2026-12-13, pending John).
+- **Refused.** `Bot` in a script that is not a background job raises `a bot runs in the
+  background: code(source, background=True)` (`pre_sample` there installs a hook on the
+  model's own cursor, section 1; a timer there has no bot to tick). Missing or extra arguments
+  raise `TypeError` saying what to write; a second `Bot` in one bot raises `ValueError`.
+
 ## Consequences
 
 - A hook that sends to its own cursor, or two bots that answer each other, loop until
   cancelled. Each round is a step: `step_limit` does not bound it (input restarts its count).
 - A hook on a model's own cursor runs before the model on every message, a person's too.
 - A bot's replies are nodes on its walk; a bot that lives long has a long walk. Nothing compacts
-  it.
+  it. A `Bot` with `every` writes a firing per tick (a message, the call, its result, the reply)
+  and its timer two logged calls per tick, so `rate` sets how fast both grow.
 - A script cannot see, remove or reorder other extensions' hooks: those are the config's.
 
 ## Not decided

@@ -701,7 +701,7 @@ async def test_a_hook_that_fails_tells_the_starter_and_the_bot_stays(tmp_path: P
     await h.send("go")
     await h.settle()
     said = users(h)
-    assert said[1].startswith("[job:0:1] a hook failed:\nValueError: no")
+    assert said[1].startswith("[job:0:1] a hook failed; the bot is still running:\nValueError: no")
     assert said[-1] == "[job:0:1] code finished:\nbye"
     await h.close()
 

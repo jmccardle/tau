@@ -1482,7 +1482,7 @@ script's `bash` too, and a tool the model was not offered is not there to call. 
 call `code`.
 
 **Variables stay.** What a script defines or assigns is there for the next one: numbers, lists,
-functions, classes and their instances. It is saved in the session after each call, so it is
+functions, classes and their instances. It is saved in the session after each call that changes it, so it is
 still there after a restart, and each branch has its own: go back to an earlier message and the
 variables are the ones from then. Several `code` calls in one reply run one after another, in the
 order the reply lists them, like a notebook's cells: each starts from what the one before it left
@@ -1497,7 +1497,8 @@ sent to the model.
 
 **It is not a sandbox.** A script has a reduced set of Python's builtins (no `open`, no `eval`)
 and can import only `collections`, `functools`, `itertools`, `json`, `math`, `re` and `textwrap`,
-so that its work goes through the tools. Python has ways around that, and the script runs inside
+so that its work goes through the tools. A tool function takes its arguments by name, or by
+position with the tool's required parameters first: `read("x.txt")` is `read(path="x.txt")`. Python has ways around that, and the script runs inside
 τ itself. Turn code mode on where running the model's code is acceptable, such as a container.
 An abort stops a script at its next line; one long call into C cannot be stopped.
 
@@ -1586,9 +1587,62 @@ next run, wherever its cursor is moved, across a restart too. They are its own: 
 that line do not see them, and the hook does not see theirs. The hooks one script installs share
 them; hooks installed by another script have that script's. A script that fails installs nothing.
 
-**A bot** is a background script that installs a hook. It stays after its script ends, takes
-what is sent to it, and may start background calls of its own, whose results come to its hook.
-It is over when it removes its last hook; what that call returns is sent to whoever started it.
+**A bot** is a background script that stays after it ends, takes what is sent to it, and may
+start background calls of its own, whose results come to it. The plain way to make one is
+`Bot(...)` (proposed), with functions the script defines at the top level:
+
+```text
+inbox = []
+
+def scan(m):                          # once for each message, with that one message
+    if "error" in m["text"]:
+        inbox.append(m["text"])
+
+def send_update():                    # no arguments: reads what scan kept
+    if inbox:
+        send(f"{len(inbox)} errors:\n" + "\n".join(inbox))
+        inbox.clear()
+
+Bot(on_message=scan, every=send_update, rate=30)
+```
+
+Three shapes cover most bots: `Bot(on_message=scan, every=send_update, rate=30)` collects and
+reports, `Bot(on_message=report)` answers each message as it comes (a secretary: what it starts,
+such as `agent(task=..., background=True)`, answers it as a message whose `sender` is that job),
+and `Bot(every=check, rate=30)` watches. `on_message(m)` gets one message (`text`, `sender`,
+`by`); `every()` runs at most once per tick of a timer the bot starts, a job of its own that
+sends it `tick` every `rate` seconds. Ticks that wait while the bot is busy are one call. The
+script's top-level variables are kept from one call to the next, across a restart too: a
+function sets one with `global`, or changes a list or dict in place, as `scan` does. An
+attribute set on a function is not kept (a def is kept as its source and made again). A restart
+starts a new timer. `jobs` lists the timer as `(timer of the bot job:0:1: cancel the bot, not
+this)`, and `cancel` refuses it: `cancel` of the bot's job ends it, and its timer within `rate`
+seconds; a timer that ends any other way is replaced, and you are told. A function that raises is reported to you (`a hook failed; the bot is still running:`,
+with the function and its line); a third failing call in a row ends the bot, so a function does not
+need to catch its errors, and catching them only hides them.
+
+A result of what the bot started comes to `on_message` with `m["sender"]` its job's label, and
+`m["text"]` the notice without that label: `agent finished:`, `agent:P:K answered:`, then the
+answer. `agent(..., background=True)` answers a sentence that starts with the label, not the label
+alone. So a secretary keys what it collects on the sender:
+
+```text
+answers = {}
+
+def report(m):
+    answers[m["sender"]] = m["text"].split("answered:\n", 1)[-1]
+    if len(answers) == len(tasks):
+        send("\n\n".join(answers.values()))
+
+Bot(on_message=report)
+for t in tasks:
+    agent(task=t, background=True)
+``` A bot with no
+`on_message` hears nothing: what its `every` starts reports to you.
+
+`Bot` is made of the pieces below, which stay for anything it does not fit. A bot made with
+`pre_sample` is over when it removes its last hook; what that call returns is sent to whoever
+started it.
 
 ```text
 def triage(messages):

@@ -346,6 +346,15 @@ Gives the model the `store` and `code` tools (the module docstring).
 def __init__(self) -> None
 ```
 
+### CodeMode.start
+
+```python
+async def start(self, tree: TreeHandle) -> None
+```
+
+Tell each bot `Bot` made that the session started again: a restart cut its timer's
+call off, and its hook starts a new timer (`tau._code_bot`).
+
 ### CodeMode.pre_tool
 
 ```python
@@ -398,39 +407,40 @@ async def code(
 ) -> str
 ```
 
-Run a Python script that calls your tools, and get back what it prints and the value
-of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
-and the hook answers each message sent to it. A `def` installs nothing: call
-`pre_sample(f)`; a background script that ends with no hook is finished. Its prints
-reach you only in its report when it ends (a bot's: its last hook's); `send` reaches you
-at once. Every other tool you have is a function with the same name and
-arguments, returning the tool's text: `out = bash("ls -la")`; an
-error raises `ToolError`, and so does an image when your model takes none (it holds the
-tool's text: calling again gives the same). `store(text)` keeps text and returns its node
-id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
-returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
-of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-`pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
-next messages in place of the model, with the variables this script leaves;
-`unhook(f)` removes it. f takes
-exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
-job or cursor, None from a person. In a background script, `receive()` returns the
-messages sent to it; set `job_can_read = True` first to get the results of what it
-starts (`pre_sample` sets it), else they go to you.
-`help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
-script has. `parent` is the cursor that started you as a job or sub-agent, or None.
-Variables, functions and classes stay for your next script; several code calls in one
-reply run one after another in the order you list them, a background one starting with
-what the calls before it left. Only collections, functools, itertools, json, math, re
-and textwrap can be imported; there is no `eval`, `exec`, `compile`, `globals`, `locals`,
-`vars` or `open`, and no files or network except through the tools. `tools` is already
-there, not imported: every tool is also `tools.name` (or `tools["name"]`, for names that
-are not identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
-`unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not
-tools; `messages` is a list, not a function: the messages this reply answers (in a hook,
-the new ones). A tool whose name a script has for something else (a module, a builtin,
-`tools` or a helper) is reachable only as `tools.name`; the first `code` call says which,
-and each script that reads such a name bare is told it got the script's, not the tool.
+Run a Python script that calls your tools, and get back what it prints and the value of
+its last expression. Every other tool you have is a function of the same name that returns
+its text; give arguments by name: `out = read(path="x.txt")` (positional ones fill the
+required first). An error raises `ToolError`, as does an image when your model takes none.
+`store(text)` keeps text and returns its node id; `slots[id]` reads a node's text. With
+the `recall` tool, `recall(query)` returns node ids. `walk()` is the conversation so far:
+a list of dicts with id, kind ("user", ...), by and text.
+Only a background script (`background=True`) can call `Bot(...)`; it then stays, as a
+bot: `Bot(on_message=scan, every=send_update, rate=30)` collects, reports,
+`Bot(on_message=report)` answers messages, `Bot(every=check, rate=30)` watches.
+`on_message` and `every` are top-level defs: `def scan(m):` gets one message, `m["text"]`
+and `m["sender"]` (the job or agent that sent it; None from a person);
+`def send_update():` takes nothing and runs at most every `rate` seconds, on ticks from a
+timer job: cancel the bot, never its timer. State is top-level variables (`global n` in a
+def to set one). What the script starts after `Bot(...)` reports to the bot, before it to
+you: `Bot(on_message=report)`, then
+`agent(task=t, background=True)` per task `t`; each answer is one `report(m)`:
+`m["sender"]` is its job's label (`agent` returns a sentence starting with it),
+`m["text"]` is `agent finished:\nagent:P:K answered:\n` then the answer:
+`m["text"].split("answered:\n", 1)[-1]`. An error in a def is sent to you; the third in a
+row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
+Without `Bot` a background script is over when it ends; its prints reach you then, `send`
+at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else.
+`help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+that started you, or None.
+Variables, functions and classes stay for your next script; code calls in one reply run
+in order, each starting with what those before it left.
+Only collections, functools, itertools, json, math, re and textwrap import; there is no
+`open`, `eval` or `exec`: files, processes and network are the tools'. `store`, `slots`,
+`walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
+`parent` and `job_can_read` are helpers, not tools; `messages` is a list: the messages
+this reply answers (in a hook, the new ones).
+Every tool is also `tools.name` (`tools["name"]`); one named like a module, builtin or
+helper is only that: you are told which.
 
 ## CommandHooks
 

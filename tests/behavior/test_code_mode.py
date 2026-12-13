@@ -134,6 +134,28 @@ async def test_a_slot_that_is_no_node_is_a_key_error(tmp_path: Path) -> None:
     await h.close()
 
 
+@scenario
+async def test_in_slots_asks_for_one_node_and_slots_cannot_be_listed(tmp_path: Path) -> None:
+    """`id in slots` is whether node `id` is there, without reading the others; a key that is
+    no node id is the `KeyError` `slots[key]` raises, and listing `slots` says what to use."""
+    h = await scripted(
+        tmp_path,
+        'kept = store("x")\nkept in slots, str(kept) in slots, 999 in slots',
+        '"node 3" in slots',
+        "list(slots)",
+    )
+    first, second, third = outcomes(h)
+    assert isinstance(first, Outcome.Ok)
+    assert first.value == repr((True, True, False))
+    assert isinstance(second, Outcome.Err)
+    assert isinstance(third, Outcome.Err)
+    assert second.error.startswith("KeyError: \"a slot is named by its node id, not 'node 3'\"")
+    assert third.error.startswith(
+        "TypeError: slots cannot be listed: walk() lists the conversation, slots[id] reads one"
+    )
+    await h.close()
+
+
 # tools as functions
 
 
@@ -149,6 +171,39 @@ async def test_a_tool_is_a_function_with_its_arguments_by_position_or_keyword(
         ("shout", {"text": "b", "times": 2}, "BB"),
         ("shout", {"text": "c", "times": 3}, "CCC"),
     ]
+    await h.close()
+
+
+def clip(limit: int = 0, offset: int = 0, *, path: str) -> str:
+    """Read `path` from line `offset`, `limit` lines (0: all), like the base `read`, whose schema
+    lists its parameters by name: `limit, offset, path`."""
+    return f"{path} {offset} {limit}"
+
+
+@scenario
+async def test_positional_arguments_go_to_the_required_parameters_first(tmp_path: Path) -> None:
+    """`read("x.txt")` is `read(path="x.txt")` whatever order the schema lists its properties
+    in: the required ones in `required` order, then the others in schema order. One too many
+    is a `TypeError` that says the order."""
+    h = await scripted(
+        tmp_path,
+        'clip("x.txt") + "|" + clip("y.txt", 5) + "|" + clip("z.txt", 5, 2)',
+        "clip('a', 1, 2, 3)",
+        "help(clip)",
+        tools=[clip],
+    )
+    first, many, described = outcomes(h)
+    assert first == Outcome.Ok("x.txt 0 0|y.txt 0 5|z.txt 2 5")
+    logged = [json.loads(json.loads(data(n))["args"]) for n in beside(h, "code_call")]
+    assert logged == [
+        {"path": "x.txt"},
+        {"path": "y.txt", "limit": 5},
+        {"path": "z.txt", "limit": 5, "offset": 2},
+    ]
+    assert isinstance(many, Outcome.Err)
+    assert many.error.startswith("TypeError: clip() takes 3 arguments (path, limit, offset), not 4")
+    assert isinstance(described, Outcome.Ok)
+    assert described.value.startswith("clip(path, limit, offset)\n")
     await h.close()
 
 
@@ -290,6 +345,36 @@ async def test_builtins_that_compose_are_there_and_files_are_not(tmp_path: Path)
     assert isinstance(fifth, Outcome.Err)
     assert "everything else; to wait, call the sleep tool: sleep(seconds)" in fifth.error
     assert "sleep tool" not in third.error, "only `time` is pointed to `sleep`"
+    assert "files are tools" not in third.error, "with no read or bash, none is named"
+    await h.close()
+
+
+@scenario
+async def test_files_and_a_tools_name_in_the_wrong_case_point_to_the_tool(tmp_path: Path) -> None:
+    """Batch 11 of the stories: a model that met `import os`, `open(...)` or `Agent(...)` (for
+    the `agent` tool) concluded that the script could not do it. Each error names the tool."""
+    h = await scripted(
+        tmp_path,
+        "import os",
+        "from subprocess import run",
+        "open('x')",
+        "Shout(text='a')",
+        "import math\nmath.Floor(2)",
+        tools=(shout, FakeTool("read", "text"), FakeTool("bash", "out")),
+    )
+    errors = [o.error for o in outcomes(h) if isinstance(o, Outcome.Err)]
+    files = "; files are tools: read(path=...), bash(command=...)"
+    assert errors == [
+        "ImportError: cannot import os: a script has collections, functools, itertools, json, "
+        f"math, re, textwrap, and the tools for everything else{files} (line 1: import os)",
+        "ImportError: cannot import subprocess: a script has collections, functools, itertools, "
+        f"json, math, re, textwrap, and the tools for everything else{files} "
+        "(line 1: from subprocess import run)",
+        f"NameError: name 'open' is not defined{files} (line 1: open('x'))",
+        "NameError: name 'Shout' is not defined; names are case-sensitive: the tool is shout(...) "
+        "(line 1: Shout(text='a'))",
+        "AttributeError: module 'math' has no attribute 'Floor' (line 2: math.Floor(2))",
+    ]
     await h.close()
 
 
@@ -443,6 +528,29 @@ async def test_two_scripts_of_one_batch_run_in_turn(tmp_path: Path) -> None:
     await h.send("go")
     await h.settle()
     assert [o.value for o in outcomes(h) if isinstance(o, Outcome.Ok)][1:] == ["2", "2"]
+    await h.close()
+
+
+@scenario
+async def test_a_script_that_changes_no_variable_writes_no_state(tmp_path: Path) -> None:
+    """Only the two scripts that change what is kept leave a `code_state` node; the ones that
+    read it, call a tool or print find what the last one left. A set, which may pickle to other
+    bytes once loaded again, does not count as a change."""
+    h = await scripted(
+        tmp_path,
+        "seen = {'b', 'a', 'c'}\nn = 1",
+        "print(sorted(seen))",
+        "shout('x')",
+        "n = 5",
+        "n, len(seen)",
+    )
+    assert [o.value for o in outcomes(h) if isinstance(o, Outcome.Ok)][1:] == [
+        "['a', 'b', 'c']",
+        "X",
+        "(the script printed nothing and its last line has no value)",
+        "(5, 3)",
+    ]
+    assert len(beside(h, "code_state")) == 2
     await h.close()
 
 

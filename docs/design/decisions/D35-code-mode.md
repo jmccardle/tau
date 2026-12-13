@@ -60,10 +60,18 @@ change to core, to the wire, or to the handles.
 `code(source)` runs Python with `exec`, in the driver's process, on a worker thread. In it:
 
 - each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
-  tool's, by keyword or in the order its schema lists them; it returns the tool's text and raises
+  tool's, by keyword or by position: the required ones in the order `required` lists them, then
+  the others in the order its schema lists them (a schema's properties may be sorted by name, as
+  the base tools' are: `read("x.txt")` is `read(path="x.txt")`; this order proposed
+  2026-12-13, pending John); it returns the tool's text and raises
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
 - `store(text)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
   is offered, `recall(query, scope, limit)` returns a list of node ids;
+  `slots[id]` reads any node of the tree, on any branch and any cursor's, so every id
+  `recall` finds is read by it. `id in slots` asks for that one node, and `slots` cannot be
+  listed (`TypeError` naming `walk()`): without `__contains__`, Python's `in` read node 0,
+  1, 2, ... and stopped at the first id past the tree's end with `KeyError: 'no node N'`,
+  which a watcher of batch 10 (TQ-17) hit 25 times (proposed 2026-12-13, pending John);
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
   to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a
   script can keep them;
@@ -143,6 +151,12 @@ recorded the state its line's scripts start from when it took its turn to start 
 - Following `derived_from` and `copied_from` gives a compacted or pruned line the variables of
   the line it was made from.
 - It is in the tree, so it survives a reload (I7) and needs no replay of earlier scripts.
+- **Proposed, 2026-12-13, pending John:** a call whose namespace, saved, equals the state it
+  started from (that state restored and saved again, as a firing compares, D37 §2) writes no
+  `code_state`: the next call finds the same state where it was. A call that installs a hook
+  still writes one (D37 §1). Before, every call that left anything wrote its whole state, and a
+  tree of jobs that only read their starter's variables wrote a copy of them per job: a story run
+  (TQ-14) logged 845 states, 124 MB of a 128 MB log; in another, 336 of 389 states were copies.
 
 A state is **definitions** and **variables**:
 
@@ -191,8 +205,9 @@ Replaced by D38 (2026-12-08): the search is `Tree.search` in core, the tool is t
 - A tool list narrowed in `pre_sample` narrows what a script can call. Hiding a tool's schema
   from the model while leaving it callable from a script (to save context) is not possible yet:
   it needs "offered" and "callable" to be two sets. Not decided here.
-- Each `code` call that leaves anything writes its whole state. A session with many calls and
-  large variables grows (D14); `state_bytes` bounds one state, nothing bounds their sum.
+- Each `code` call that changes its namespace writes its whole state (one that changes nothing
+  writes none, §4). A session with many such calls and large variables grows (D14);
+  `state_bytes` bounds one state, nothing bounds their sum.
 - Calls within a script run one after another. A script that starts five sub-agents saves the
   preamble and loses the parallelism. A helper that runs several at once is the next step.
 

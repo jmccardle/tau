@@ -1,10 +1,11 @@
 """What a script leaves for the next one: its definitions and its variables (D35 section 4).
 
-After each `code` call the script's namespace is saved in a `Custom` node of kind `code_state`,
-hung beside the node that made the call. The next call on that branch starts from the nearest one
-in its lineage, so a cursor that goes back, or a second cursor opened earlier, has the variables
-of where it stands and never of a future it is not on. A job's line starts from the state its
-`job` node recorded when the job took its turn to start (`started_from`).
+After each `code` call that changed it, the script's namespace is saved in a `Custom` node of
+kind `code_state`, hung beside the node that made the call. The next call on that branch starts
+from the nearest one in its lineage, so a cursor that goes back, or a second cursor opened
+earlier, has the variables of where it stands and never of a future it is not on. A job's line
+starts from the state its `job` node recorded when the job took its turn to start
+(`started_from`).
 
 A state is two things:
 
@@ -26,9 +27,9 @@ import io
 import json
 import pickle
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from tau._core import Body, Tree
 from tau._parents import JOB
@@ -297,3 +298,42 @@ def save(
         )
         values = {}
     return State(tuple(kept), data if values else b""), lost
+
+
+class Slots:
+    """`slots` in a script: `slots[id]` is the text of node `id` (a slot, a logged call, or any
+    node of the session, on any branch); `KeyError` if there is no such node. `id in slots` says
+    whether there is one; `slots` cannot be listed (`walk()` lists the conversation)."""
+
+    def __init__(self, read: Callable[[int], str]) -> None:
+        self._read = read
+
+    @staticmethod
+    def _id(key: object) -> int:
+        if isinstance(key, Result):
+            return key.node
+        if isinstance(key, bool) or not isinstance(key, int | str):
+            raise KeyError(f"a slot is named by its node id, not {type(key).__name__}")
+        try:
+            return int(key)
+        except ValueError:
+            raise KeyError(f"a slot is named by its node id, not {key!r}") from None
+
+    def __getitem__(self, key: object) -> str:
+        return self._read(self._id(key))
+
+    def __contains__(self, key: object) -> bool:
+        id = self._id(key)
+        try:
+            self._read(id)
+        except KeyError:
+            return False
+        return True
+
+    def __iter__(self) -> NoReturn:
+        raise TypeError(
+            "slots cannot be listed: walk() lists the conversation, slots[id] reads one"
+        )
+
+    def __repr__(self) -> str:
+        return "slots[id]: the text of node id"

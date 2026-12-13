@@ -74,6 +74,7 @@ class CodeMode
     async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
     async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+    async def start(self, tree: TreeHandle) -> None
     async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
 class CommandHooks
     def hooks(self) -> str
