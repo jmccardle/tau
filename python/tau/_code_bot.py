@@ -103,10 +103,13 @@ class Bots:
     def, is called once for each message sent to the bot, with that one message (`m["text"]`,
     `m["sender"]`: the job or agent that sent it, None from a person); what the bot starts
     reports to it so. `g()`, a top-level def with no arguments, is called at most every `s`
-    seconds, on ticks from a timer job the bot starts; ticks that wait are one call. Give `f`,
-    `g` with `s`, or both. Variables they set are kept. `cancel` of the bot's job ends it and
-    its timer. An error is sent to whoever started the bot; the third failure in a row ends
-    it. (`bot_hook`, the hook it installs, calls `Bot.answer`.)"""
+    seconds (`every` is a def, `rate` the number), on ticks from a timer, a second job the bot
+    starts; ticks that wait are one call. Give `f`, `g` with `s`, or both. State is the
+    script's top-level variables: set one in `f` or `g` with `global`; an attribute set on a
+    function is not kept (a def is kept as its source). `cancel` of the bot's job ends it and
+    its timer; cancel of the timer alone is refused. An error is sent to whoever started the
+    bot; the third failure in a row ends it. (`bot_hook`, the hook it installs, calls
+    `Bot.answer`.)"""
 
     def __init__(self, script: BotCall, cursor: int, labels: Sequence[str], job: bool) -> None:
         self._script = script
@@ -124,8 +127,9 @@ class Bots:
         def, is called once for each message sent to it, with that message (`text`, `sender`,
         `by`): the results of what the bot starts come so too. `every()`, a top-level def with
         no arguments, is called at most every `rate` seconds, from ticks a timer job it starts
-        sends it. Variables they set are kept from one call to the next. `cancel` of the bot's
-        job ends it, and its timer within `rate` seconds."""
+        sends it. Top-level variables are kept from one call to the next (`global n` to set
+        one); attributes set on a function are not. `cancel` of the bot's job ends it, and its
+        timer within `rate` seconds."""
         if not self._job:
             raise RuntimeError("a bot runs in the background: code(source, background=True)")
         if BOT_HOOK in self._script.hooks():

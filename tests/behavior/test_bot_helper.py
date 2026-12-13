@@ -607,3 +607,37 @@ async def test_a_timer_that_ends_while_its_bot_runs_is_replaced_and_the_starter_
     await waits(h, lambda: h.session.cursors() == [0], "the bot and its timer gone")
     await h.settle()
     await h.close()
+
+
+GLOBAL = """
+def note(m):
+    global count
+    count += 1
+    note.seen = getattr(note, "seen", 0) + 1
+    mark(text=f"{count} {note.seen}")
+
+count = 0
+Bot(on_message=note)
+"""
+
+
+@scenario
+async def test_a_global_set_in_a_function_is_kept_and_an_attribute_of_it_is_not(
+    tmp_path: Path,
+) -> None:
+    """State lives in top-level variables: `global count` in `on_message` goes on counting from
+    one firing to the next. A def is kept as its source and made again, so an attribute set on
+    it is gone at the next firing."""
+    mark = FakeTool("mark", "marked")
+    provider = FakeProvider([script(GLOBAL, background=True), say("started")])
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[mark], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await h.settle()
+    bot = h.session.label("job:0:1")
+    for text in ("a", "b", "c"):
+        await h.send(text, cursor=bot)
+        await h.settle()
+    assert marks(mark) == ["1 1", "2 1", "3 1"]
+    await h.close()
