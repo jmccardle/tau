@@ -1766,9 +1766,29 @@ a real hook: it runs as a tool call.
 ### bot
 D37 §3 · new
 
-A job (D36) whose script installed a hook. `Jobs` keeps its cursor open while a hook is
-installed (on its configuration branch: a bot that is moved keeps it): it receives messages, may start
-jobs, and is over when its last hook is removed.
+A job (D36) whose script installed a hook, with `Bot(...)` or `pre_sample(f)`. `Jobs` keeps its
+cursor open while a hook is installed (on its configuration branch: a bot that is moved keeps
+it): it receives messages, may start jobs, and is over when its last hook is removed. A hook's
+call that fails tells its starter `a hook failed; the bot is still running:` and the error.
+
+### Bot (a script's helper), bot_hook, bot_state, timer (a bot's), tick
+`tau._code_bot` (`Bots`, `BotCall`, `BotFailed`, `BOT_HOOK`, `BOT_STATE`, `TICK`, `TIMER`, `RESTART`,
+`MAX_FAILURES`, `READS`, `bots`, `bot_helper`); `CodeMode.start`, `_Session.install`, `remove`, `drop`;
+`Jobs` `HOOK_FAILED` · D37 §5 (proposed, pending John) · new
+
+**`Bot(on_message=f, every=g, rate=s)`** in a background script makes its job a bot of plain
+functions, as sugar over hooks and jobs. It installs one hook of its own, **`bot_hook`**, a
+top-level `def` it writes, which shares the script's variables. A firing of it calls `f(m)`
+once for each message that arrived (as `walk()` gives a node: `text`, `sender`, `by`), and
+`g()` once if the bot's **timer** sent one or more **ticks** since the last firing. The timer
+is a second job the bot starts (`code(TIMER, background=True)`): it sleeps `s` seconds, sends the
+bot `tick`, and ends on the first send that fails, when the bot's cursor is not open. The
+variable **`bot_state`** holds `rate`, the labels of the bot's timers (a tick is a message whose
+sender is the newest of them) and the firings in a row that failed. With `on_message` the script
+reads (`job_can_read`), so what the functions start reports to the bot; without it, to the
+starter. `CodeMode.start` sends each bot `RESTART`, and `bot_hook` cancels the timer a restart
+cut off and starts another. A function that raises is reported as `BotFailed` (the function, the
+error, its line); the third firing in a row that fails ends the bot (`MAX_FAILURES`).
 
 ### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
 `tau._parents.reply_to`, `reads`, `CODE_READS`; `tau._code_mode.CAN_READ`, `RECEIVED` · D36 §3,

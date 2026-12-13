@@ -346,6 +346,15 @@ Gives the model the `store` and `code` tools (the module docstring).
 def __init__(self) -> None
 ```
 
+### CodeMode.start
+
+```python
+async def start(self, tree: TreeHandle) -> None
+```
+
+Tell each bot `Bot` made that the session started again: a restart cut its timer's
+call off, and its hook starts a new timer (`tau._code_bot`).
+
 ### CodeMode.pre_tool
 
 ```python
@@ -399,38 +408,38 @@ async def code(
 ```
 
 Run a Python script that calls your tools, and get back what it prints and the value
-of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
-and the hook answers each message sent to it. A `def` installs nothing: call
-`pre_sample(f)`; a background script that ends with no hook is finished. Its prints
-reach you only in its report when it ends (a bot's: its last hook's); `send` reaches you
-at once. Every other tool you have is a function with the same name and
-arguments, returning the tool's text: `out = bash("ls -la")`; an
-error raises `ToolError`, and so does an image when your model takes none (it holds the
-tool's text: calling again gives the same). `store(text)` keeps text and returns its node
-id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
-returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
-of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-`pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
-next messages in place of the model, with the variables this script leaves;
-`unhook(f)` removes it. f takes
-exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
-job or cursor, None from a person. In a background script, `receive()` returns the
-messages sent to it; set `job_can_read = True` first to get the results of what it
-starts (`pre_sample` sets it), else they go to you.
-`help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
-script has. `parent` is the cursor that started you as a job or sub-agent, or None.
+of its last expression. Every other tool you have is a function with the same name and
+arguments, returning the tool's text: `out = bash("ls -la")`; an error raises
+`ToolError`, and so does an image when your model takes none (it holds the tool's text:
+calling again gives the same). `store(text)` keeps text and returns its node id, and
+`slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)` returns
+the ids of matching nodes, not text. `walk()` is the conversation so far, a list of dicts
+with id, kind ("user", "assistant", "results", ...), by and text.
+A background script that calls `Bot(...)` stays, as a bot: `Bot(on_message=scan,
+every=send_update, rate=30)` collects and reports, `Bot(on_message=report)` answers each
+message, `Bot(every=check, rate=30)` watches. Each is a top-level def:
+`def scan(m):` gets one message (`m["text"]`; `m["sender"]`, the job or agent that sent
+it, results of what the bot starts included; None from a person); `def send_update():`
+takes nothing and runs at most every `rate` seconds, on ticks from a timer job `job:...`
+the bot starts. Variables they set are kept. `cancel(job)` ends the bot and its timer.
+Without `Bot(...)` a background script is over when it ends. Its prints reach you only in
+its report when it ends; `send` reaches you at once. `pre_sample(f)`, `unhook(f)` and
+`receive()` remain for anything else: `help(pre_sample)`.
+`help(bash)` or `help(Bot)` describes one; `dir()` lists what a script has. `parent` is
+the cursor that started you as a job or sub-agent, or None.
 Variables, functions and classes stay for your next script; several code calls in one
 reply run one after another in the order you list them, a background one starting with
 what the calls before it left. Only collections, functools, itertools, json, math, re
 and textwrap can be imported; there is no `eval`, `exec`, `compile`, `globals`, `locals`,
 `vars` or `open`, and no files or network except through the tools. `tools` is already
 there, not imported: every tool is also `tools.name` (or `tools["name"]`, for names that
-are not identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
-`unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not
-tools; `messages` is a list, not a function: the messages this reply answers (in a hook,
-the new ones). A tool whose name a script has for something else (a module, a builtin,
-`tools` or a helper) is reachable only as `tools.name`; the first `code` call says which,
-and each script that reads such a name bare is told it got the script's, not the tool.
+are not identifiers). `store`, `slots`, `walk`, `messages`, `Bot`, `pre_sample`,
+`receive`, `unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's
+helpers, not tools; `messages` is a list, not a function: the messages this reply answers
+(in a hook, the new ones). A tool whose name a script has for something else (a module, a
+builtin, `tools` or a helper) is reachable only as `tools.name`; the first `code` call
+says which, and each script that reads such a name bare is told it got the script's, not
+the tool.
 
 ## CommandHooks
 

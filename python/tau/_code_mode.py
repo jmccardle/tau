@@ -34,10 +34,11 @@ import contextvars
 import inspect
 import json
 import types
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, ClassVar
 
+from tau._code_bot import RESTART, BotFailed, bot_helper, bots
 from tau._code_hooks import (
     HOOK_CALL,
     Group,
@@ -62,7 +63,7 @@ from tau._code_run import (
 )
 from tau._code_state import NAMESPACE, Result, State, latest, local_function, restore, save
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
-from tau._handles import Cursor, NodeHandle, Subject
+from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._parents import CODE_READS, is_job, parent, reads, unsigned, values_of
 from tau._protocols import CallDraft, Progress
 from tau._recall import (
@@ -220,6 +221,19 @@ class _Session:
 
         return self._on_loop(taken())
 
+    def drop(self, senders: Collection[str], text: str) -> None:
+        """Remove the messages pending on this cursor that one of `senders` sent saying `text`."""
+
+        async def dropped() -> None:
+            for item in self.node.cursor(self.node.cursor_id).items:
+                data = item.data
+                if isinstance(data, ItemData.Input) and isinstance(data.by, Author.Extension):
+                    sender, said = unsigned(data.text)
+                    if sender in senders and said == text:
+                        self.node.remove_item(item.id)
+
+        self._on_loop(dropped())
+
     def tool(self, name: str, args_raw: str) -> Result:
         async def called() -> tuple[Outcome, int]:
             self.noted()
@@ -268,7 +282,7 @@ class _Session:
 
         return self._on_loop(walked())
 
-    def _named(self, hook: object) -> str:
+    def named(self, hook: object) -> str:
         """The name of `hook`, a function a script defined with a top-level `def`: bound to its
         name, or being decorated (`@pre_sample`), so not yet bound."""
         name = getattr(hook, "__name__", None)
@@ -316,7 +330,7 @@ class _Session:
         later scripts. Installed when the script ends: a script that fails installs nothing.
         Called by a hook, it installs `hook` beside it, sharing its variables. `TypeError` for a
         hook that cannot be called with one argument, as it will be."""
-        name = self._named(hook)
+        name = self.named(hook)
         signature = inspect.signature(hook)
         try:
             signature.bind(None)
@@ -325,27 +339,33 @@ class _Session:
                 f"a hook is called with one argument, the new messages: def {name}(messages), "
                 f"not {name}{signature}"
             ) from None
-        target = self.target
-        if name not in target.hooks:
-            for held in self.groups:
-                if name in held.hooks:
-                    held.hooks.remove(name)
-            target.hooks.append(name)
-        self.names[CAN_READ] = True
+        self.install(name)
         return hook
+
+    def install(self, name: str) -> None:
+        """Install the hook `name`, a function the script defines, in this call's group; this
+        cursor reads from now on (`job_can_read`)."""
+        if name not in self.target.hooks:
+            self.remove(name)
+            self.target.hooks.append(name)
+        self.names[CAN_READ] = True
+
+    def remove(self, name: str) -> None:
+        """Remove the hook `name` wherever it is installed."""
+        for held in self.groups:
+            if name in held.hooks:
+                held.hooks.remove(name)
 
     def unhook(self, hook: Any) -> None:
         """Remove a hook `pre_sample` installed, wherever it was installed; define a function of
         its name to name one this script cannot see. A background job with none left is over when
         this script returns: what the script returns is its result. Removed when the script ends:
         a script that fails removes nothing."""
-        name = self._named(hook)
+        name = self.named(hook)
         if name not in self.hooks():
             installed = ", ".join(self.hooks()) or "none"
             raise ValueError(f"{name} is not a hook (installed: {installed})")
-        for held in self.groups:
-            if name in held.hooks:
-                held.hooks.remove(name)
+        self.remove(name)
 
     def result(self, new_state: int | None, failed: bool) -> tuple[Group, ...]:
         """The hook groups once this call is over: `new_state` is the state node of the group it
@@ -395,6 +415,7 @@ class _Session:
             pre_sample=self.pre_sample,
             receive=self.receive,
             unhook=self.unhook,
+            Bot=bot_helper(self, self.node),
             help=self.help,
             ToolError=ToolFailed,
             parent=parent(self.node.cursor(self.node.cursor_id).labels),
@@ -438,6 +459,8 @@ def _said(script: Script, ran: Ran, printed: str) -> tuple[str, str | None]:
     error = ran.error
     if isinstance(error, Stopped):
         return printed, f"stopped: {error}"
+    if isinstance(error, BotFailed):  # it says where: the firing's own line would not
+        return printed, str(error)
     name = "ToolError" if isinstance(error, ToolFailed) else type(error).__name__
     return printed, f"{name}: {error}{script.line_of(error)}"
 
@@ -527,6 +550,12 @@ class CodeMode:
         self._turns: dict[int, _Turns] = {}
         self._told: set[tuple[int, tuple[str, ...]]] = set()
 
+    async def start(self, tree: TreeHandle) -> None:
+        """Tell each bot `Bot` made that the session started again: a restart cut its timer's
+        call off, and its hook starts a new timer (`tau._code_bot`)."""
+        for cursor in bots(tree):
+            tree.send(cursor, RESTART)
+
     async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None:
         """Wait for this `code` call's turn (D35 section 4): the `code` calls of one reply run
         one at a time, in the order the reply lists them, each from the state the one before it
@@ -599,38 +628,38 @@ class CodeMode:
         source: Annotated[str, "the Python script to run"],
     ) -> str:
         """Run a Python script that calls your tools, and get back what it prints and the value
-        of its last expression. A bot is a background script with a `pre_sample` hook: it stays,
-        and the hook answers each message sent to it. A `def` installs nothing: call
-        `pre_sample(f)`; a background script that ends with no hook is finished. Its prints
-        reach you only in its report when it ends (a bot's: its last hook's); `send` reaches you
-        at once. Every other tool you have is a function with the same name and
-        arguments, returning the tool's text: `out = bash("ls -la")`; an
-        error raises `ToolError`, and so does an image when your model takes none (it holds the
-        tool's text: calling again gives the same). `store(text)` keeps text and returns its node
-        id, and `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)`
-        returns the ids of matching nodes, not text. `walk()` is the conversation so far, a list
-        of dicts with id, kind ("user", "assistant", "results", ...), by and text.
-        `pre_sample(f)` (f a top-level def, or `@pre_sample` on one) makes f answer this cursor's
-        next messages in place of the model, with the variables this script leaves;
-        `unhook(f)` removes it. f takes
-        exactly one argument, the new messages: `def f(messages):`; `m["sender"]` is the sending
-        job or cursor, None from a person. In a background script, `receive()` returns the
-        messages sent to it; set `job_can_read = True` first to get the results of what it
-        starts (`pre_sample` sets it), else they go to you.
-        `help(bash)`, `help(walk)` or `help(pre_sample)` describes one; `dir()` lists what a
-        script has. `parent` is the cursor that started you as a job or sub-agent, or None.
+        of its last expression. Every other tool you have is a function with the same name and
+        arguments, returning the tool's text: `out = bash("ls -la")`; an error raises
+        `ToolError`, and so does an image when your model takes none (it holds the tool's text:
+        calling again gives the same). `store(text)` keeps text and returns its node id, and
+        `slots[id]` reads a node's text. If you have the `recall` tool, `recall(query)` returns
+        the ids of matching nodes, not text. `walk()` is the conversation so far, a list of dicts
+        with id, kind ("user", "assistant", "results", ...), by and text.
+        A background script that calls `Bot(...)` stays, as a bot: `Bot(on_message=scan,
+        every=send_update, rate=30)` collects and reports, `Bot(on_message=report)` answers each
+        message, `Bot(every=check, rate=30)` watches. Each is a top-level def:
+        `def scan(m):` gets one message (`m["text"]`; `m["sender"]`, the job or agent that sent
+        it, results of what the bot starts included; None from a person); `def send_update():`
+        takes nothing and runs at most every `rate` seconds, on ticks from a timer job `job:...`
+        the bot starts. Variables they set are kept. `cancel(job)` ends the bot and its timer.
+        Without `Bot(...)` a background script is over when it ends. Its prints reach you only in
+        its report when it ends; `send` reaches you at once. `pre_sample(f)`, `unhook(f)` and
+        `receive()` remain for anything else: `help(pre_sample)`.
+        `help(bash)` or `help(Bot)` describes one; `dir()` lists what a script has. `parent` is
+        the cursor that started you as a job or sub-agent, or None.
         Variables, functions and classes stay for your next script; several code calls in one
         reply run one after another in the order you list them, a background one starting with
         what the calls before it left. Only collections, functools, itertools, json, math, re
         and textwrap can be imported; there is no `eval`, `exec`, `compile`, `globals`, `locals`,
         `vars` or `open`, and no files or network except through the tools. `tools` is already
         there, not imported: every tool is also `tools.name` (or `tools["name"]`, for names that
-        are not identifiers). `store`, `slots`, `walk`, `messages`, `pre_sample`, `receive`,
-        `unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's helpers, not
-        tools; `messages` is a list, not a function: the messages this reply answers (in a hook,
-        the new ones). A tool whose name a script has for something else (a module, a builtin,
-        `tools` or a helper) is reachable only as `tools.name`; the first `code` call says which,
-        and each script that reads such a name bare is told it got the script's, not the tool."""
+        are not identifiers). `store`, `slots`, `walk`, `messages`, `Bot`, `pre_sample`,
+        `receive`, `unhook`, `help`, `ToolError`, `parent` and `job_can_read` are the script's
+        helpers, not tools; `messages` is a list, not a function: the messages this reply answers
+        (in a hook, the new ones). A tool whose name a script has for something else (a module, a
+        builtin, `tools` or a helper) is reachable only as `tools.name`; the first `code` call
+        says which, and each script that reads such a name bare is told it got the script's, not
+        the tool."""
         if _WITHIN.get():
             raise ToolError(
                 "a script runs another script only in the background: code(source, background=True)"
