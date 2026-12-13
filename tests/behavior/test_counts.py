@@ -221,7 +221,9 @@ async def test_a_copy_that_holds_a_whole_lump_takes_its_originals_count(tmp_path
 
 
 @scenario
-async def test_a_counter_fills_what_no_report_covers_and_nothing_else(tmp_path: Path) -> None:
+async def test_a_counter_fills_what_no_report_covers_and_may_not_count_a_reported_node(
+    tmp_path: Path,
+) -> None:
     counter = Fills()
     probe = Probe(counter)
     h = await run(tmp_path, proved_turns(), probe)
@@ -234,13 +236,8 @@ async def test_a_counter_fills_what_no_report_covers_and_nothing_else(tmp_path: 
     assert counted.nodes[3] == Count(7, Basis.HEURISTIC, 1)
     assert counted.nodes[4] == Count(2000, Basis.REPORTED), "a report is never replaced"
     assert counted.total == Count(6000, Basis.REPORTED), "nothing is after the newest report"
-    await h.close()
-
-
-@scenario
-async def test_a_counter_that_counts_a_reported_node_fails_the_count(tmp_path: Path) -> None:
-    probe = Probe(Fills(also=(4,)))
-    h = await run(tmp_path, proved_turns(), probe)
+    await h.settle()
+    counter.also = (4,)  # the counter now also counts reply 4, which a report covers
     with pytest.raises(CommandFailed, match=r"probe.*counted node 4"):
         await h.run("probe")
     await h.close()
@@ -465,14 +462,24 @@ class Rewrites:
 
 
 @pytest.mark.timeout(60)  # the scenario's own bound: the meter holds the loop, so asyncio's cannot
+@pytest.mark.parametrize(
+    ("turns", "lines"),
+    [
+        pytest.param(4, 3, id="shallow"),
+        # The stall itself: slow by design, so it runs before a tag.
+        pytest.param(16, 20, id="deep", marks=pytest.mark.release),
+    ],
+)
 @scenario
-async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_path: Path) -> None:
+async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(
+    tmp_path: Path, turns: int, lines: int
+) -> None:
     """Each copy is counted from its original's walk, and that walk's copies from theirs: one
     measure reads every line back to the one that reported. Each walk is measured once in it,
     so twenty lines of sixteen runs each cost twenty times sixteen walks, not sixteen to the
     twentieth. A session with a dozen prunes and compactions had stalled every step for minutes."""
     rewrites = Rewrites()
-    replies = [bill(1000 + 2000 * i, 100 + i) for i in range(16)]
+    replies = [bill(1000 + 2000 * i, 100 + i) for i in range(turns)]
     h = await Harness.create(
         tmp_path,
         provider=FakeProvider(replies),
@@ -483,18 +490,50 @@ async def test_a_copy_of_a_copy_many_lines_deep_takes_its_originals_count(tmp_pa
     for _ in replies:
         await h.send(K)
         await h.settle()
-    await h.run("rewrite", {"lines": 20})
+    await h.run("rewrite", {"lines": lines})
     (counted,) = rewrites.counted
     line = h.session.tree.walk(rewrites.tip)
     replies_copied = [n for n in line if isinstance(n.body, Body.Assistant)]
-    assert len(replies_copied) == 16
+    assert len(replies_copied) == turns
     assert all(n.copied_from is not None for n in replies_copied)
     assert [counted.nodes[n.id] for n in replies_copied] == [
-        Count(100 + i, Basis.REPORTED) for i in range(16)
+        Count(100 + i, Basis.REPORTED) for i in range(turns)
     ]
     await h.close()
 
 
+@scenario
+async def test_a_walk_counted_again_gives_the_same_count_which_a_caller_cannot_change(
+    tmp_path: Path,
+) -> None:
+    """The kept count, on a line small enough for every build; the CPU-time test below shows it
+    is kept rather than measured again."""
+    rewrites = Rewrites()
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([]),
+        extensions=[rewrites],
+        catalog=catalog(),
+        config=model_config("a"),
+    )
+    await h.run("grow", {"turns": 5})
+    await h.settle()
+    await h.run("rewrite", {"lines": 1})
+    await h.settle()
+    first, *_ = rewrites.counted
+    await h.run("recount", {"times": 2})
+    await h.settle()
+    again = rewrites.counted[1:]
+    assert len(again) == 2
+    assert all(c == first for c in again), "the same walk, the same count"
+    assert len(first.nodes) > 10
+    first.nodes.pop(next(iter(first.nodes)))  # type: ignore[attr-defined]
+    await h.run("recount", {"times": 1})
+    assert rewrites.counted[-1] == again[0], "a caller's change reached nothing the meter kept"
+    await h.close()
+
+
+@pytest.mark.release  # 800 nodes counted 41 times, judged by CPU time: a performance test
 @scenario
 async def test_the_same_walk_asked_again_is_not_measured_again(tmp_path: Path) -> None:
     """A line pruned into many runs of copies, with no report since, was measured whole on every
