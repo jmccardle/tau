@@ -1637,8 +1637,9 @@ def report(m):
 Bot(on_message=report)
 for t in tasks:
     agent(task=t, background=True)
-``` A bot with no
-`on_message` hears nothing: what its `every` starts reports to you.
+```
+
+A bot with no `on_message` hears nothing: what its `every` starts reports to you.
 
 `Bot` is made of the pieces below, which stay for anything it does not fit. A bot made with
 `pre_sample` is over when it removes its last hook; what that call returns is sent to whoever
