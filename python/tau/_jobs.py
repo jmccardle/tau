@@ -42,9 +42,10 @@ of the one that sends (so a sub-agent has it too).
 
 What a job starts reports past it, to the cursor that can read (`tau._parents.reply_to`), and
 what a job was sent and never read goes to its parent when it ends. Esc on the cursor that
-started a job does not end it: `cancel` does, or aborting the job's own cursor. A job cut
-off by a restart comes back at rest and unfinished; `jobs` shows it. Off until turned on
-(`tau ext enable jobs`).
+started a job does not end it: `cancel` does, or aborting the job's own cursor, running or at
+rest (`on_abort`, D32 section 4: a bot between firings ends with its timer). A job cut off by a
+restart comes back at rest and unfinished; `jobs` shows it, and an abort of it ends it. Off
+until turned on (`tau ext enable jobs`).
 """
 
 import asyncio
@@ -161,7 +162,7 @@ def _own(node: NodeHandle) -> str:
     return f" ({', '.join(found)})" if found else ""
 
 
-def _bot_of(node: NodeHandle, job: Job) -> str | None:
+def _bot_of(node: TreeHandle, job: Job) -> str | None:
     """The label of the live bot whose timer `job` is (`tau._code_bot.timer_of`), or `None`."""
     from tau._code_bot import timer_of  # noqa: PLC0415 - tau._code_bot imports this module
 
@@ -463,7 +464,7 @@ class Jobs:
 
     # The tools
 
-    def _open(self, node: NodeHandle) -> list[tuple[int, Node, Job]]:
+    def _open(self, node: TreeHandle) -> list[tuple[int, Node, Job]]:
         """Each open cursor that carries the label of a job not yet over: the cursor, the `job`
         node and the job. The label alone selects: a cursor without it is not listed, and the
         job's cursor is, wherever it stands."""
@@ -513,14 +514,47 @@ class Jobs:
             )
         if cursor in self._cancelling:
             raise ToolError(f"{job} is being cancelled already")
-        self._cancelling.add(cursor)
-        try:  # stopped first, so nothing of its step is written after its `job_done`
-            with contextlib.suppress(CursorClosed):
-                await node.close_cursor(cursor)
-        finally:
-            self._cancelling.discard(cursor)
-        node.append(at.id, Body.Custom(JOB_DONE, f"[{job}] cancelled by cursor {node.cursor_id}"))
+        await self._end(node, [(cursor, at, f"[{job}] cancelled by cursor {node.cursor_id}")])
         return f"{job} cancelled"
+
+    async def _end(self, handle: TreeHandle, ending: Sequence[tuple[int, Node, str]]) -> None:
+        """End jobs that are not over, as `cancel` does: each `(cursor, job node, what its
+        `job_done` says)`. Every cursor is closed first, so nothing of a step is written after its
+        `job_done` and its last step reports nothing; then each `job_done` is hung."""
+        cursors = [cursor for cursor, _, _ in ending]
+        self._cancelling.update(cursors)
+        try:
+            for cursor in cursors:
+                with contextlib.suppress(CursorClosed):
+                    await handle.close_cursor(cursor)
+        finally:
+            self._cancelling.difference_update(cursors)
+        for _, at, said in ending:
+            handle.append(at.id, Body.Custom(JOB_DONE, said))
+
+    async def on_abort(self, tree: TreeHandle, cursor: int) -> None:
+        """A job's own cursor aborted (D36 section 3): a job that is not over once its cursor is
+        at rest ends as `cancel` ends it. A running job has ended already (its step was aborted,
+        and `post_step` reported it), so this ends one that was at rest: a bot between firings
+        (with its timer), or one a restart cut off. Its starter reads `[job:P:N] TOOL was
+        aborted`, the message an aborted running job sends."""
+        if cursor not in tree.cursors() or cursor in self._cancelling:
+            return
+        found = _job(_carried(tree.cursor(cursor).labels), tree.reference_walk(cursor))
+        if found is None or _over(tree.tree, found[0].id):
+            return
+        node, job = found
+        said = f"[{job.label}] {job.tool} was aborted"
+        timers = [
+            (c, at, f"[{timer.label}] cancelled: its bot {job.label} was aborted")
+            for c, at, timer in self._open(tree)
+            if c != cursor and _bot_of(tree, timer) == job.label
+        ]
+        await self._end(tree, [*timers, (cursor, node, said)])
+        if job.by in tree.cursors():
+            tree.send(job.by, said)
+        else:
+            tree.tell(f"{said}\n(cursor {job.by}, which started it, is closed)")
 
     async def sleep(self, seconds: Annotated[float, "how long to wait, at most 3600"]) -> str:
         """Wait for a number of seconds. For a background script that checks something again

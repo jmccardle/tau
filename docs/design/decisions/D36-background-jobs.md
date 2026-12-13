@@ -137,6 +137,15 @@ a cursor on a bot's line does not run the bot's hooks, and a bot that is moved k
 - **Esc on the cursor that asked does not end its jobs.** `cancel(job)` does (it closes the job's
   cursor, then marks the job over: its last step reports nothing, and nothing of it is written
   after its `job_done`), and so does aborting the job's own cursor from a client.
+  **Proposed 2026-12-13, pending John:** at rest too. A running job's abort ends its step, whose
+  `post_step` reports `[job:P:N] TOOL was aborted`. A job at rest (a bot between firings, or a job
+  a restart cut off) has no step to end, and core does nothing for its abort but turn auto-step
+  off; `Jobs.on_abort` (D32 §4, a lifecycle hook) runs once the aborted cursor is at rest and
+  ends a job that is not over as `cancel` does (the same path: its cursor closed first, so its
+  last step reports nothing, then its `job_done`), with a bot's timer before it (`[job:Q:1]
+  cancelled: its bot job:P:N was aborted`), and sends the starter `[job:P:N] TOOL was aborted`
+  (told to the clients if the starter is closed). A running job's `on_abort` finds it over and
+  adds nothing. (Sandbox batch 13: a resting bot ignored the abort; TQ-17, TQ-14.)
 - **A restart** cuts a running call off; the job's cursor comes back at rest with its batch
   unanswered and no `job_done`. `jobs()` shows it as unfinished. Nothing restarts it.
 
