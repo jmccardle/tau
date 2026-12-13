@@ -514,3 +514,15 @@ async def test_bot_says_what_to_write_for_arguments_that_make_no_bot(tmp_path: P
         "ValueError: this job is a bot already (bot_hook): cancel it and start another",
     ]
     await h.close()
+
+
+@scenario
+async def test_help_of_bot_describes_it(tmp_path: Path) -> None:
+    provider = FakeProvider([script("help(Bot)"), say("ok")])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs()])
+    await h.send("go")
+    await h.settle()
+    said = outcomes(h.bodies())[0]
+    assert isinstance(said, Outcome.Ok)
+    assert said.value.startswith("`Bot(on_message=f, every=g, rate=s)` makes this background job")
+    await h.close()

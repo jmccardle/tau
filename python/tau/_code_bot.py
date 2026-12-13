@@ -82,7 +82,14 @@ class BotCall(Protocol):
 
 
 class Bots:
-    """`Bot` in a script: call it to make this job a bot; `bot_hook` calls `Bot.answer`."""
+    """`Bot(on_message=f, every=g, rate=s)` makes this background job a bot. `f(m)`, a top-level
+    def, is called once for each message sent to the bot, with that one message (`m["text"]`,
+    `m["sender"]`: the job or agent that sent it, None from a person); what the bot starts
+    reports to it so. `g()`, a top-level def with no arguments, is called at most every `s`
+    seconds, on ticks from a timer job the bot starts; ticks that wait are one call. Give `f`,
+    `g` with `s`, or both. Variables they set are kept. `cancel` of the bot's job ends it and
+    its timer. An error is sent to whoever started the bot; the third failure in a row ends
+    it. (`bot_hook`, the hook it installs, calls `Bot.answer`.)"""
 
     def __init__(self, script: BotCall, cursor: int, labels: Sequence[str], job: bool) -> None:
         self._script = script
