@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fakes import Fail, FakeProvider, FakeTool, Gate, Reply, edits
 from harness import Harness, scenario
 from tuikit import Greeter, Showy, press, running, say, shows, type_line, until
@@ -52,6 +53,7 @@ async def test_ctrl_c_aborts_when_busy_then_clears_the_draft_then_asks_twice_to_
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_line_sent_while_busy_is_pending_with_its_author_until_the_step_takes_it(
     tmp_path: Path,
@@ -77,35 +79,22 @@ async def test_a_line_sent_while_busy_is_pending_with_its_author_until_the_step_
 
 
 @scenario
-async def test_the_status_bar_shows_the_model_and_what_an_extension_shows(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]), extensions=[Showy()])
+async def test_the_status_bar_shows_the_model_what_an_extension_shows_and_a_failed_step(
+    tmp_path: Path,
+) -> None:
+    h = await Harness.create(
+        tmp_path, provider=FakeProvider([say("ok"), Fail("boom")]), extensions=[Showy()]
+    )
     async with running(h, tmp_path) as (app, pilot):
         assert "model: fake  ·  idle" in app.screen_text()
         await type_line(pilot, "go")
         await press(pilot, "enter")
         await shows(pilot, app, "showy: plan mode on")
-    await h.close()
-
-
-@scenario
-async def test_a_failed_step_is_named_in_the_status_bar(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([Fail("boom")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "go")
+        await shows(pilot, app, "[Assistant] ok")
+        # a failed step is named in the status bar
+        await type_line(pilot, "again")
         await press(pilot, "enter")
         await shows(pilot, app, "failed: boom")
-    await h.close()
-
-
-@scenario
-async def test_a_notice_is_a_toast_and_kept(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, extensions=[Greeter()])
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "/count")
-        await press(pilot, "enter")
-        await until(pilot, lambda: "/count: counted" in app.toasts)
-        assert "greeter: at 0" in app.toasts, "the command's progress is its extension's notice"
-        assert [n.text for n in app.session.notices] == ["at 0"]
     await h.close()
 
 
@@ -122,18 +111,26 @@ class Teller:
 
 
 @scenario
-async def test_a_notice_toast_has_its_extension_as_title_and_its_level_as_severity(
+async def test_a_notice_is_a_toast_kept_titled_by_its_extension_with_its_level_as_severity(
     tmp_path: Path,
 ) -> None:
     teller = Teller()
-    h = await Harness.create(tmp_path, extensions=[teller])
+    h = await Harness.create(tmp_path, extensions=[Greeter(), teller])
     async with running(h, tmp_path) as (app, pilot):
+        # a command's progress is its extension's notice: a toast, and kept
+        await type_line(pilot, "/count")
+        await press(pilot, "enter")
+        await until(pilot, lambda: "/count: counted" in app.toasts)
+        assert "greeter: at 0" in app.toasts, "the command's progress is its extension's notice"
+        assert [n.text for n in app.session.notices] == ["at 0"]
+        # a notice's toast has its extension as title and its level as severity
+        before = len(app.notified)
         assert teller.tree is not None
         teller.tree.tell("fine")
         teller.tree.tell("careful", level="warning")
         teller.tree.tell("broken", level="error")
-        await until(pilot, lambda: len(app.notified) == 3)
-        info, warning, error = app.notified
+        await until(pilot, lambda: len(app.notified) == before + 3)
+        info, warning, error = app.notified[before:]
         assert (info.title, info.message, info.severity, info.timeout) == (
             "teller",
             "fine",
@@ -142,10 +139,11 @@ async def test_a_notice_toast_has_its_extension_as_title_and_its_level_as_severi
         )
         assert (warning.title, warning.severity, warning.timeout) == ("teller", "warning", 5)
         assert (error.title, error.severity, error.timeout) == ("teller", "error", 10)
-        assert app.toasts == ["teller: fine", "teller: careful", "teller: broken"]
+        assert app.toasts[-3:] == ["teller: fine", "teller: careful", "teller: broken"]
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_the_status_bar_says_a_provider_is_waiting_to_retry_until_the_reply_comes(
     tmp_path: Path,
@@ -178,6 +176,7 @@ async def test_the_status_bar_says_a_provider_is_waiting_to_retry_until_the_repl
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_an_app_that_falls_behind_a_reply_of_parallel_calls_draws_it_when_it_lands(
     tmp_path: Path,

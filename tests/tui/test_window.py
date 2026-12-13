@@ -42,30 +42,19 @@ async def slide_back(pilot: Pilot[None], app: TauApp, turn: int) -> None:
 
 
 @scenario
-async def test_a_long_walk_draws_its_last_four_turns_and_counts_the_rest(tmp_path: Path) -> None:
+async def test_a_long_walk_draws_its_last_four_turns_and_slides_back_and_forward_unchanged(
+    tmp_path: Path,
+) -> None:
     h = await long_walk(tmp_path, 7)
-    async with running(h, tmp_path) as (app, _pilot):
+    before = h.nodes()
+    async with running(h, tmp_path) as (app, pilot):
+        # a long walk draws its last four turns and counts the rest
         text = app.screen_text()
         assert [drawn(text, t) for t in range(1, 8)] == [False] * 3 + [True] * 4
         assert "⋯ 9 earlier nodes" in text
         assert "turn 1" in text.splitlines()[0], "the header's title is the walk's first message"
         assert "⋯" not in text.split("] turn 7")[1], "nothing is hidden below"
-    await h.close()
-
-
-@scenario
-async def test_a_short_walk_draws_whole(tmp_path: Path) -> None:
-    h = await long_walk(tmp_path, 4)
-    async with running(h, tmp_path) as (app, _pilot):
-        assert "earlier" not in app.screen_text()
-        assert drawn(app.screen_text(), 1)
-    await h.close()
-
-
-@scenario
-async def test_scrolling_against_the_top_slides_the_window_back_one_turn(tmp_path: Path) -> None:
-    h = await long_walk(tmp_path, 7)
-    async with running(h, tmp_path) as (app, pilot):
+        # scrolling against the top slides the window back one turn
         await slide_back(pilot, app, 3)
         text = app.screen_text()
         assert [drawn(text, t) for t in range(1, 8)] == [
@@ -84,27 +73,8 @@ async def test_scrolling_against_the_top_slides_the_window_back_one_turn(tmp_pat
         await press(pilot, "ctrl+down")
         await until(pilot, lambda: drawn(app.screen_text(), 7))
         assert "later nodes" not in app.screen_text()
-    await h.close()
-
-
-@scenario
-async def test_the_walk_is_unchanged_by_sliding(tmp_path: Path) -> None:
-    h = await long_walk(tmp_path, 6)
-    before = h.nodes()
-    async with running(h, tmp_path) as (app, pilot):
-        for _ in range(3):
-            await press(pilot, "ctrl+up")
-        await until(pilot, lambda: drawn(app.screen_text(), 2))
-    assert h.nodes() == before
-    await h.close()
-
-
-@scenario
-async def test_a_message_sent_while_slid_back_brings_the_window_to_the_tail(
-    tmp_path: Path,
-) -> None:
-    h = await long_walk(tmp_path, 7)
-    async with running(h, tmp_path) as (app, pilot):
+        assert h.nodes() == before, "the walk is unchanged by sliding"
+        # a message sent while slid back brings the window to the tail
         await slide_back(pilot, app, 3)
         await type_line(pilot, "and now")
         await press(pilot, "enter")
@@ -120,7 +90,7 @@ async def test_a_message_sent_while_slid_back_brings_the_window_to_the_tail(
 async def test_the_window_trims_its_head_as_turns_arrive(tmp_path: Path) -> None:
     h = await long_walk(tmp_path, 4)
     async with running(h, tmp_path) as (app, pilot):
-        assert drawn(app.screen_text(), 1)
+        assert drawn(app.screen_text(), 1), "a short walk draws whole"
         assert "earlier" not in app.screen_text()
         await type_line(pilot, "turn 5")
         await press(pilot, "enter")

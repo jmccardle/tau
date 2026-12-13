@@ -51,12 +51,13 @@ def listed(app: App[None]) -> list[str]:
 
 
 @scenario
-async def test_ctrl_o_lists_this_directorys_sessions_newest_first_by_title(
+async def test_ctrl_o_lists_sessions_by_title_tab_widens_slash_filters_and_escape_stays(
     tmp_path: Path, world: World
 ) -> None:
     sessions = catalog(world, tmp_path)
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     async with running(h, tmp_path, home=world.tau, sessions=sessions) as (app, pilot):
+        # Ctrl+O lists this directory's sessions, newest first, by title
         await press(pilot, "ctrl+o")
         await until(pilot, lambda: isinstance(app.screen, SessionPicker))
         await until(pilot, lambda: bool(listed(app)))
@@ -64,18 +65,15 @@ async def test_ctrl_o_lists_this_directorys_sessions_newest_first_by_title(
             "a name, else the first message; a directory that is no session is last, by its id"
         )
         assert all("far away" not in t for t in listed(app))
-    await h.close()
-
-
-@scenario
-async def test_tab_widens_the_picker_to_every_directory_and_slash_filters(
-    tmp_path: Path, world: World
-) -> None:
-    sessions = catalog(world, tmp_path)
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path, home=world.tau, sessions=sessions) as (app, pilot):
-        await press(pilot, "ctrl+o")
-        await until(pilot, lambda: isinstance(app.screen, SessionPicker))
+        # a row with an error is listed dimmed and cannot be picked
+        cells = app.screen.query_one(DataTable).get_row_at(2)
+        assert [getattr(c, "style", "") for c in cells] == ["dim"] * 3, "dimmed"
+        await press(pilot, "down", "down", "enter")  # the directory that is no session
+        await until(pilot, lambda: "cannot be opened" in picker(app).status_text)
+        assert app.is_running
+        assert app.switch is None
+        assert isinstance(app.screen, SessionPicker)
+        # Tab widens the picker to every directory, and `/` filters
         await press(pilot, "tab")
         await until(pilot, lambda: "far away work" in listed(app))
         columns = [str(c.label) for c in app.screen.query_one(DataTable).columns.values()]
@@ -87,6 +85,11 @@ async def test_tab_widens_the_picker_to_every_directory_and_slash_filters(
         assert isinstance(app.screen, SessionPicker)
         await press(pilot, "tab")  # back to this directory
         await until(pilot, lambda: [c for c in listed(app)] == ["what is a monad"])
+        # Escape closes the picker, and the session stays
+        await press(pilot, "escape")
+        await until(pilot, lambda: not isinstance(app.screen, SessionPicker))
+        assert app.is_running
+        assert app.switch is None
     await h.close()
 
 
@@ -118,40 +121,6 @@ async def test_keys_typed_as_the_picker_opens_are_not_lost(tmp_path: Path, world
         await press(pilot, "enter")
         await until(pilot, lambda: not app.is_running)
         assert app.switch == Switch(OLD), "the second row, as if the person had waited"
-    await h.close()
-
-
-@scenario
-async def test_a_row_with_an_error_is_listed_dimmed_and_cannot_be_picked(
-    tmp_path: Path, world: World
-) -> None:
-    sessions = catalog(world, tmp_path)
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path, home=world.tau, sessions=sessions) as (app, pilot):
-        await press(pilot, "ctrl+o")
-        await until(pilot, lambda: isinstance(app.screen, SessionPicker))
-        await until(pilot, lambda: bool(listed(app)))
-        cells = app.screen.query_one(DataTable).get_row_at(2)
-        assert [getattr(c, "style", "") for c in cells] == ["dim"] * 3, "dimmed"
-        await press(pilot, "down", "down", "enter")  # the directory that is no session
-        await until(pilot, lambda: "cannot be opened" in picker(app).status_text)
-        assert app.is_running
-        assert app.switch is None
-        assert isinstance(app.screen, SessionPicker)
-    await h.close()
-
-
-@scenario
-async def test_escape_closes_the_picker_and_the_session_stays(tmp_path: Path, world: World) -> None:
-    sessions = catalog(world, tmp_path)
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path, home=world.tau, sessions=sessions) as (app, pilot):
-        await press(pilot, "ctrl+o")
-        await until(pilot, lambda: isinstance(app.screen, SessionPicker))
-        await press(pilot, "escape")
-        await until(pilot, lambda: not isinstance(app.screen, SessionPicker))
-        assert app.is_running
-        assert app.switch is None
     await h.close()
 
 
