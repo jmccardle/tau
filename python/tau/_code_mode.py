@@ -61,7 +61,16 @@ from tau._code_run import (
     safe_builtins,
     tool_function,
 )
-from tau._code_state import NAMESPACE, Result, State, latest, local_function, restore, save
+from tau._code_state import (
+    NAMESPACE,
+    Result,
+    Slots,
+    State,
+    latest,
+    local_function,
+    restore,
+    save,
+)
 from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, Stop
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._parents import CODE_READS, is_job, parent, reads, unsigned, values_of
@@ -117,27 +126,6 @@ class _Held:
     hooks: list[str]
     state: int
     original: Group | None
-
-
-class _Slots:
-    """`slots` in a script: `slots[id]` is the text of node `id` (a slot, a logged call, or any
-    node of the session); `KeyError` if there is no such node."""
-
-    def __init__(self, read: Callable[[int], str]) -> None:
-        self._read = read
-
-    def __getitem__(self, key: object) -> str:
-        if isinstance(key, Result):
-            return self._read(key.node)
-        if isinstance(key, bool) or not isinstance(key, int | str):
-            raise KeyError(f"a slot is named by its node id, not {type(key).__name__}")
-        try:
-            return self._read(int(key))
-        except ValueError:
-            raise KeyError(f"a slot is named by its node id, not {key!r}") from None
-
-    def __repr__(self) -> str:
-        return "slots[id]: the text of node id"
 
 
 class _Session:
@@ -409,7 +397,7 @@ class _Session:
         helpers: dict[str, object] = dict(
             tools=functions,
             store=self.store,
-            slots=_Slots(self.read),
+            slots=Slots(self.read),
             walk=self.walk,
             messages=arrived,
             pre_sample=self.pre_sample,
@@ -642,21 +630,21 @@ class CodeMode:
         one message (`m["text"]`; `m["sender"]`, the job or agent that sent it, results of what
         the bot starts included; None from a person); `def send_update():` takes nothing and
         runs at most every `rate` seconds, on ticks from a timer job: cancel the bot, never its
-        timer. State is top-level variables (`global n` in a def to set one); an attribute set on a
-        function is not kept. What the script starts after `Bot(on_message=...)` reports to the bot;
-        what it starts before reports to you: start agents after `Bot`, or in `on_message`/`every`.
-        A `while True: sleep` loop cannot hear messages; a watcher that only sends is
-        `Bot(every=check, rate=15)`. Without `Bot` a background script is over when it ends; its
-        prints reach you then, `send` at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain
-        for anything else: `help(pre_sample)`.
+        timer. State is top-level variables (`global n` in a def to set one); a function's
+        attributes are not kept. What the script starts after `Bot(...)` reports to the bot,
+        before it to you: `Bot(on_message=report)`, then `agent(task=t, background=True)` per
+        task `t`; each answer is one `report(m)`. A `while True: sleep` loop cannot hear
+        messages; a watcher that only sends is `Bot(every=check, rate=15)`. Without `Bot` a
+        background script is over when it ends; its prints reach you then, `send` at once.
+        `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else: `help(pre_sample)`.
         `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is
         the cursor that started you, or None.
         Variables, functions and classes stay for your next script; code calls in one reply run
         in the order listed, each starting with what those before it left.
         Only collections, functools, itertools, json, math, re and textwrap import; there is no
         `open`, `eval`, `exec`, `compile`, `globals`, `locals` or `vars`: files, processes and
-        network are the tools'. Every tool is also `tools.name`
-        (`tools["name"]` for a non-identifier); `tools` is not imported. `store`,
+        network are the tools'. Every tool is also `tools.name` or `tools["name"]`; `tools` is
+        not imported. `store`,
         `slots`, `walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`,
         `ToolError`, `parent` and `job_can_read` are helpers, not tools; `messages` is a list:
         the messages this reply answers (in a hook, the new ones). A tool named like a module,

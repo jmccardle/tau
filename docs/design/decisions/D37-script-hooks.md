@@ -169,7 +169,11 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   least `rate` apart on average, not measured from the end of the last call.
 - **Who hears what is started.** With `on_message`, the bot reads (`job_can_read`): what its
   functions start reports to it and comes to `on_message` with its sender. A watcher has nothing
-  to hear with: what `every` starts reports to the starter, as a job's does.
+  to hear with: what `every` starts reports to the starter, as a job's does. The `code` tool's
+  text shows the order as one line, `Bot(on_message=report)` then `agent(task=t,
+  background=True)` per task, each answer one `report(m)`: in batch 10 (TQ-06) models started
+  the agents before `Bot` although the text said not to, and their answers went to the
+  starter (proposed 2026-12-13, pending John; a test holds the example true).
 - **Ending.** `cancel` of the bot closes its cursor; the timer's next send fails and it ends,
   within `rate`, with a notice to the clients (its starter, the bot, is closed), and no message
   to anyone. A tick already sent when the bot closes is dropped with the cursor's items.

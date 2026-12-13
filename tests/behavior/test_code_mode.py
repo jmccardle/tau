@@ -134,6 +134,28 @@ async def test_a_slot_that_is_no_node_is_a_key_error(tmp_path: Path) -> None:
     await h.close()
 
 
+@scenario
+async def test_in_slots_asks_for_one_node_and_slots_cannot_be_listed(tmp_path: Path) -> None:
+    """`id in slots` is whether node `id` is there, without reading the others; a key that is
+    no node id is the `KeyError` `slots[key]` raises, and listing `slots` says what to use."""
+    h = await scripted(
+        tmp_path,
+        'kept = store("x")\nkept in slots, str(kept) in slots, 999 in slots',
+        '"node 3" in slots',
+        "list(slots)",
+    )
+    first, second, third = outcomes(h)
+    assert isinstance(first, Outcome.Ok)
+    assert first.value == repr((True, True, False))
+    assert isinstance(second, Outcome.Err)
+    assert isinstance(third, Outcome.Err)
+    assert second.error.startswith("KeyError: \"a slot is named by its node id, not 'node 3'\"")
+    assert third.error.startswith(
+        "TypeError: slots cannot be listed: walk() lists the conversation, slots[id] reads one"
+    )
+    await h.close()
+
+
 # tools as functions
 
 

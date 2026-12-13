@@ -422,21 +422,21 @@ a bot: `Bot(on_message=scan, every=send_update, rate=30)` collects, reports,
 one message (`m["text"]`; `m["sender"]`, the job or agent that sent it, results of what
 the bot starts included; None from a person); `def send_update():` takes nothing and
 runs at most every `rate` seconds, on ticks from a timer job: cancel the bot, never its
-timer. State is top-level variables (`global n` in a def to set one); an attribute set on a
-function is not kept. What the script starts after `Bot(on_message=...)` reports to the bot;
-what it starts before reports to you: start agents after `Bot`, or in `on_message`/`every`.
-A `while True: sleep` loop cannot hear messages; a watcher that only sends is
-`Bot(every=check, rate=15)`. Without `Bot` a background script is over when it ends; its
-prints reach you then, `send` at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain
-for anything else: `help(pre_sample)`.
+timer. State is top-level variables (`global n` in a def to set one); a function's
+attributes are not kept. What the script starts after `Bot(...)` reports to the bot,
+before it to you: `Bot(on_message=report)`, then `agent(task=t, background=True)` per
+task `t`; each answer is one `report(m)`. A `while True: sleep` loop cannot hear
+messages; a watcher that only sends is `Bot(every=check, rate=15)`. Without `Bot` a
+background script is over when it ends; its prints reach you then, `send` at once.
+`pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else: `help(pre_sample)`.
 `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is
 the cursor that started you, or None.
 Variables, functions and classes stay for your next script; code calls in one reply run
 in the order listed, each starting with what those before it left.
 Only collections, functools, itertools, json, math, re and textwrap import; there is no
 `open`, `eval`, `exec`, `compile`, `globals`, `locals` or `vars`: files, processes and
-network are the tools'. Every tool is also `tools.name`
-(`tools["name"]` for a non-identifier); `tools` is not imported. `store`,
+network are the tools'. Every tool is also `tools.name` or `tools["name"]`; `tools` is
+not imported. `store`,
 `slots`, `walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`,
 `ToolError`, `parent` and `job_can_read` are helpers, not tools; `messages` is a list:
 the messages this reply answers (in a hook, the new ones). A tool named like a module,

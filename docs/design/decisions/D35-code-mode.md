@@ -67,6 +67,11 @@ change to core, to the wire, or to the handles.
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
 - `store(text)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
   is offered, `recall(query, scope, limit)` returns a list of node ids;
+  `slots[id]` reads any node of the tree, on any branch and any cursor's, so every id
+  `recall` finds is read by it. `id in slots` asks for that one node, and `slots` cannot be
+  listed (`TypeError` naming `walk()`): without `__contains__`, Python's `in` read node 0,
+  1, 2, ... and stopped at the first id past the tree's end with `KeyError: 'no node N'`,
+  which a watcher of batch 10 (TQ-17) hit 25 times (proposed 2026-12-13, pending John);
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
   to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a
   script can keep them;

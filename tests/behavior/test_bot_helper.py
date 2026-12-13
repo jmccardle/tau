@@ -209,6 +209,34 @@ async def test_what_a_script_starts_after_bot_reports_to_the_bot_and_before_to_i
     await h.close()
 
 
+SECRETARY_OF_THREE = """
+def report(m):
+    answers.append(m["sender"])
+    if len(answers) == 3:
+        send(f"{len(set(answers))} answers")
+
+answers = []
+Bot(on_message=report)
+for t in ["read a.txt", "read b.txt", "read c.txt"]:
+    agent(task=t, background=True)
+"""
+
+
+@scenario
+async def test_agents_started_after_bot_answer_once_each_to_report(tmp_path: Path) -> None:
+    """The example in the `code` tool's text: `Bot(on_message=report)`, then
+    `agent(task=t, background=True)` per task; each agent's answer is one `report(m)` call, with
+    its own job as sender, none reaches the starter, and the bot reports once."""
+    provider = FakeProvider([script(SECRETARY_OF_THREE, background=True), *[say("ok")] * 5])
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Jobs(), Agents()])
+    await h.send("go")
+    await waits(h, lambda: "[job:0:1] 3 answers" in users(h), "the bot's one report")
+    await h.settle()
+    assert users(h) == ["go", "[job:0:1] 3 answers"], "each answer went to the bot, not to you"
+    assert h.session.label("job:0:1") in h.session.cursors(), "the bot stays"
+    await h.close()
+
+
 # every: ticks from a timer, joined when they wait
 
 

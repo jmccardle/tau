@@ -10,7 +10,19 @@ import pytest
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Reply
 from harness import Harness, say, scenario
 
-from tau import Body, CodeMode, Config, NoSuchNode, Outcome, Part, Prune, Recall, Stop, model_config
+from tau import (
+    Body,
+    CodeMode,
+    Config,
+    Jobs,
+    NoSuchNode,
+    Outcome,
+    Part,
+    Prune,
+    Recall,
+    Stop,
+    model_config,
+)
 
 
 def call(tool: str, id: str = "c1", **args: object) -> Part:
@@ -292,4 +304,40 @@ async def test_a_search_finds_the_same_after_a_restart_and_after_more_is_said(
     assert h.session.tree.search("fox", at, limit=10) == found
     await h.crash()
     assert h.session.tree.search("fox", h.session.cursor(h.cursor).at, limit=10) == more
+    await h.close()
+
+
+WATCHER = """
+found = recall("zeppelin", "session")
+print(found, all(n in slots for n in found), [slots[n] for n in found], 10**6 in slots)
+"""
+
+
+@scenario
+async def test_a_job_reads_with_slots_every_node_recall_finds_on_another_cursor(
+    tmp_path: Path,
+) -> None:
+    """The watcher of TQ-17: `recall(scope="session")` on a job's cursor finds what its starter
+    said, `id in slots` is true for each id found, `slots[id]` reads it, and `in` of an id that
+    is no node is false (it never lists the session)."""
+    provider = FakeProvider(
+        [
+            say("The zeppelin berth is seven."),
+            asks(call("code", source=WATCHER, background=True)),
+            say("started"),
+            say("ok"),
+        ]
+    )
+    h = await Harness.create(tmp_path, provider=provider, extensions=[CodeMode(), Recall(), Jobs()])
+    await turns(h, "where?", "watch")
+    await h.settle()
+    (berth,) = [
+        n.id
+        for n in h.nodes()
+        if isinstance(n.body, Body.Assistant) and "The zeppelin berth" in str(n.body)
+    ]
+    (heard,) = [b.text for b in h.bodies() if isinstance(b, Body.User) and "job:" in b.text]
+    assert heard.rstrip() == (
+        f"[job:0:1] code finished:\n[{berth}] True ['The zeppelin berth is seven.'] False"
+    )
     await h.close()

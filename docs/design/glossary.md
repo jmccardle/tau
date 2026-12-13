@@ -1677,12 +1677,13 @@ expression's value, then a line per thing not kept. Stopped at its next line by 
 `seconds` of its own time.
 
 ### slot, slots, Result
-`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script; `tau._code_state.Result` ·
+`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script (`tau._code_state.Slots`); `tau._code_state.Result` ·
 D35 §3 · new
 
 A **slot** is a `Custom` node holding text the `store` tool was given, hung beside the reply that
 made the call: never on the walk, never sent, read by its node id from any branch. `slots[id]` in
-a script is the text of node `id`, a slot or any other node. A **`Result`** is what a tool
+a script is the text of node `id`, a slot or any other node of the tree, on any branch;
+`id in slots` is whether that node exists, and `slots` cannot be listed (`walk()` can). A **`Result`** is what a tool
 function returns in a script: the text (a `str`), and `node`, the id of the `code_call` node that
 logs the call; `store` of one returns that id and writes nothing.
 

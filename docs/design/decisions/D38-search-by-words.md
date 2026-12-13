@@ -103,7 +103,8 @@ nodes since are walked; from anywhere else it is marked afresh.
 
 In a script (D35), `recall(...)` exists where the tool is offered, is called through the tool's
 hooks as any tool is, and answers a list of node ids, not the listing. `store` and `slots` stay
-with code mode.
+with code mode; `slots[id]` reads every id `recall` answers, in either scope and from any cursor
+(D35 §2).
 
 ## Consequences
 
