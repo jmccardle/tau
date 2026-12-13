@@ -61,24 +61,26 @@ def test_a_timeout_over_the_maximum_is_an_error_naming_it(tmp_path: Path) -> Non
 
 
 @NO_BASH
-def test_each_call_has_its_own_thread(tmp_path: Path) -> None:
-    """Each command waits until 100 are running at once: with fewer threads than that, none
-    could finish (the pool of asyncio's default executor is far smaller)."""
+@pytest.mark.parametrize("calls", [40, pytest.param(100, marks=pytest.mark.release)])
+def test_each_call_has_its_own_thread(tmp_path: Path, calls: int) -> None:
+    """Each command waits until all the calls are running at once: with fewer threads than
+    that, none could finish. The pool of asyncio's default executor holds at most 32, so 40
+    on every build already needs a thread per call; 100 before a release."""
     barrier = (
         "mkdir -p here; touch here/$$; "
-        "until f=(here/*); [ ${#f[@]} -ge 100 ]; do sleep 0.05; done; echo together"
+        f"until f=(here/*); [ ${{#f[@]}} -ge {calls} ]; do sleep 0.05; done; echo together"
     )
 
     async def scenario() -> list[Outcome]:
         tool = BashTool(tmp_path)
         # The tool's timeout is only a hang guard here (pytest-timeout is the test's own): its
         # maximum, ten minutes. 60 s fired on a slow runner starting 100 shells.
-        calls = [
-            tool.call(json.dumps({"command": barrier, "timeout": 600_000})) for _ in range(100)
+        running = [
+            tool.call(json.dumps({"command": barrier, "timeout": 600_000})) for _ in range(calls)
         ]
-        return list(await asyncio.gather(*calls))
+        return list(await asyncio.gather(*running))
 
-    assert asyncio.run(scenario()) == [Outcome.Ok("together\n")] * 100
+    assert asyncio.run(scenario()) == [Outcome.Ok("together\n")] * calls
 
 
 MEASURE = """
@@ -111,8 +113,10 @@ def test_a_file_of_one_enormous_line_is_not_held_in_memory(tmp_path: Path) -> No
     assert cut == "True"
 
 
-def test_cancelling_a_grep_over_a_big_tree_returns_promptly(tmp_path: Path) -> None:
-    for d in range(50):
+@pytest.mark.parametrize("dirs", [10, pytest.param(50, marks=pytest.mark.release)])
+def test_cancelling_a_grep_over_a_big_tree_returns_promptly(tmp_path: Path, dirs: int) -> None:
+    """2 000 files on every build, 10 000 before a release."""
+    for d in range(dirs):
         sub = tmp_path / f"d{d}"
         sub.mkdir()
         for f in range(200):
@@ -137,11 +141,16 @@ def running(marker: str) -> bool:
 
 
 @NO_BASH
-def test_cancelling_right_after_the_call_starts_always_ends_the_command(tmp_path: Path) -> None:
+@pytest.mark.parametrize("tries", [5, pytest.param(20, marks=pytest.mark.release)])
+def test_cancelling_right_after_the_call_starts_always_ends_the_command(
+    tmp_path: Path, tries: int
+) -> None:
+    """A race: five tries on every build, twenty before a release."""
+
     async def scenario() -> float:
         tool = BashTool(tmp_path)
         started = time.monotonic()
-        for _ in range(20):
+        for _ in range(tries):
             task = asyncio.create_task(tool.call(json.dumps({"command": "sleep 31.9"})))
             await asyncio.sleep(0)
             task.cancel()
