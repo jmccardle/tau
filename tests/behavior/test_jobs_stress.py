@@ -3,6 +3,9 @@ every order, a cancel while a hook runs or from inside one, jobs and hooks that 
 with jobs in flight, a fork while a job runs, and start-and-cancel churn that must leave no task,
 thread or descriptor behind (TAU-f).
 
+The stress sizes (eight jobs at once, two hundred rounds of churn, a hook failing ten times) are
+marked `release`; every build runs the small sizes of the first and the churn.
+
 The order and the seeds are random (pytest-randomly): a failure names its seed in the header."""
 
 import asyncio
@@ -50,19 +53,20 @@ def starts(count: int) -> Reply:
 # concurrent jobs
 
 
+@pytest.mark.parametrize("count", [3, pytest.param(N, marks=pytest.mark.release)])
 @scenario
-async def test_eight_jobs_finish_in_any_order_and_each_reports_once(tmp_path: Path) -> None:
-    tools = gated(N)
-    provider = FakeProvider([starts(N), *pool(3 * N)])
+async def test_jobs_finish_in_any_order_and_each_reports_once(tmp_path: Path, count: int) -> None:
+    tools = gated(count)
+    provider = FakeProvider([starts(count), *pool(3 * count)])
     h = await Harness.create(tmp_path, provider=provider, tools=tools, extensions=[Jobs()])
     await h.send("go")
     await h.until(lambda: all(len(t.calls) == 1 for t in tools))
-    assert sorted(c for c in h.session.cursors() if c != h.cursor) == list(range(1, N + 1))
-    labels = [f"job:0:{n}" for n in range(1, N + 1)]
+    assert sorted(c for c in h.session.cursors() if c != h.cursor) == list(range(1, count + 1))
+    labels = [f"job:0:{n}" for n in range(1, count + 1)]
     assert sorted(
         o.value.split(" ")[0] for o in outcomes(h.bodies()) if isinstance(o, Outcome.Ok)
     ) == sorted(labels)
-    order = list(range(N))
+    order = list(range(count))
     random.shuffle(order)
     for n in order:
         let_go(tools[n])
@@ -71,11 +75,12 @@ async def test_eight_jobs_finish_in_any_order_and_each_reports_once(tmp_path: Pa
     assert [r.rsplit(" ", 1)[1] for r in reports] == [str(n) for n in order], (
         "in the order they ended"
     )
-    assert len(set(reports)) == N
+    assert len(set(reports)) == count
     assert h.session.cursors() == [h.cursor], "every job's cursor is closed"
     await h.close()
 
 
+@pytest.mark.release
 @scenario
 async def test_eight_jobs_released_at_once_all_report_and_none_twice(tmp_path: Path) -> None:
     tools = gated(N)
@@ -92,6 +97,7 @@ async def test_eight_jobs_released_at_once_all_report_and_none_twice(tmp_path: P
     await h.close()
 
 
+@pytest.mark.release
 @scenario
 async def test_eight_jobs_some_raise_and_the_others_still_report(tmp_path: Path) -> None:
     tools: list[FakeTool] = [
@@ -124,6 +130,7 @@ for n in range(6):
 """
 
 
+@pytest.mark.release
 @scenario
 async def test_scripted_jobs_that_send_while_they_run_interleave_without_loss(
     tmp_path: Path,
@@ -249,6 +256,7 @@ pre_sample(hook)
 """
 
 
+@pytest.mark.release
 @scenario
 async def test_a_hook_that_raises_every_time_reports_each_and_the_bot_stays(tmp_path: Path) -> None:
     sends = [asks(call("send", f"s{n}", text=f"m{n}", to=1)) for n in range(1, 11)]
@@ -495,17 +503,18 @@ for n in range(ROUNDS):
 """
 
 
+@pytest.mark.parametrize("rounds", [10, pytest.param(200, marks=pytest.mark.release)])
 @pytest.mark.parametrize("source", [CHURN, CHURN_CODE], ids=["tool", "script"])
 @scenario
-async def test_two_hundred_starts_and_cancels_leak_no_task_thread_or_descriptor(
-    tmp_path: Path, source: str
+async def test_starts_and_cancels_leak_no_task_thread_or_descriptor(
+    tmp_path: Path, source: str, rounds: int
 ) -> None:
     tool = FakeTool("tool", "never", gate=Gate())
     provider = FakeProvider(
         [
             script(source.replace("ROUNDS", "5")),
             say("warm"),
-            script(source.replace("ROUNDS", "200")),
+            script(source.replace("ROUNDS", str(rounds))),
             say("done"),
         ]
     )
@@ -525,7 +534,7 @@ async def test_two_hundred_starts_and_cancels_leak_no_task_thread_or_descriptor(
     assert fds() <= files + 2, "descriptors left behind"
     jobs = [n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "job"]
     done = [n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "job_done"]
-    assert (len(jobs), len(done)) == (205, 205), "each is cancelled, and once"
+    assert (len(jobs), len(done)) == (5 + rounds, 5 + rounds), "each is cancelled, and once"
     await h.close()
 
 
