@@ -300,34 +300,36 @@ async def test_ask_and_no_refuses_the_call(tmp_path: Path, world: World) -> None
 # -- matchers
 
 
+MATCHERS: list[tuple[str | None, bool]] = [
+    (None, True),
+    ("", True),
+    ("*", True),
+    ("bash", True),
+    ("Bash", True),  # Claude Code's name for the tool
+    ("write|bash", True),
+    ("Write, Bash", True),
+    ("^ba.h$", True),
+    ("^(read|write)$", False),
+    ("write", False),
+    ("Edit|Write", False),
+    ("bas", False),  # a list is of exact names
+]
+
+
 @scenario
-@pytest.mark.parametrize(
-    ("matcher", "runs"),
-    [
-        (None, True),
-        ("", True),
-        ("*", True),
-        ("bash", True),
-        ("Bash", True),  # Claude Code's name for the tool
-        ("write|bash", True),
-        ("Write, Bash", True),
-        ("^ba.h$", True),
-        ("^(read|write)$", False),
-        ("write", False),
-        ("Edit|Write", False),
-        ("bas", False),  # a list is of exact names
-    ],
-)
-async def test_a_matcher_names_the_tools_a_rule_applies_to(
-    tmp_path: Path, world: World, matcher: str | None, runs: bool
-) -> None:
-    marker = world.home / "ran"
-    touch = script(world, "touch.sh", f"touch {shlex.quote(str(marker))}")
-    hooks_file(world, PreToolUse=[group(touch, matcher)])
+async def test_a_matcher_names_the_tools_a_rule_applies_to(tmp_path: Path, world: World) -> None:
+    """One rule per matcher, each touching a file of its own, and one call of `bash`: the files
+    touched are the rules that applied."""
+    groups = []
+    for i, (matcher, _) in enumerate(MATCHERS):
+        touch = script(world, f"touch{i}.sh", f"touch {shlex.quote(str(world.home / f'ran{i}'))}")
+        groups.append(group(touch, matcher))
+    hooks_file(world, PreToolUse=groups)
     h, _ = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
     await h.settle()
-    assert marker.exists() is runs
+    ran = {m: (world.home / f"ran{i}").exists() for i, (m, _) in enumerate(MATCHERS)}
+    assert ran == dict(MATCHERS)
     await h.close()
 
 
@@ -357,19 +359,21 @@ async def test_a_matcher_that_can_never_match_is_warned_of_once(
 
 
 @scenario
-async def test_a_timeout_kills_the_command_names_it_and_blocks_the_call(
+async def test_a_timeout_kills_the_command_and_what_it_started_names_it_and_blocks_the_call(
     tmp_path: Path, world: World
 ) -> None:
-    slow = script(world, "slow.sh", "sleep 30")
-    hooks_file(world, PreToolUse=[group(slow, "bash", timeout=0.3)])
+    pid = world.home / "child.pid"
+    slow = script(world, "slow.sh", f"sleep 30 &\necho $! > {shlex.quote(str(pid))}\nwait")
+    hooks_file(world, PreToolUse=[group(slow, "bash", timeout=0.5)])
     h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
     await h.send("go")
     await h.settle()
+    assert ended(int(pid.read_text())), "the timeout ends the command's whole group"
     assert tool.calls == []
     outcome = result(h)
     assert isinstance(outcome, Outcome.Err)
     assert "slow.sh" in outcome.error
-    assert "timed out after 0.3 s" in outcome.error
+    assert "timed out after 0.5 s" in outcome.error
     (error,) = errors(h)
     assert "slow.sh" in error
     assert {n.extension for n in h.notice_events()} == {"hooks"}
@@ -387,18 +391,6 @@ async def test_on_failure_continue_reports_the_failure_and_runs_the_call(
     await h.settle()
     assert tool.calls == [{"command": "x"}]
     assert "timed out" in errors(h)[0]
-    await h.close()
-
-
-@scenario
-async def test_a_timeout_kills_what_the_command_started(tmp_path: Path, world: World) -> None:
-    pid = world.home / "child.pid"
-    slow = script(world, "slow.sh", f"sleep 30 &\necho $! > {shlex.quote(str(pid))}\nwait")
-    hooks_file(world, PreToolUse=[group(slow, timeout=0.5)])
-    h, _ = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
-    await h.send("go")
-    await h.settle()
-    assert ended(int(pid.read_text()))
     await h.close()
 
 
@@ -453,34 +445,50 @@ async def test_json_that_does_not_parse_or_that_is_not_an_object_fails(
     await h.close()
 
 
+UNSUPPORTED: list[tuple[str, str]] = [
+    ('{"continue": false, "stopReason": "x"}', "continue"),
+    ('{"decision": "approve", "reason": "r", "unknownField": 1}', "unknownField"),
+    (
+        '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "defer"}}',
+        "defer",
+    ),
+    (
+        '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}}',
+        "additionalContext",
+    ),
+    ('{"hookSpecificOutput": {"hookEventName": "Stop"}}', "hookSpecificOutput for 'Stop'"),
+]
+
+
 @scenario
-@pytest.mark.parametrize(
-    ("output", "named"),
-    [
-        ('{"continue": false, "stopReason": "x"}', "continue"),
-        ('{"decision": "approve", "reason": "r", "unknownField": 1}', "unknownField"),
-        (
-            '{"hookSpecificOutput": {"hookEventName": "PreToolUse",'
-            ' "permissionDecision": "defer"}}',
-            "defer",
-        ),
-        (
-            '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}}',
-            "additionalContext",
-        ),
-        ('{"hookSpecificOutput": {"hookEventName": "Stop"}}', "hookSpecificOutput for 'Stop'"),
-    ],
-)
 async def test_a_decision_field_tau_does_not_support_fails_and_names_it(
-    tmp_path: Path, world: World, output: str, named: str
+    tmp_path: Path, world: World
 ) -> None:
-    hooks_file(world, PreToolUse=[group(script(world, "odd.sh", f"echo '{output}'"))])
-    h, tool = await session(tmp_path, world, [call("a", "bash", command="x"), say("ok")])
+    """One tool per answer, each matched by a rule whose script gives that answer, all called in
+    one reply."""
+    tools = [FakeTool(f"t{i}", "output") for i in range(len(UNSUPPORTED))]
+    hooks_file(
+        world,
+        PreToolUse=[
+            group(script(world, f"odd{i}.sh", f"echo '{output}'"), f"t{i}")
+            for i, (output, _) in enumerate(UNSUPPORTED)
+        ],
+    )
+    calls = [Part.Call(str(i), f"t{i}", "{}") for i in range(len(UNSUPPORTED))]
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([Reply(calls, Stop.Tools), say("ok")]),
+        tools=tools,
+        extensions=[CommandHooks.of(loaded(world))],
+    )
     await h.send("go")
     await h.settle()
-    assert tool.calls == [], "an answer τ cannot honor never lets the call through"
-    assert named in errors(h)[0]
-    assert "odd.sh" in errors(h)[0]
+    for i, (output, named) in enumerate(UNSUPPORTED):
+        assert tools[i].calls == [], (
+            f"{output}: an answer τ cannot honor never lets the call through"
+        )
+        (error,) = [e for e in errors(h) if f"odd{i}.sh" in e]
+        assert named in error, output
     await h.close()
 
 
@@ -521,6 +529,7 @@ async def test_stopping_the_session_ends_a_running_command_and_what_it_started(
     assert tool.calls == []
 
 
+@pytest.mark.local_only("a hook command's processes are the driver's; the wire carries none of it")
 @scenario
 async def test_a_stop_while_the_command_is_being_started_ends_what_it_started(
     tmp_path: Path, world: World
@@ -544,6 +553,8 @@ async def test_a_stop_while_the_command_is_being_started_ends_what_it_started(
     assert tool.calls == []
 
 
+@pytest.mark.release  # a race pinned by spinning the loop: slow, and one stop above runs per build
+@pytest.mark.local_only("a hook command's processes are the driver's; the wire carries none of it")
 @scenario
 async def test_a_second_stop_while_the_command_is_being_started_still_ends_what_it_started(
     tmp_path: Path, world: World
@@ -578,6 +589,8 @@ async def test_a_second_stop_while_the_command_is_being_started_still_ends_what_
             os.killpg(os.getpgid(child), signal.SIGKILL)
 
 
+@pytest.mark.release  # waits out the real 2 s grace
+@pytest.mark.local_only("a hook command's processes are the driver's; the wire carries none of it")
 @scenario
 async def test_an_abort_ends_a_running_command_and_what_it_started_after_the_grace(
     tmp_path: Path, world: World
@@ -608,6 +621,8 @@ async def test_an_abort_ends_a_running_command_and_what_it_started_after_the_gra
         await h.close()
 
 
+@pytest.mark.release  # a real second inside the grace
+@pytest.mark.local_only("a hook command's processes are the driver's; the wire carries none of it")
 @scenario
 async def test_a_command_that_ends_within_the_grace_after_an_abort_is_not_killed(
     tmp_path: Path, world: World
