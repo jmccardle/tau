@@ -1,6 +1,6 @@
 # D38: Search by words (`Tree.search`, and the `recall` built-in)
 
-**Status:** proposed 2026-12-08; built on branch `code-mode`, awaiting review. Replaces D35 §5
+**Status:** accepted 2026-12-14, built for 0.19.0. Replaces D35 §5
 (`recall` as a part of code mode, scored in Python).
 Companion: the guide, `docs/guide/built-ins.md` ("Search the session by keyword").
 

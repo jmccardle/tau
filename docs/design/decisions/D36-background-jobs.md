@@ -1,7 +1,6 @@
 # D36: Background jobs (`tool_arguments`, programmed cursors, and the `jobs` built-in)
 
-**Status:** proposed 2026-12-08; built on branch `code-mode` as a proof of concept, awaiting
-review. Builds on D35 (`ToolCaller`, `code`). Replaces the plan.md "Later" line for background
+**Status:** accepted 2026-12-14, built for 0.19.0. Builds on D35 (`ToolCaller`, `code`). Replaces the plan.md "Later" line for background
 tools (0.15's `background.py`).
 Companion: the guide, `docs/guide/built-ins.md` ("Run a tool in the background").
 
@@ -42,7 +41,7 @@ This is in the tool assembly (`tau._tools`), not in core and not on the wire.
 `pre_sample` could already answer a sample with a reply, a tool batch included, with no model
 call (model.md §7). A **programmed cursor** is a cursor for which an extension always does. It
 is not a new kind of cursor: every hook, guard, client view and command treats it as any other.
-**Proposed, 2026-12-10 and 2026-12-11 (D39 §4), pending John.** A programmed cursor is the
+**Since 2026-12-10 and 2026-12-11 (D39 §4):** a programmed cursor is the
 cursor that carries the extension's label (`job:P:N`). The node that records its program is on
 its reference walk, above its configuration branch (D39 §1), and the extension reads what to run
 from the cursor's **reference walk**, never from where it stands. Standing on that node makes no cursor a
@@ -55,7 +54,7 @@ and the node is in the tree, so a reload joins them again with no state in the e
 
 1. it appends a **`job`** node (`Custom`) holding the tool, the arguments, the cursor that asked,
    and a label, under the **parent of the reply that made the call**, beside that reply
-   (proposed 2026-12-11, John, pending his review of this text: the job hangs where the
+   (John, 2026-12-11: the job hangs where the
    conversation caused it, not under the session's prefix). Not under the reply itself: its calls
    have no results yet, and a line with an unanswered call cannot be sampled. So the tree reads
    `prompting message -> calling reply -> results ...` and beside it `prompting message -> job ->
@@ -67,11 +66,10 @@ and the node is in the tree, so a reload joins them again with no state in the e
    line is sent the conversation that led to the job, and a script of the job that reads
    `walk()` sees that conversation, then the `job` node and the message that made the job step.
    `receive()` and a bot's hook read only what is sent after the `job` node. The node also
-   records `state`, the `code_state` node the job's script starts from (proposed 2026-12-11,
-   pending John; D35 §4): the one the reply's node has when the call takes its turn, which is
+   records `state`, the `code_state` node the job's script starts from (D35 §4): the one the reply's node has when the call takes its turn, which is
    what the reply's earlier `code` calls left, else the line's latest, `null` for none. A job of
    another tool records it too, for a script later run on its line. And it records **`reach`**
-   (amended 2026-12-13 with D40's 0.19 slice; *Proposed, pending John*): the tools the code that
+   (amended 2026-12-13: the reach rule): the tools the code that
    made the call could call (`CallDraft.reach`): the offer of the sample that made the reply,
    or, for a job started by a hook's firing or another job's script, that script's reach. The
    reply `pre_sample` drafts for the job's call carries it as `meta.offered`, so the driver
@@ -79,14 +77,14 @@ and the node is in the tree, so a reload joins them again with no state in the e
    on its first run and on a run after a restart alike. A `job` node written before has no
    `reach`, and its job reaches every tool, as it did;
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
-   reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
+   reference to an unset `Config` it hangs under the node, beside the job's line (D39
    §1 and §4: the job's configuration branch starts there and names no config, and its line stays
    configured), and sends it one message;
 3. it answers the call at once: `job:0:1 started. ...`.
 
 The job's cursor steps. `pre_sample` finds the `job` node on its reference walk and answers its
 first sample with a batch of that one call, authored by the extension. It also appends a
-**`job_called`** node under the job's reference and moves the reference to it (proposed; one per
+**`job_called`** node under the job's reference and moves the reference to it (one per
 job, not a value, D39 §1): that
 is how a later sample knows the call was made, wherever the cursor stands. The call runs as a
 model's does: `pre_tool` (the guards judge it again, and ask on the job's cursor), the tool,
@@ -99,7 +97,7 @@ last node answers the job's own call (or a bot's hook, D37), the extension:
   that cursor is closed, every client is told instead;
 - turns the job's auto-step off and has the cursor closed once it rests.
 
-**Proposed, 2026-12-10, reworked 2026-12-11 onto D39, pending John** (it replaces the wording
+**Since 2026-12-10, reworked 2026-12-11 onto D39** (it replaces the wording
 proposed 2026-12-09, under which any other cursor on a job's line was a "copy" and was halted,
 and that of 2026-12-10, under which the job's cursor moved off its line ran nothing). **A job is
 the cursor carrying its label; what it runs is read from the `job` node on its reference walk.
@@ -144,7 +142,7 @@ a cursor on a bot's line does not run the bot's hooks, and a bot that is moved k
 - **Esc on the cursor that asked does not end its jobs.** `cancel(job)` does (it closes the job's
   cursor, then marks the job over: its last step reports nothing, and nothing of it is written
   after its `job_done`), and so does aborting the job's own cursor from a client.
-  **Proposed 2026-12-13, pending John:** at rest too. A running job's abort ends its step, whose
+  Since 2026-12-13, at rest too. A running job's abort ends its step, whose
   `post_step` reports `[job:P:N] TOOL was aborted`. A job at rest (a bot between firings, or a job
   a restart cut off) has no step to end, and core does nothing for its abort but turn auto-step
   off; `Jobs.on_abort` (D32 §4, a lifecycle hook) runs once the aborted cursor is at rest and
@@ -165,7 +163,7 @@ model call. Two tools make it a monitor:
 - `sleep(seconds)` waits;
 - `send(text)` sends the job's parent (section 5) a message now, and the script goes on.
 
-**Proposed 2026-12-11 (John), pending his review of this text:** the script starts from the state
+**Since 2026-12-11 (John):** the script starts from the state
 its `job` node recorded when the call took its turn (D35 §4: the `code` calls of a reply run in
 the order it lists them, and a background one takes its turn to start), so it has the asking
 branch's variables and definitions as they were then, whatever the reply's later calls do; a

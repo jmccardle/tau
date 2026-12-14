@@ -376,7 +376,8 @@ gets is its snapshot's. After start, `reassemble` and `reload` change the forms,
 `tau ext enable|disable` and `load` (**fixed**, #643); a running harness is reconfigured by
 restarting it. `/reload` (P18-18) reaches `Driver.reload` in 0.18.x as a command, with no new call.
 
-**Lifecycle hooks (amendment, proposed 2026-12-13, pending John; akb #748, #1261).** Seven more
+**Lifecycle hooks (amendment of 2026-12-13, accepted 2026-12-14, built for 0.19.0; akb #748,
+#1261).** Seven more
 optional methods, each `async`, none a hook point (core makes no job of them; they never run inside
 a step and never hold up the call that caused them), named in `tau.LIFECYCLE_HOOKS`:
 
@@ -639,5 +640,5 @@ keys in the JSON). Schema contract: `models`' `x-result` is an array of `ModelIn
 `ModelCatalog.timeouts`, `Client.models`, `ModelInfo`, `ModelPrice` (§8), `TreeHandle.tell`, `TreeHandle.spawn`, `TreeHandle.reassemble`,
 `TreeHandle.send(images=)`; `Answer.Hooks.halted_by`; *notice* (core's) gains its cursor and
 extension; `PROTOCOL` 3's contents; `CommandTable` (the renamed private class needs none).
-The 2026-12-13 amendment (proposed): *lifecycle hooks* and `LIFECYCLE_HOOKS`, `on_open`,
+The 2026-12-13 amendment (accepted 2026-12-14): *lifecycle hooks* and `LIFECYCLE_HOOKS`, `on_open`,
 `on_reopen`, `on_close`, `on_abort`, `session_new`, `session_reload`, `session_close`.

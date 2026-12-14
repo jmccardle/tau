@@ -1,9 +1,8 @@
 # D37: A script's hooks, and bots (`pre_sample(f)`, `unhook(f)`, `Bot(...)`)
 
-**Status:** proposed 2026-12-08; built on branch `code-mode` as a proof of concept, awaiting
-review. Sections 1 and 2 as changed by D39 §4 (hook groups, a hook's state on the reference walk)
-are built on `exp/TAU-q-cursor-reference`: proposed, pending John. Section 5 (`Bot(...)`) is
-built on `release/0.19.0`: proposed 2026-12-13, pending John. Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
+**Status:** accepted 2026-12-14, built for 0.19.0, with sections 1 and 2 as changed by D39 §4
+(hook groups, a hook's state on the reference walk) and section 5 (`Bot(...)`, added
+2026-12-13). Builds on D35 (`code`) and D36 (`jobs`, programmed cursors).
 Companion: the guide, `docs/guide/built-ins.md` ("Let a script answer in place of the model").
 
 ## Context
@@ -24,22 +23,22 @@ machine.
 
 `pre_sample(f)` installs `f`, a function a script defined with a top-level `def`; it returns `f`,
 so it is a decorator too (`@pre_sample` on the `def`; the kept source leaves the decorator out,
-so the next script that defines it again installs nothing). `unhook(f)` removes it. **Proposed,
-2026-12-11 (D39 §1 and §4), pending John:**
+so the next script that defines it again installs nothing). `unhook(f)` removes it. **Since
+2026-12-11 (D39 §1 and §4):**
 
 - **A hook runs from the state its script left.** The hooks one `code` call installs are a
   **hook group**. The record is written when the call's script ends, naming the `code_state`
   node it left (D35 §4), which the group's hooks share; the state is written then even where it
   would be empty or unchanged (a script that installs nothing and changes nothing writes none:
-  D35 §4, proposed 2026-12-13, pending John). A script that fails installs and removes nothing: its `pre_sample` and
+  D35 §4). A script that fails installs and removes nothing: its `pre_sample` and
   `unhook` act inside it as before (what they return, the errors they raise), and are dropped at
   its end. Installing a name again moves it to the new group; `unhook(f)` removes the name
   wherever it is, so a script that cannot see a hook names it with a function of its name; a
   group with no name left is dropped.
 - The record is a `Custom` node of kind `code_hooks`, written as a value (D39 §1) under the
   cursor's reference, which moves to it: a JSON list of groups, each `{"hooks": [names],
-  "state": id, "reach": [tool names]}`. **`reach`** (amended 2026-12-13 with D40's 0.19 slice;
-  *Proposed, pending John*) is what the group's hooks may call: the tools the `code` call that
+  "state": id, "reach": [tool names]}`. **`reach`** (amended 2026-12-13: the reach
+  rule) is what the group's hooks may call: the tools the `code` call that
   installed it could call (the offer of the sample that made a model's call; a job's reach for
   its script), captured at the install. Installing a name again moves it to the new group, and
   so to that group's reach: reinstalling captures the offer of now. A group written before has
@@ -68,7 +67,7 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 `CodeMode`'s own `pre_sample` hook answers the sample with a call of `code` whose source is
 `f(messages)` for each hook (a **firing**; its call id is `hook<N>`). No model is asked.
 
-- **Proposed, 2026-12-11 (D39 §4), pending John.** A firing runs each group in a namespace of its
+- **Since 2026-12-11 (D39 §4):** a firing runs each group in a namespace of its
   own, restored from the group's state, with what every script is given (the tools, `messages`,
   `parent`, ...), whatever the line where the cursor stands defines. Then it saves each
   namespace as a script's is saved. A group whose state is unchanged writes nothing. For each
@@ -80,8 +79,8 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 - In a firing, `unhook(f)` removes `f` from its group (a bot that removes its last hook is over,
   section 3), and `pre_sample(g)` installs `g` in the group of the hook that called it, sharing
   its state; `g` runs from the next firing. `g` is a function that state defines.
-- The function runs as a tool call, so it has the tools its group reaches (amended 2026-12-13
-  with D40's 0.19 slice; *Proposed, pending John*: it had every tool), each through its guards,
+- The function runs as a tool call, so it has the tools its group reaches (amended 2026-12-13,
+  the reach rule: it had every tool), each through its guards,
   and is logged and abortable as any script is. A tool outside the reach is not a function in
   it (a `NameError` that says `tool not offered: X`), and a tool it calls that takes a
   `ToolCaller` reaches no more (`tool not offered: X`). A hook a firing installs joins the
@@ -112,7 +111,7 @@ hook's reply lands there (D39's watcher).
   told as for any job. A hook's call that fails leaves the bot there and sends its starter
   `[job:P:N] a hook failed:` and the error: a bot that fails in silence is waited for for ever.
 - `jobs()` shows a bot at rest as `waiting for messages (f)`. `cancel` ends it.
-- **Proposed, 2026-12-13, pending John:** the starter's message says the bot is still running:
+- Since 2026-12-13, the starter's message says the bot is still running:
   `[job:P:N] a hook failed; the bot is still running:` and the error (section 5).
 - A timer needs no tool: `code("sleep(60); send('tick')", background=true)` from a bot is a
   message to itself in a minute. A script may call `code` for this and nothing else (D35 §1,
@@ -128,7 +127,7 @@ rest. `pre_sample(f)` sets it: a script that installs a hook means to hear.
 
 - It is recorded as a `Custom` node of kind `code_reads` written as a value (D39 §1) under the
   cursor's reference when it changes, even by a script that then fails, and read from its
-  configuration branch, as hooks are (proposed, D39 §4). It is not a kept variable and is not inherited: a
+  configuration branch, as hooks are (D39 §4). It is not a kept variable and is not inherited: a
   job starts with it false.
 - A variable, not an argument on every tool: the script is the only caller that needs it.
 
@@ -144,7 +143,7 @@ began; `receive()` is what arrived since.
 
 ### 5. `Bot(...)`: a bot of plain functions
 
-**Proposed, 2026-12-13, pending John.** Models (a local Qwen 35B in the stories) confused a bot,
+Added 2026-12-13. Models (a local Qwen 35B in the stories) confused a bot,
 which runs when a message arrives, with a loop that acts every N seconds: they put loops in hooks
 that never ran, or wrote `receive()` loops without `job_can_read`. `Bot(on_message=f, every=g,
 rate=s)` in a background script is sugar over sections 1 to 4 that says which is which; nothing
@@ -184,15 +183,15 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   text shows the order as one line, `Bot(on_message=report)` then `agent(task=t,
   background=True)` per task, each answer one `report(m)`: in batch 10 (TQ-06) models started
   the agents before `Bot` although the text said not to, and their answers went to the
-  starter (proposed 2026-12-13, pending John; a test holds the example true).
+  starter (a test holds the example true).
 - **Results, by sender.** A result of what the bot started comes to `on_message` with `sender`
   its job's label and `text` the notice without its `[job:P:N] ` (section 2): for an agent,
   `agent finished:`, `agent:P:K answered:` and the answer (`agent failed:` and the error). In
   batch 11 (B-02) a secretary keyed its answers on what `agent(..., background=True)` returned,
   a sentence that starts with the label (`job:P:N started on cursor C. ...`), and kept the
   whole text. The `code` tool's text and `help(Bot)` say to key on `m["sender"]` and take the
-  answer with `m["text"].split("answered:\n", 1)[-1]` (proposed 2026-12-13, pending John; a
-  test holds both true).
+  answer with `m["text"].split("answered:\n", 1)[-1]` (a test holds
+  both true).
 - **Ending.** `cancel` of the bot closes its cursor; the timer's next send fails and it ends,
   within `rate`, with a notice to the clients (its starter, the bot, is closed), and no message
   to anyone. A tick already sent when the bot closes is dropped with the cursor's items.
@@ -211,7 +210,7 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   an end, not a report per tick. A `ToolError` is reported as one. In batch 11 (B-08) watchers
   wrapped `every` in `except ToolError: return`, which hid every failure: the `code` tool's text
   and `help(Bot)` say that an error is sent to the starter and ends the bot only on the third
-  in a row, so not to catch it (proposed 2026-12-13, pending John).
+  in a row, so not to catch it.
 - **Refused.** `Bot` in a script that is not a background job raises `a bot runs in the
   background: code(source, background=True)` (`pre_sample` there installs a hook on the
   model's own cursor, section 1; a timer there has no bot to tick). Missing or extra arguments

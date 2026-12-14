@@ -1,7 +1,6 @@
 # D35: Code mode (`ToolCaller`, and the `code` built-in)
 
-**Status:** proposed 2026-12-07; built on branch `code-mode` as a proof of concept, awaiting
-review. Amends model.md §7 (a tool can now run a tool: "run a tool outside any step" is built
+**Status:** accepted 2026-12-14, built for 0.19.0. Amends model.md §7 (a tool can now run a tool: "run a tool outside any step" is built
 for the case of a running tool) and D24 §1 (a built-in that is off by default, `code`).
 Companion: the guide, `docs/guide/built-ins.md` ("Let the model write a script over its tools").
 
@@ -38,8 +37,8 @@ It returns the outcome to the calling tool.
   script starting a script in the background; a tool that calls itself without end is its own
   fault, as a function that does is). Anything else answers `tool not offered: X` or `unknown tool: X`, as it
   would for the model.
-- **The scripts no sample made** (amended 2026-12-13 with D40's 0.19 slice; *Proposed, pending
-  John*). A hook's firing (D37 §2) and a job's call (D36 §3) are replies an extension drafted:
+- **The scripts no sample made** (amended 2026-12-13: the reach
+  rule). A hook's firing (D37 §2) and a job's call (D36 §3) are replies an extension drafted:
   no sample was offered anything, and until now their `ToolCaller` got every tool, so a cursor
   offered only `code` could install a hook that ran `bash`. Each now has a **reach**: the offer
   of the cursor that installed the hook or started the job, captured then and kept in the tree
@@ -58,7 +57,7 @@ It returns the outcome to the calling tool.
   again does. Unchanged: a model's own `code` calls, every cursor whose offer no hook narrows
   (its hooks and jobs reach every tool it was offered), and sessions written before (their
   groups, `job` nodes and replies have no record, and reach every tool).
-- **The offer is in the tree** (same amendment, *Proposed, pending John*). Each reply a sample
+- **The offer is in the tree** (same amendment). Each reply a sample
   made records, in its `meta`, the tools that sample was offered (`offered`), when a `pre_sample`
   hook chose them (a sample offered every tool records none, which means every tool); a batch is checked
   against what its reply records, not a list in the driver's memory, so a batch pending at a
@@ -88,8 +87,8 @@ change to core, to the wire, or to the handles.
 - each tool the `ToolCaller` can call is a **function** of the same name; its arguments are the
   tool's, by keyword or by position: the required ones in the order `required` lists them, then
   the others in the order its schema lists them (a schema's properties may be sorted by name, as
-  the base tools' are: `read("x.txt")` is `read(path="x.txt")`; this order proposed
-  2026-12-13, pending John); it returns the tool's text and raises
+  the base tools' are: `read("x.txt")` is `read(path="x.txt")`; this order since
+  2026-12-13); it returns the tool's text and raises
   `ToolError` for an error. The script is synchronous: the function waits on the loop for it;
 - `store(text)` returns an `int` and `slots[id]` a node's text; where the `recall` tool (D38)
   is offered, `recall(query, scope, limit)` returns a list of node ids;
@@ -97,7 +96,7 @@ change to core, to the wire, or to the handles.
   `recall` finds is read by it. `id in slots` asks for that one node, and `slots` cannot be
   listed (`TypeError` naming `walk()`): without `__contains__`, Python's `in` read node 0,
   1, 2, ... and stopped at the first id past the tree's end with `KeyError: 'no node N'`,
-  which a watcher of batch 10 (TQ-17) hit 25 times (proposed 2026-12-13, pending John);
+  which a watcher of batch 10 (TQ-17) hit 25 times;
 - `walk()` is the cursor's walk up to the reply that called the script, and `walk(id)` the walk
   to any node: a list of dicts `{id, kind, by, text, sender, calls}`, oldest first. Plain values, so a
   script can keep them;
@@ -167,8 +166,7 @@ what a rewrite carries forward is needed for them.
 After each `code` call the namespace is saved in a `code_state` node. The next call starts from
 the nearest one in its **lineage**: its walk, then the walks its nodes were made from
 (`derived_from`, `copied_from`), nearest first. A `job` node on the way ends the search: the job
-recorded the state its line's scripts start from when it took its turn to start (below; proposed
-2026-12-11, pending John).
+recorded the state its line's scripts start from when it took its turn to start (below).
 
 - There is no copy "when a cursor branches", because there is no such moment: a branch is a
   cursor standing on an earlier node. Looking up from where the cursor stands gives a cursor that
@@ -177,7 +175,7 @@ recorded the state its line's scripts start from when it took its turn to start 
 - Following `derived_from` and `copied_from` gives a compacted or pruned line the variables of
   the line it was made from.
 - It is in the tree, so it survives a reload (I7) and needs no replay of earlier scripts.
-- **Proposed, 2026-12-13, pending John:** a call whose namespace, saved, equals the state it
+- Since 2026-12-13, a call whose namespace, saved, equals the state it
   started from (that state restored and saved again, as a firing compares, D37 §2) writes no
   `code_state`: the next call finds the same state where it was. A call that installs a hook
   still writes one (D37 §1). Before, every call that left anything wrote its whole state, and a
@@ -199,7 +197,7 @@ A state is **definitions** and **variables**:
 Reading a state unpickles it with an allowlist of classes (the builtin types, four `collections`
 types, compiled patterns): a session file from elsewhere cannot name anything else.
 
-**Proposed, 2026-12-11 (John), pending his review of this text:** the `code` calls of one reply
+**Since 2026-12-11 (John):** the `code` calls of one reply
 run one at a time, **in the order the reply lists them**, each from the state the one before it
 left, as a notebook's cells do. Other tools of the batch are unaffected. (Before, they ran "in
 turn, in the order they start": the batch's calls start together, and a guard that held the first
@@ -212,7 +210,7 @@ none, and the job's script starts empty), and the next `code` call of the reply 
 job runs. The job's script, and a restart that steps it again, restore that recorded state, never
 one found at run time. A `job` node written before this has no `state` and reads as `null`.
 
-**Proposed, 2026-12-11 (D39 §4, D37 §1 and §2), pending John:** a script's hooks keep a state of
+**Since 2026-12-11 (D39 §4, D37 §1 and §2):** a script's hooks keep a state of
 their own. A call that installs a hook names the `code_state` it left (written even if it is
 empty), and the hooks run from it, not from the line. A hook's call (a firing) writes no
 `code_state` under its `Assistant` node: what it changes is written on the cursor's reference
