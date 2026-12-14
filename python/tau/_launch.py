@@ -112,7 +112,11 @@ def launch_parser(
         epilog="commands (tau COMMAND --help): "
         + ", ".join(commands)
         + ". In a session (or as -p's MESSAGE), a message that starts with / runs a slash "
-        "command, such as /model or /cursor_model: `tau ext list` names every extension's.",
+        "command, such as /model or /cursor_model: `tau ext list` names every extension's, and "
+        "says what each does. A model and its temperature are set together, as one of the config "
+        "file's models (models.NAME, temperature under its options); /model NAME switches the "
+        "current branch to it; `tau config check --show NAME` shows each of its values and where "
+        "it came from.",
     )
     parser.add_argument(
         "-p",

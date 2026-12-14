@@ -1382,6 +1382,7 @@ class ExtensionSource
     kind: SourceKind
     origin: str
     state: SourceState
+    summaries: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
 Layer = Path | LayerText
 @dataclass(frozen=True)

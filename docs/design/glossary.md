@@ -2553,15 +2553,17 @@ same and returns one **`ExtensionSource`** per source in load order, `tau` and `
 asked, and imported not at all), `kind` (a **`SourceKind`**: `built-in`, `package`, `user`, `project`, `explicit`, or
 `load` for a `load` key no source has), `origin`, `detail` (why not on; for a source that is on, its
 extensions' *warnings*), and for a source that is on the `extensions`, qualified `commands` and
-`tools` it provides. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
+`tools` it provides, and **`summaries`**, each command's summary (the first sentence of its
+description's first paragraph, on one line), in `commands`' order. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
 warning is heard when the source is turned on, not first at the next start.
 
 ### tau ext, -e, --no-extensions
 `tau.cli` · D19 · new
 
 `tau ext list [-e VALUE] [--no-extensions] [--json]` prints a row per `ExtensionSource` (key, state,
-origin) then indented lines: the reason, or `commands: ...; tools: ...` (a command bare where one
-source has it, else `ext:name`); `--json` is one JSON object per source per line (the dataclass's
+origin) then indented lines: the reason, or a line per command (bare where one source has it,
+else `ext:name`) with its summary, then `tools: ...` (`commands: none; tools: ...` for a source
+without commands); `--json` is one JSON object per source per line (the dataclass's
 fields). Exit 1 if any source failed. `tau ext enable KEY` / `tau ext disable KEY` write
 `load.KEY` into the user's file (`UserConfig.save_load`) and say so; a key no source has is a
 `ConfigError` listing the keys and writes nothing; a project layer that sets the key the other way

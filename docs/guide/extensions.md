@@ -784,6 +784,10 @@ Try the file above. `-e` names it once, for this run:
 tau ext list -e shouter.py
 ```
 
+It prints a row per source and why it is on or off; under one that is on, a line per command
+with the first sentence of its docstring (so a command's docstring should start with what it does),
+then its tools.
+
 `tau ext list --json` prints one JSON object per source, one per line (JSON lines), so `grep` and
 `jq` work on it line by line; it is not one JSON array.
 

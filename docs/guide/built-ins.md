@@ -596,15 +596,19 @@ There is no `/new`: starting a new session is your client's to do (Ctrl+N in the
 `tau ext disable session` removes all four:
 
 ```bash
-tau ext list | grep -A1 -E '^(session|undo) '
+tau ext list | grep -A5 '^session '
+tau ext list | grep -A1 '^undo '
 ```
 
 ```text expect
 session       on         built-in
-              commands: /clear, /branch, /tree, /export; tools: none
---
+              /clear   Start this conversation again, keeping the system prompt and this branch's settings (/undo goes back).
+              /branch  Open a new cursor on the node this one is on, to try something else from here.
+              /tree    Draw the session's tree as text, with each open cursor where it is.
+              /export  Write this conversation as Markdown, as `tau export` does without its header.
+              tools: none
 undo          on         built-in
-              commands: /undo; tools: none
+              /undo  Go back over the last change on this branch: /compact, /prune, /clear, or else your last message, which is given back to edit.
 ```
 
 ## Ask before a tool runs
@@ -1159,7 +1163,7 @@ tau ext list | grep -A1 '^hooks'
 ```text expect
 set load.hooks = true in <*>
 hooks         on         built-in
-              commands: /hooks; tools: none
+              /hooks  List the shell commands the `hooks` extension runs, by event.
 ```
 
 The commands are in `hooks.json` in your `$TAU_HOME`, and in `.tau/hooks.json` of a project you
