@@ -312,15 +312,24 @@ class CallDraft:
 
     Setting `outcome` in `pre_tool` answers the call (the tool does not run, and later
     `pre_tool` hooks still see it and may change it); in `pre_result` it edits the outcome.
+    `reach` is read-only: what the code that made the call may call.
     """
 
-    __slots__ = ("_id", "_tool", "args_raw", "outcome")
+    __slots__ = ("_id", "_reach", "_tool", "args_raw", "outcome")
 
-    def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None:
+    def __init__(
+        self,
+        id: str,
+        tool: str,
+        args_raw: str,
+        outcome: Outcome | None = None,
+        reach: Sequence[str] | None = None,
+    ) -> None:
         self._id = id
         self._tool = tool
         self.args_raw = args_raw
         self.outcome = outcome
+        self._reach = None if reach is None else tuple(reach)
 
     @property
     def id(self) -> str:
@@ -331,6 +340,14 @@ class CallDraft:
     def tool(self) -> str:
         """The name of the tool being called. Read-only."""
         return self._tool
+
+    @property
+    def reach(self) -> tuple[str, ...] | None:
+        """The names of the tools the code that made this call may call (its **reach**): for a
+        call in a reply, those its sample was offered; for a call a tool makes through its
+        `ToolCaller`, those that caller can call. `None` when not known (a reply no sample made,
+        or one written before replies recorded their offer): every tool. Read-only."""
+        return self._reach
 
     def __repr__(self) -> str:
         return (

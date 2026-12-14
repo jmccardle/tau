@@ -306,11 +306,19 @@ named, and an edit to either would be ignored. `args_raw` and `outcome` may be s
 
 Setting `outcome` in `pre_tool` answers the call (the tool does not run, and later
 `pre_tool` hooks still see it and may change it); in `pre_result` it edits the outcome.
+`reach` is read-only: what the code that made the call may call.
 
 ### CallDraft.__init__
 
 ```python
-def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None
+def __init__(
+    self,
+    id: str,
+    tool: str,
+    args_raw: str,
+    outcome: Outcome | None = None,
+    reach: Sequence[str] | None = None,
+) -> None
 ```
 
 ### CallDraft.id
@@ -328,6 +336,17 @@ property tool: str
 ```
 
 The name of the tool being called. Read-only.
+
+### CallDraft.reach
+
+```python
+property reach: tuple[str, ...] | None
+```
+
+The names of the tools the code that made this call may call (its **reach**): for a
+call in a reply, those its sample was offered; for a call a tool makes through its
+`ToolCaller`, those that caller can call. `None` when not known (a reply no sample made,
+or one written before replies recorded their offer): every tool. Read-only.
 
 ## CodeMode
 
@@ -749,15 +768,6 @@ def models(self) -> tuple[str, ...]
 
 The qualified names of the models the catalog defines, in file order: what
 `set_model` accepts.
-
-### Cursor.tools
-
-```python
-def tools(self) -> tuple[str, ...]
-```
-
-The names of the driver's tools, the extensions' included, in the order a sample is
-offered them: the names a `pre_sample` hook may put in `Subject.tools`.
 
 ### Cursor.show
 
@@ -1911,6 +1921,15 @@ property by: Author
 ```
 
 The `Author` this handle's writes carry: `Author.Extension` with the extension's name.
+
+### TreeHandle.tools
+
+```python
+def tools(self) -> tuple[str, ...]
+```
+
+The names of the driver's tools, the extensions' included, in the order a sample is
+offered them: the names a `pre_sample` hook may put in `Subject.tools`.
 
 ### TreeHandle.retire
 

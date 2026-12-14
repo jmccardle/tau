@@ -199,7 +199,7 @@ async def test_a_cancelled_job_reopened_takes_no_message(tmp_path: Path) -> None
 
 HOOKS_SAID = (
     'a code_hooks node\'s data is a JSON list of hook groups, each {"hooks": [names], "state": '
-    "the id of a code_state node}"
+    'the id of a code_state node, "reach": [tool names]}'
 )
 
 

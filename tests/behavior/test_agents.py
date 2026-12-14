@@ -28,6 +28,9 @@ from tau import (
     read_models,
 )
 
+OFFERED_NONE = '{"offered": []}'
+"""The `meta` of an agent's reply where it is offered no tool (D40: a chosen offer is recorded)."""
+
 
 def agent(id: str, task: str, to: str | None = None) -> Part.Call:
     args = {"task": task} if to is None else {"task": task, "to": to}
@@ -108,7 +111,9 @@ async def test_a_finished_agent_is_closed_and_stays_in_the_tree_with_its_label(
     assert child not in h.session.cursors(), "the cursor is closed"
     assert child in [c for c, _ in h.session.closed()]
     last = dict(h.session.closed())[child]
-    assert {n.id: n.body for n in h.nodes()}[last] == Body.Assistant([Part.Text("r")], Stop.End)
+    assert {n.id: n.body for n in h.nodes()}[last] == Body.Assistant(
+        [Part.Text("r")], Stop.End, None, OFFERED_NONE
+    ), "the reply records the offer Agents chose: every tool but agent, here none"
     assert h.session.cursors() == [h.cursor]
     await h.close()
 
@@ -153,7 +158,7 @@ async def test_to_continues_an_earlier_agent_which_remembers_its_work(tmp_path: 
     assert h.session.label("agent:0:1") != first, "reopened as a new cursor: the label moved"
     nodes = {n.id: n.body for n in h.nodes()}
     walk = [nodes[i] for i in h.provider.requests[4].walk]
-    assert Body.Assistant([Part.Text("it says hi")], Stop.End) in walk
+    assert Body.Assistant([Part.Text("it says hi")], Stop.End, None, OFFERED_NONE) in walk
     assert outcomes(h) == [Outcome.Ok("agent:0:1 answered:\nit says bye")]
     assert h.session.label("agent:0:1") not in h.session.cursors(), "closed again"
     with pytest.raises(NoSuchLabel):

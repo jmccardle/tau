@@ -449,13 +449,17 @@ Calls the tools the running tool's step was offered, each through its tool hooks
 the driver has, when that is not known), the running tool among them: whether it may run
 within itself is its own to say (`code` does only in the background). A call of any other
 name answers as the driver answers the model: `Err("tool not offered: X")` or
-`Err("unknown tool: X")`. The caller dies with its call: afterwards a call raises
-`NotInHook`.
+`Err("unknown tool: X")`. `call(tool, args_raw, reach)` runs one, `reach` being the names
+of `tools`. The caller dies with its call: afterwards a call raises `NotInHook`.
 
 ### ToolCaller.__init__
 
 ```python
-def __init__(self, tools: Sequence[Tool], call: Callable[[str, str], Awaitable[Outcome]]) -> None
+def __init__(
+    self,
+    tools: Sequence[Tool],
+    call: Callable[[str, str, tuple[str, ...]], Awaitable[Outcome]],
+) -> None
 ```
 
 ### ToolCaller.tools
@@ -475,6 +479,16 @@ async def __call__(self, tool: str, args_raw: str) -> Outcome
 Run `tool` with `args_raw` (the arguments as JSON text) and return its outcome:
 `Ok`, `Err`, or `Interrupted` once the running call is aborted. The call's id, for the
 hooks and a tool that takes one, is the running call's id, `/`, and a count from 1.
+
+### ToolCaller.within
+
+```python
+def within(self, names: Collection[str]) -> 'ToolCaller'
+```
+
+A caller of those of its tools that `names` names, which dies with this one: a call
+of one of the others answers `Err("tool not offered: X")`, and a tool it calls that takes
+a `ToolCaller` reaches no more.
 
 ### ToolCaller.retire
 
