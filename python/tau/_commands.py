@@ -41,7 +41,7 @@ from tau._handles import Handles, TreeHandle
 from tau._hub import Hub
 from tau._model_list import ModelInfo
 from tau._options import ExtensionOptions
-from tau._protocols import Clock
+from tau._protocols import Clock, Extension, Rescanning
 from tau._values import (
     Context,
     DefinitionError,
@@ -478,3 +478,12 @@ class CommandTable:
     def _notify(self, client: str, notice: Notice) -> None:
         self._hub.sync()
         self._hub.notify(client, notice)
+
+
+def rescan(extensions: Sequence[Extension], commands: CommandTable, hub: Hub) -> None:
+    """Ask each extension that has a `rescan` (the commands it lists come from files) whether its
+    commands changed, and run the new ones if any did; clients are sent them (`Commands`)."""
+    changed = [e.rescan() for e in extensions if isinstance(e, Rescanning)]
+    if any(changed):
+        commands.use(assemble_commands(extensions))
+        hub.sync()

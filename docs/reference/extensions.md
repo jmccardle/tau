@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `Recall`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LIFECYCLE_HOOKS`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `Recall`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -429,8 +429,8 @@ you: `Bot(on_message=report)`, then
 `m["text"].split("answered:\n", 1)[-1]`. An error in a def is sent to you; the third in a
 row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
 Without `Bot` a background script is over when it ends; its prints reach you then, `send`
-at once. `pre_sample(f)`, `unhook(f)` and `receive()` remain for anything else.
-`help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+at once. `pre_sample(f)`, `unhook(f)` and `receive()` (it never waits) remain for anything
+else. `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
 that started you, or None.
 Variables, functions and classes stay for your next script; code calls in one reply run
 in order, each starting with what those before it left.
@@ -948,6 +948,17 @@ hook (D33): `async def reverse(self, cursor: Cursor, marker: UndoMarker) -> None
 reverses what an undo marker the extension wrote marks (a file checkpoint), called only
 through `Cursor.reverse`; one that is not a coroutine function is refused the same way.
 
+And the lifecycle hooks (`LIFECYCLE_HOOKS`, D32 section 4, proposed), each `async`, each
+handed a tree handle bound to the extension that is retired when it returns, run one at a
+time, in load order, between steps: `on_open(tree, cursor)` once a cursor is opened (a
+reopen too), `on_reopen(tree, cursor, closed)` once `cursor` has taken the closed cursor's
+labels and reference, `on_close(tree, cursor)` once a cursor is closed, `on_abort(tree,
+cursor)` once an aborted cursor is at rest (at once for one that was); `session_new(tree)`
+once every `start` has returned (a loaded session too: it is new to this driver),
+`session_reload(tree)` once a reload has started its new extensions, and
+`session_close(tree)` at shutdown, before the `stop`s. A `session_new` that fails fails the
+start as a `start` does; any other that fails is reported as a `stop` is.
+
 ### Extension.name
 
 ```python
@@ -1103,6 +1114,18 @@ async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such a
 End a background job that has not finished. It sends nothing more; what it already
 sent may still arrive. Jobs it started keep running: cancel those too.
 
+### Jobs.on_abort
+
+```python
+async def on_abort(self, tree: TreeHandle, cursor: int) -> None
+```
+
+A job's own cursor aborted (D36 section 3): a job that is not over once its cursor is
+at rest ends as `cancel` ends it. A running job has ended already (its step was aborted,
+and `post_step` reported it), so this ends one that was at rest: a bot between firings
+(with its timer), or one a restart cut off. Its starter reads `[job:P:N] TOOL was
+aborted`, the message an aborted running job sends.
+
 ### Jobs.sleep
 
 ```python
@@ -1129,6 +1152,16 @@ parent: the cursor that started you, if you are a background job or a sub-agent 
 script, `parent` is its number); else you have none: just reply. For a script that
 watches something: send when it changes. A job's or agent's cursor closes when it
 finishes.
+
+## LIFECYCLE_HOOKS
+
+```python
+LIFECYCLE_HOOKS = ('on_open', 'on_reopen', 'on_close', 'on_abort', 'session_new', 'session_reload', 'session_close')
+```
+
+The names of an extension's lifecycle hooks (D32 section 4, proposed): what happened to a
+cursor (`on_*`) or to the session (`session_*`). Not hook points: core makes no job of them, and
+the driver calls them between steps, each a coroutine function.
 
 ## LabelName
 

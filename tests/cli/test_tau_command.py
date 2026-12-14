@@ -469,3 +469,47 @@ def test_the_no_extensions_help_names_every_built_in_that_load_switches(world: W
     assert switched, "the built-ins are listed"
     for key in switched:
         assert key in shown, key
+
+
+def test_the_help_says_where_the_slash_commands_are_listed(world: World) -> None:
+    system = {k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}  # Winsock needs it
+    helped = subprocess.run(
+        [sys.executable, "-m", "tau", "--help"],
+        env={**system, **world.environ},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert helped.returncode == 0, helped.stderr
+    shown = " ".join(helped.stdout.split())  # argparse wraps the help
+    assert "a message that starts with / runs a slash command" in shown
+    assert "`tau ext list` names every extension's" in shown
+    assert "`tau ext list` names every extension's, and says what each does" in shown
+    assert (
+        "A model and its temperature are set together, as one of the config file's models "
+        "(models.NAME, temperature under its options); /model NAME switches the current branch "
+        "to it; "
+        "`tau config check --show NAME` shows each of its values and where it came from." in shown
+    )
+
+
+def test_ext_list_says_what_each_slash_command_does(world: World) -> None:
+    listed = tau(world, "ext", "list")
+    assert listed.code == 0, listed.err
+    lines = [line.strip() for line in listed.out.splitlines()]
+    assert lines[:4] == [
+        "tau           always     built-in",
+        "/model         Switch this branch to a configured model.",
+        "/cursor_model  Switch this cursor alone to a configured model, wherever it goes: its next "
+        "sample puts the model on the line it stands on.",
+        "tools: none",
+    ], "a line per command with the first sentence of its description, then the tools"
+    clear = (
+        "/clear   Start this conversation again, keeping the system prompt and this branch's "
+        "settings (/undo goes back)."
+    )
+    assert clear in lines, "a wrapped docstring is one line, to its full stop"
+    assert "commands: none; tools: fetch" in lines, "a source without commands says so"
+    rows = [json.loads(line) for line in tau(world, "ext", "list", "--json").out.splitlines()]
+    assert rows[0]["commands"] == ["tau:model", "tau:cursor_model"]
+    assert rows[0]["summaries"][0] == "Switch this branch to a configured model."

@@ -8,7 +8,8 @@ says which (`notice`), and each script that reads a shadowed name bare is told w
 
 A script that reaches for what it does not have is pointed to the tool that does it: an import
 of `os` or a call of `open` to `read` and `bash` (`files_hint`), and a tool's name in the wrong
-case (`Agent`) to the tool (`name_hint`).
+case (`Agent`) to the tool (`name_hint`), and one stopped for its time to how a script waits
+(`wait_hint`).
 """
 
 import ast
@@ -126,6 +127,20 @@ def name_hint(error: BaseException, tools: Collection[str]) -> str:
         return found
     same = [t for t in tools if t != name and t.lower() == name.lower()]
     return f"; names are case-sensitive: the tool is {same[0]}(...)" if same else ""
+
+
+def wait_hint(lines: Sequence[str], tools: Collection[str]) -> str:
+    """What to add to the error of a script stopped for its time, given its source `lines`: that
+    `receive()` does not wait, if it calls it, and the `sleep` tool, if it has it (a tool's time
+    is not the script's)."""
+    sleeps = "sleep" in tools
+    if any("receive(" in line for line in lines):
+        then = "call sleep(seconds) between receive() calls, or " if sleeps else ""
+        return (
+            f"; receive() does not wait: to wait for messages, {then}use Bot(on_message=...) "
+            "in a background script"
+        )
+    return "; to wait, call sleep(seconds): a tool's time is not counted" if sleeps else ""
 
 
 def notice(shadowed: dict[str, str]) -> str:

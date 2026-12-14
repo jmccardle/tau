@@ -90,6 +90,7 @@ class ExtensionSource
     extensions: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
+    summaries: tuple[str, ...] = ()
 ```
 
 One row of `tau ext list`: the source's `key`, its `state` (`always`: `tau` and
@@ -98,7 +99,8 @@ One row of `tau ext list`: the source's `key`, its `state` (`always`: `tau` and
 that no source has), `origin` (where it is) and `detail` (why it is off, shadowed, untrusted
 or failed; for one that is on, its extensions' `warnings`, such as a key that is not set).
 `extensions` are the names of the extensions it provides, `commands` their commands' qualified
-names and `tools` their tools' names; all empty unless it is on.
+names, `summaries` each command's summary (the first sentence of its description, in
+`commands`' order) and `tools` their tools' names; all empty unless it is on.
 
 ## Layer
 

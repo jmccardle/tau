@@ -15,7 +15,7 @@ options: stored options are read without one. A `Model` is checked against the c
 import dataclasses
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, Protocol, cast, get_type_hints
 
 from tau._config import ConfigError, ModelConfig, Unconfigured, config_fields
 from tau._config_keys import ORDER, TIMEOUTS
@@ -386,3 +386,46 @@ class ExtensionOptions:
                 problems: list[str] = check(list(self._tool_names()), list(new))
                 if problems:
                     raise ConfigError("\n".join(problems))
+
+
+class OptionsReader(Protocol):
+    """What a handle reads and checks options by: the driver's `ExtensionOptions`."""
+
+    def at(self, extension: str, node: int) -> Any:
+        """The extension's options instance at `node`."""
+        ...
+
+    def check_config(
+        self, at: int, model: str | None, extensions: Mapping[str, Mapping[str, object]]
+    ) -> None:
+        """Raise `ConfigError` unless a `Config` node under `at` setting `model` and `extensions`
+        is valid: a model in the catalog, options that fit their extension's type once folded."""
+        ...
+
+    def model(self, node: int) -> str:
+        """The qualified name of the model the branch at `node` is on; `ConfigError` if none."""
+        ...
+
+    def models(self) -> tuple[str, ...]:
+        """The qualified names of the models the catalog defines."""
+        ...
+
+    def resolved(self, name: str) -> ModelConfig:
+        """The model named exactly `name` (qualified), as the next sample resolves it;
+        `ConfigError` if the catalog has none."""
+        ...
+
+    def model_options(self, extension: str, model: str) -> Any:
+        """The extension's section of the model `model`, as its `model_options` type;
+        `ConfigError` if it declares none or the section does not fit."""
+        ...
+
+    def save(self, extension: str, changes: Mapping[str, object]) -> None:
+        """Set the extension's options in the user's config file; `ConfigError` if they do not
+        fit, or there is no file to write."""
+        ...
+
+    def saved(self, extension: str) -> Mapping[str, object]:
+        """The options the user's config file itself sets for the extension, as JSON values;
+        `ConfigError` if there is no file to read."""
+        ...

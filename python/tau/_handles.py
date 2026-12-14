@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Protocol
+from typing import Any
 
 from tau._config import ModelConfig
 from tau._core import (
@@ -27,6 +27,7 @@ from tau._core import (
 from tau._counts import Counting, RequestCount, Span
 from tau._events import Notice, NoticeLevel, notice_level
 from tau._markers import UndoMarker
+from tau._options import OptionsReader
 from tau._reopen import reopened
 from tau._value_nodes import canonical_config, stand_on_settings
 from tau._values import DefinitionError, Kind, Model, kind_of
@@ -73,49 +74,6 @@ Tools = Callable[[], tuple[str, ...]]
 Asker = Callable[[str, str, Kind, str | None, Callable[[], int]], Awaitable[object]]
 """The driver's question call for one cursor: `(text, expect, to, new_cursor) -> the checked and
 converted answer, or None`. `new_cursor` opens the cursor a `CursorId` answer of `"new"` means."""
-
-
-class OptionsReader(Protocol):
-    """What a handle reads and checks options by: the driver's `ExtensionOptions`."""
-
-    def at(self, extension: str, node: int) -> Any:
-        """The extension's options instance at `node`."""
-        ...
-
-    def check_config(
-        self, at: int, model: str | None, extensions: Mapping[str, Mapping[str, object]]
-    ) -> None:
-        """Raise `ConfigError` unless a `Config` node under `at` setting `model` and `extensions`
-        is valid: a model in the catalog, options that fit their extension's type once folded."""
-        ...
-
-    def model(self, node: int) -> str:
-        """The qualified name of the model the branch at `node` is on; `ConfigError` if none."""
-        ...
-
-    def models(self) -> tuple[str, ...]:
-        """The qualified names of the models the catalog defines."""
-        ...
-
-    def resolved(self, name: str) -> ModelConfig:
-        """The model named exactly `name` (qualified), as the next sample resolves it;
-        `ConfigError` if the catalog has none."""
-        ...
-
-    def model_options(self, extension: str, model: str) -> Any:
-        """The extension's section of the model `model`, as its `model_options` type;
-        `ConfigError` if it declares none or the section does not fit."""
-        ...
-
-    def save(self, extension: str, changes: Mapping[str, object]) -> None:
-        """Set the extension's options in the user's config file; `ConfigError` if they do not
-        fit, or there is no file to write."""
-        ...
-
-    def saved(self, extension: str) -> Mapping[str, object]:
-        """The options the user's config file itself sets for the extension, as JSON values;
-        `ConfigError` if there is no file to read."""
-        ...
 
 
 async def _ask(  # noqa: PLR0913, PLR0917 - a question's whole description
@@ -470,7 +428,14 @@ class TreeHandle:
         it and give it the closed cursor's reference, as this extension. Returns the new id.
         `ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened."""
         self._check()
-        return reopened(self._session, cursor, self.open, self.set_label, self.set_reference)
+        return reopened(
+            self._session,
+            cursor,
+            self.open,
+            self.set_label,
+            self.set_reference,
+            self._wiring.reopened,
+        )
 
     def set_reference(self, cursor: int, node: int | None) -> None:
         """Set the reference of `cursor` to `node`, or clear it with `None` (D39): the node
@@ -758,8 +723,8 @@ class Handles:
     cursor), the `Notice` call, the clock, `poke` and `changed`, the options, `show`, the tools'
     names, the counts, and what the tree handle adds for an extension's own work (D32 section 4):
     `spawn`, `reassemble` (by extension), the image rule of `send`, and `starting`, whether the
-    running code is an extension's `start`; and `reverser`, an extension's `reverse` by name (D33).
-    One place that builds them."""
+    running code is an extension's `start`; `reverser`, an extension's `reverse` by name (D33);
+    and `reopened`, told of a reopen (`on_reopen` is due). One place that builds them."""
 
     session: Session
     ask: Callable[..., Awaitable[object]]
@@ -780,6 +745,7 @@ class Handles:
     starting: Callable[[], bool]
     reverser: Reverser
     aborted: CursorWait
+    reopened: Callable[[int, int], None]
 
     def cursor(self, id: int, extension: str) -> Cursor:
         """The handle of cursor `id` for `extension`."""

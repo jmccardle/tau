@@ -376,6 +376,41 @@ gets is its snapshot's. After start, `reassemble` and `reload` change the forms,
 `tau ext enable|disable` and `load` (**fixed**, #643); a running harness is reconfigured by
 restarting it. `/reload` (P18-18) reaches `Driver.reload` in 0.18.x as a command, with no new call.
 
+**Lifecycle hooks (amendment, proposed 2026-12-13, pending John; akb #748, #1261).** Seven more
+optional methods, each `async`, none a hook point (core makes no job of them; they never run inside
+a step and never hold up the call that caused them), named in `tau.LIFECYCLE_HOOKS`:
+
+| hook | when | handed |
+|---|---|---|
+| `on_open(tree, cursor)` | a cursor was opened, by anyone (a reopen too) | tree handle, cursor id |
+| `on_reopen(tree, cursor, closed)` | after `cursor`'s `on_open`, once the closed cursor's labels and reference are on it | tree handle, both ids |
+| `on_close(tree, cursor)` | **after** the cursor is closed (in `closed()`); the close's own abort is no `on_abort` | tree handle, cursor id |
+| `on_abort(tree, cursor)` | a client's or a handle's `abort`: at once for a cursor at rest, once at rest for a busy one; a `go_to` is not an abort | tree handle, cursor id |
+| `session_new(tree)` | at `Driver.start`, after every `start`, before the pump; a loaded session too | tree handle |
+| `session_reload(tree)` | after a `Driver.reload` that succeeded, on the new set, dispatching released | tree handle |
+| `session_close(tree)` | at `Driver.stop`, after every task is cancelled, before the `stop`s, reverse load order | tree handle |
+
+- **One place sees every open and close**: where the hub publishes what changed (`Hub.sync`),
+  which every change a client can see passes. A cursor new to it (open, or already closed) is
+  opened; one newly closed is closed. So no open path (a client, a handle, a tool's sub-agent, a
+  command, a reopen) is missed, and none is told twice. Cursors a loaded session already has are
+  not opened: `session_new` covers them.
+- **The handle** is a tree handle bound to the extension, retired when the hook returns (a
+  `Cursor`'s own `move`, `write` and `set_auto` need a hook job out, and none is). It can do what
+  a lifecycle handle does: read, `append`, `open`, `send`, `add_item`, `tell`, `abort`, `rest`,
+  `close_cursor`, `reopen`, labels, `spawn` (a task that outlives the hook).
+- **Order.** Cursor hooks are queued as the driver sees the event and run one at a time on a task
+  of the driver's (not an effect), each extension's in load order. A harness's quiet waits for
+  them (`DriverState.queued`). Those due when the driver stops are dropped.
+- **Failure.** `session_new` runs as a `start` runs (start timeout; a `tell` to everyone stands;
+  `rest` and `close_cursor` refused) and fails the start the same way
+  (`extension 'X' did not start: session_new: …`). Every other hook that raises or outlives the
+  extension's stop timeout is reported as a `stop` is: stderr, and an `error` `Notice`
+  `POINT failed: Type: msg` from the extension; the next runs, and the abort or close it follows
+  has already happened.
+- **First user.** `Jobs.on_abort` ends a job at rest that a client aborts, as `cancel` does
+  (D36 §3): a bot between firings, with its timer.
+
 ### 5. Non-goals
 
 Moved to documented conventions over what protocol 3 already carries (#641 §1, **fixed**):
@@ -604,3 +639,5 @@ keys in the JSON). Schema contract: `models`' `x-result` is an array of `ModelIn
 `ModelCatalog.timeouts`, `Client.models`, `ModelInfo`, `ModelPrice` (§8), `TreeHandle.tell`, `TreeHandle.spawn`, `TreeHandle.reassemble`,
 `TreeHandle.send(images=)`; `Answer.Hooks.halted_by`; *notice* (core's) gains its cursor and
 extension; `PROTOCOL` 3's contents; `CommandTable` (the renamed private class needs none).
+The 2026-12-13 amendment (proposed): *lifecycle hooks* and `LIFECYCLE_HOOKS`, `on_open`,
+`on_reopen`, `on_close`, `on_abort`, `session_new`, `session_reload`, `session_close`.

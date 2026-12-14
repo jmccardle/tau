@@ -620,6 +620,39 @@ async def test_a_script_over_its_seconds_is_stopped(tmp_path: Path) -> None:
 
 
 @scenario
+async def test_a_script_that_spins_on_receive_is_told_how_to_wait(tmp_path: Path) -> None:
+    provider = FakeProvider([script("while True:\n    receive()"), say("done")])
+    config: Config = model_config(FAKE_MODEL, {"code": {"seconds": 0.05}})
+    sleep = FakeTool("sleep", "slept")
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[sleep], extensions=[CodeMode()], config=config
+    )
+    await h.send("go")
+    await h.settle()
+    assert said(h) == (
+        "ERR stopped: the script ran for over 0.05 s, not counting its tool calls; receive() does "
+        "not wait: to wait for messages, call sleep(seconds) between receive() calls, or use "
+        "Bot(on_message=...) in a background script"
+    )
+    await h.close()
+
+
+@scenario
+async def test_a_script_over_its_seconds_with_the_sleep_tool_is_told_of_it(tmp_path: Path) -> None:
+    provider = FakeProvider([script("while True:\n    pass"), say("done")])
+    config: Config = model_config(FAKE_MODEL, {"code": {"seconds": 0.05}})
+    sleep = FakeTool("sleep", "slept")
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[sleep], extensions=[CodeMode()], config=config
+    )
+    await h.send("go")
+    await h.settle()
+    told = "tool calls; to wait, call sleep(seconds): a tool's time is not counted"
+    assert said(h).endswith(told)
+    await h.close()
+
+
+@scenario
 async def test_a_tool_call_longer_than_the_scripts_seconds_is_not_counted(tmp_path: Path) -> None:
     async def hold() -> str:
         """Answer once longer than the script's seconds have passed."""

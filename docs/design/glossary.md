@@ -1678,7 +1678,10 @@ import of `os`, `subprocess`, `pathlib`, `shutil`, `glob` or `io`, or a call of 
 `files are tools: read(path=...), bash(command=...)` (those of the two it has), and a `NameError`
 for a tool's name in another case (`Agent`) names the tool. The call answers what was printed,
 then the last expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
-`seconds` of its own time.
+`seconds` of its own time (`tau._code_run.OutOfTime`, whose error says how a script waits, `_code_names.wait_hint`;
+proposed, pending John): `receive()` does not wait, so a script that calls it is told to call `sleep(seconds)` between
+calls (where it has that tool) or use `Bot(on_message=...)` in a background script, and any other
+is told of `sleep`, whose time, a tool's, is not counted.
 
 ### slot, slots, Result
 `Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script (`tau._code_state.Slots`); `tau._code_state.Result` ·
@@ -1816,7 +1819,8 @@ reads are read from its labels and its reference walk (its configuration branch 
 reads; proposed, D39 §4). The variable's value is
 recorded when it changes as a `code_reads` node written as a value under the cursor's
 reference, which moves to it. **`receive()`** in a script returns and removes
-the messages pending on its cursor, logging each as a `code_received` node.
+the messages pending on its cursor, logging each as a `code_received` node. It returns at once,
+`[]` when none is pending: it never waits.
 
 ### sender (of a message), signed
 `tau._parents.signed`, `unsigned`, `name` · D36 §5, D37 §2 · new
@@ -2549,15 +2553,17 @@ same and returns one **`ExtensionSource`** per source in load order, `tau` and `
 asked, and imported not at all), `kind` (a **`SourceKind`**: `built-in`, `package`, `user`, `project`, `explicit`, or
 `load` for a `load` key no source has), `origin`, `detail` (why not on; for a source that is on, its
 extensions' *warnings*), and for a source that is on the `extensions`, qualified `commands` and
-`tools` it provides. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
+`tools` it provides, and **`summaries`**, each command's summary (the first sentence of its
+description's first paragraph, on one line), in `commands`' order. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
 warning is heard when the source is turned on, not first at the next start.
 
 ### tau ext, -e, --no-extensions
 `tau.cli` · D19 · new
 
 `tau ext list [-e VALUE] [--no-extensions] [--json]` prints a row per `ExtensionSource` (key, state,
-origin) then indented lines: the reason, or `commands: ...; tools: ...` (a command bare where one
-source has it, else `ext:name`); `--json` is one JSON object per source per line (the dataclass's
+origin) then indented lines: the reason, or a line per command (bare where one source has it,
+else `ext:name`) with its summary, then `tools: ...` (`commands: none; tools: ...` for a source
+without commands); `--json` is one JSON object per source per line (the dataclass's
 fields). Exit 1 if any source failed. `tau ext enable KEY` / `tau ext disable KEY` write
 `load.KEY` into the user's file (`UserConfig.save_load`) and say so; a key no source has is a
 `ConfigError` listing the keys and writes nothing; a project layer that sets the key the other way
@@ -3213,6 +3219,70 @@ then `stop`, reverse order), the new set adopted, the new ones started in load o
 both lists is neither stopped nor started. A failed start stops those this reload started and
 leaves the kept extensions alone (`ExtensionLoadError`). Best effort for well-behaved extensions:
 restarting is the safer path.
+
+### lifecycle hooks, LIFECYCLE_HOOKS
+`tau.LIFECYCLE_HOOKS` (`_protocols.py`); `LifecycleHooks` (`_lifecycle_hooks.py`, private);
+`Hub`'s `seen` · D32 §4 (amended 2026-12-13) · new (0.19), **proposed, pending John**
+
+An extension's optional methods, besides `start` and `stop`, that tell it what happened to a cursor
+(`on_open`, `on_reopen`, `on_close`, `on_abort`) or to the session (`session_new`,
+`session_reload`, `session_close`). Each is a coroutine function (else `DefinitionError`). They
+are not hook points: core makes no job of them, they never run inside a step, and they never hold
+up the call that caused them. Each is handed a **tree handle** bound to the extension (no
+`Cursor`: no hook job is out for the cursor, so its own `move`, `write` and `set_auto` would be
+refused), retired when it returns; the cursor is an argument. The cursor hooks are queued as the
+driver sees the event and run one at a time on a task of the driver's, each extension's in load
+order; a harness's quiet waits for them (`DriverState.queued`). A cursor hook,
+`session_reload` or `session_close` that raises or outlives the extension's stop timeout is
+reported as a `stop` is (stderr, and an `error` `Notice` `POINT failed: Type: msg`) and the next
+one runs. Opens and closes are seen at one place: where the hub publishes what changed.
+
+### on_open
+`async on_open(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+A cursor was opened, by anyone (a client, a handle, a tool's sub-agent, a command, a reopen): run
+once the hub has published it. Cursors a loaded session already has are not opened.
+
+### on_reopen
+`async on_reopen(tree, cursor, closed)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` reopens `closed` (a client's or a handle's `reopen`): after its `on_open`, once the closed
+cursor's labels and reference are on it.
+
+### on_close
+`async on_close(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` was closed: run **after** the close (it is in `closed()`, not in `cursors()`), so it
+cannot stop or delay it. The abort a close begins with is not an `on_abort`.
+
+### on_abort
+`async on_abort(tree, cursor)` · D32 §4 · new (0.19), **proposed, pending John**
+
+`cursor` was aborted, by a client's `abort` or a handle's: at once for a cursor that was at rest
+(core does nothing then but turn auto-step off), and for a busy one once it is at rest with no
+effect out. A `go_to` is not an abort, nor is a close's. `Jobs` uses it to end a job at rest
+(D36 §3).
+
+### session_new
+`async session_new(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+Once every `start` has returned, at `Driver.start`, before the pump runs; for a loaded session
+too (it is new to this driver). Run as a `start` is: within the start timeout, a `tell` to
+everyone stands, `rest` and `close_cursor` are refused, and one that fails fails the start
+(`extension 'X' did not start: session_new: Type: msg`), stopping what started.
+
+### session_reload
+`async session_reload(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+After a `Driver.reload` that succeeded: on every extension of the new set (kept and new), once the
+new ones have started and dispatching is released. Not after a reload whose start failed.
+
+### session_close
+`async session_close(tree)` · D32 §4 · new (0.19), **proposed, pending John**
+
+At `Driver.stop`, once every task is cancelled (cursor hooks still due are dropped), in reverse
+load order, before the `stop`s. The driver is stopped: the handle reads and writes the tree, but
+`rest` and `spawn` raise `ConnectionError`.
 
 ### TreeHandle.tell, TreeHandle.spawn, TreeHandle.reassemble, TreeHandle.send(images=)
 Python `TreeHandle` · D32 §2, §4 · new

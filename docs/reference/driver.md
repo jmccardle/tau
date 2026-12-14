@@ -90,8 +90,9 @@ that leave are stopped in reverse load order (their spawned tasks cancelled, the
 a failure is reported, not raised), the new set is adopted (options, tools, tool owners,
 commands; every folded `Config` forgotten), and the new extensions are started in load
 order. An extension object in both lists is neither stopped nor started. Clients are sent
-`Commands` if the forms changed. A `start` that fails stops those this reload started, and
-the driver adopts the extensions both lists share alone; `ExtensionLoadError` names it.
+`Commands` if the forms changed; then each extension's `session_reload` runs. A `start`
+that fails stops those this reload started, and the driver adopts the extensions both
+lists share alone (no `session_reload`); `ExtensionLoadError` names it.
 There is no way back to the old instances: restarting is the safer path. The tree is not
 rewritten: a `Config` node that sets options of an extension no longer here (or no longer
 fitting its type) fails when it is read (`ConfigError`), not now.
@@ -102,10 +103,10 @@ fitting its type) fails when it is read (`ConfigError`), not now.
 async def start(self) -> None
 ```
 
-Run each extension's `start`, in load order, then start the pump. Call inside the
-running loop, once. A `start` that raises or outlives its timeout stops the ones started
-before it (reverse order) and raises `ExtensionLoadError` naming it; the pump never runs,
-and the driver is stopped.
+Run each extension's `start`, then each `session_new`, in load order, then start the
+pump. Call inside the running loop, once. A `start` or `session_new` that raises or
+outlives its timeout stops the extensions started (reverse order) and raises
+`ExtensionLoadError` naming it; the pump never runs, and the driver is stopped.
 
 ### Driver.stop
 
@@ -113,8 +114,9 @@ and the driver is stopped.
 async def stop(self) -> None
 ```
 
-Cancel everything without answering, as a crash would; then stop every started
-extension in reverse load order (its spawned tasks cancelled, then its `stop`; a failure is
+Cancel everything without answering, as a crash would (a lifecycle hook due is dropped);
+then each `session_close` and stop every started extension, each in reverse load order
+(its spawned tasks cancelled, then its `stop`; a failure in either is
 written to stderr and the next one runs). `rest` and every frontend call raise from now
 on; client streams end, later ones at once.
 
@@ -173,8 +175,8 @@ class DriverState
 ```
 
 What a harness reads to tell quiet from busy: the effects running (`units`), whether the
-pump has something to do (`queued`: a report or poke to take, or a busy cursor with no
-effect out; never once the driver has failed or stopped, when the session may be closed),
+pump has something to do (`queued`: a report or poke to take, a busy cursor with no effect
+out, or a lifecycle hook due or running; never once the driver has failed or stopped),
 the questions open, the effects parked in the driver (`parked`: an effect with a question
 open or a handle's `rest` or `close_cursor` out waits for an answer or another cursor, and
 counts once however many it has out), what the driver died of, and whether it was stopped.
