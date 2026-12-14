@@ -39,6 +39,10 @@
 # ffwf-tau-tokens (D26 §7, its own pyproject.toml in tokens/, the same
 # workspace). The dev group is always the root pyproject.toml's.
 #
+# This is the release run: both entries pass their own `-m`, which replaces
+# pyproject.toml's `-m "not release"`, so the tests marked `release` run here
+# on every target (every test under tests/tokens carries `tokenizers`).
+#
 # The tokenizer files (about 170 MB, pinned by sha256 in
 # tests/fixtures/tokens/artifacts.json) are fetched on every target, cached by
 # that file's hash, and required there (TAU_TOKENS_FILES=require): the real-file
@@ -98,7 +102,7 @@ jobs:
             {"dist": "ffwf-tau", "dir": ".", "import": "tau._core", "tests": "tests",
              "pytest": "-m \"not tokenizers\""},
             {"dist": "ffwf-tau-tokens", "dir": "tokens", "import": "tau_tokens._core",
-             "tests": "tests/tokens", "pytest": ""}
+             "tests": "tests/tokens", "pytest": "-m tokenizers"}
           ]'
           targets='[
             {"name": "linux-x86_64", "runner": "ubuntu-24.04", "triple": "x86_64-unknown-linux-musl"},

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from fakes import FAKE_PROVIDER, Fail, FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from pngs import png
@@ -24,10 +25,16 @@ from tau import (
 )
 
 
+@pytest.mark.wire
 @scenario
-async def test_enter_sends_the_draft_and_shows_the_reply(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("hello back")]))
+async def test_enter_sends_the_draft_and_the_transcript_shows_replies_errors_and_other_authors(
+    tmp_path: Path,
+) -> None:
+    script = [say("hello back"), say("ok"), Fail("the server is down"), say("noted")]
+    h = await Harness.create(tmp_path, provider=FakeProvider(script))
+    other = await h.connect("me:other")
     async with running(h, tmp_path) as (app, pilot):
+        # Enter sends the draft and shows the reply
         await type_line(pilot, "hi there")
         await press(pilot, "enter")
         await shows(pilot, app, "hello back")
@@ -36,24 +43,29 @@ async def test_enter_sends_the_draft_and_shows_the_reply(tmp_path: Path) -> None
         assert users[0].by == Author.Frontend("me:tui")
         assert "[User] hi there" in app.screen_text()
         assert "hi there" in app.screen_text().splitlines()[0], "the title is the first message"
-    await h.close()
-
-
-@scenario
-async def test_the_sent_draft_leaves_the_editor_and_ctrl_j_starts_a_line(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("ok")]))
-    async with running(h, tmp_path) as (app, pilot):
+        # the sent draft leaves the editor, and Ctrl+J starts a line
         await type_line(pilot, "one")
         await press(pilot, "ctrl+j")
         await type_line(pilot, "two")
         await press(pilot, "enter")
-        await shows(pilot, app, "ok")
+        await shows(pilot, app, "[Assistant] ok")
         assert app.draft == ""
-        first = next(n for n in h.nodes() if isinstance(n.body, Body.User))
-        assert first.body == Body.User("one\ntwo")
+        second = [n for n in h.nodes() if isinstance(n.body, Body.User)][1]
+        assert second.body == Body.User("one\ntwo")
+        # a failed sample is an error box
+        await type_line(pilot, "hi")
+        await press(pilot, "enter")
+        await shows(pilot, app, "[Error]")
+        assert "the server is down" in app.screen_text()
+        # another client's message appears with its author
+        await other.send(h.cursor, "from afar")
+        await shows(pilot, app, "[me:other] from afar")
+        await shows(pilot, app, "noted")
+    await other.close()
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_the_live_reply_is_drawn_until_its_node_arrives(tmp_path: Path) -> None:
     gate = Gate()
@@ -81,8 +93,9 @@ async def test_the_live_reply_is_drawn_until_its_node_arrives(tmp_path: Path) ->
 
 
 @scenario
-async def test_thinking_and_tool_calls_are_boxes_with_their_outcome(tmp_path: Path) -> None:
-    tool = FakeTool("lookup", "42 results")
+async def test_thinking_and_tool_calls_are_boxes_with_their_outcome_folded_by_ctrl_r_and_ctrl_t(
+    tmp_path: Path,
+) -> None:
     script = [
         Reply(
             [
@@ -93,8 +106,11 @@ async def test_thinking_and_tool_calls_are_boxes_with_their_outcome(tmp_path: Pa
             Stop.Tools,
         ),
         say("found it"),
+        Reply([Part.Call("c2", "bash", '{"command": "echo [draft] [/b]"}')], Stop.Tools),
+        say("ok"),
     ]
-    h = await Harness.create(tmp_path, provider=FakeProvider(script), tools=[tool])
+    tools = [FakeTool("lookup", "42 results"), FakeTool("bash", "done")]
+    h = await Harness.create(tmp_path, provider=FakeProvider(script), tools=tools)
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "search")
         await press(pilot, "enter")
@@ -104,32 +120,26 @@ async def test_thinking_and_tool_calls_are_boxes_with_their_outcome(tmp_path: Pa
         assert "✓ lookup(q=x): 42 results" in text
         assert [t.title for t in app.query(Collapsible).filter(".tool-box")] == ["✓ lookup(q=x)"]
         assert [t.title for t in app.query(Collapsible).filter(".reasoning-region")] == ["Thought"]
-    await h.close()
-
-
-@scenario
-async def test_a_failed_sample_is_an_error_box(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([Fail("the server is down")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "hi")
+        # Ctrl+R and Ctrl+T fold the thinking and the tool boxes
+        thinking = app.query(Collapsible).filter(".reasoning-region")
+        boxes = app.query(Collapsible).filter(".tool-box")
+        assert [b.collapsed for b in thinking] == [True]
+        await press(pilot, "ctrl+r")
+        await until(pilot, lambda: [b.collapsed for b in thinking] == [False])
+        assert [b.collapsed for b in boxes] == [True], "tool boxes are folded on their own key"
+        await press(pilot, "ctrl+t")
+        await until(pilot, lambda: [b.collapsed for b in boxes] == [False])
+        # a tool call's line shows square brackets as typed
+        await type_line(pilot, "run it")
         await press(pilot, "enter")
-        await shows(pilot, app, "[Error]")
-        assert "the server is down" in app.screen_text()
+        await shows(pilot, app, "[Assistant] ok")
+        box = app.query(Collapsible).filter(".tool-box").last()
+        (title,) = box.query("CollapsibleTitle")
+        assert "bash(command=echo [draft] [/b])" in title.label.plain  # type: ignore[attr-defined]
     await h.close()
 
 
-@scenario
-async def test_another_clients_message_appears_with_its_author(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("noted")]))
-    other = await h.connect("me:other")
-    async with running(h, tmp_path) as (app, pilot):
-        await other.send(h.cursor, "from afar")
-        await shows(pilot, app, "[me:other] from afar")
-        await shows(pilot, app, "noted")
-    await other.close()
-    await h.close()
-
-
+@pytest.mark.wire
 @scenario
 async def test_a_branch_by_another_client_reads_the_walk_again(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
@@ -146,44 +156,6 @@ async def test_a_branch_by_another_client_reads_the_walk_again(tmp_path: Path) -
         await shows(pilot, app, "second")
         assert "[me:other] two" in app.screen_text()
     await other.close()
-    await h.close()
-
-
-@scenario
-async def test_ctrl_r_and_ctrl_t_fold_the_thinking_and_the_tool_boxes(tmp_path: Path) -> None:
-    tool = FakeTool("lookup", "found")
-    script = [
-        Reply([Part.Thinking("hm"), Part.Call("c1", "lookup", "{}")], Stop.Tools),
-        say("done"),
-    ]
-    h = await Harness.create(tmp_path, provider=FakeProvider(script), tools=[tool])
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "go")
-        await press(pilot, "enter")
-        await shows(pilot, app, "done")
-        thinking = app.query(Collapsible).filter(".reasoning-region")
-        tools = app.query(Collapsible).filter(".tool-box")
-        assert [b.collapsed for b in thinking] == [True]
-        await press(pilot, "ctrl+r")
-        await until(pilot, lambda: [b.collapsed for b in thinking] == [False])
-        assert [b.collapsed for b in tools] == [True], "tool boxes are folded on their own key"
-        await press(pilot, "ctrl+t")
-        await until(pilot, lambda: [b.collapsed for b in tools] == [False])
-    await h.close()
-
-
-@scenario
-async def test_a_tool_call_line_shows_square_brackets_as_typed(tmp_path: Path) -> None:
-    tool = FakeTool("bash", "done")
-    script = [Reply([Part.Call("c1", "bash", '{"command": "echo [draft] [/b]"}')], Stop.Tools)]
-    h = await Harness.create(tmp_path, provider=FakeProvider([*script, say("ok")]), tools=[tool])
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "run it")
-        await press(pilot, "enter")
-        await shows(pilot, app, "ok")
-        (box,) = app.query(Collapsible).filter(".tool-box")
-        (title,) = box.query("CollapsibleTitle")
-        assert "bash(command=echo [draft] [/b])" in title.label.plain  # type: ignore[attr-defined]
     await h.close()
 
 
@@ -232,6 +204,7 @@ def _shot() -> list[str | Image]:
     return ["the screen", Image(png(12, 8))]
 
 
+@pytest.mark.wire
 @scenario
 async def test_an_image_in_a_result_shows_as_one_line(tmp_path: Path) -> None:
     """D30 section 9: the TUI draws `[image WxH mime]` under the result's text, no pixels."""

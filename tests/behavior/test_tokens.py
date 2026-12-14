@@ -109,70 +109,20 @@ async def test_it_learns_from_proved_spans_then_counts_what_is_not_sent_yet(
 ) -> None:
     """D26 T3. Ten proved spans make the record ready; until then a new message is a ceiling,
     after it a heuristic count near the truth, whose bound narrows as replies gather; a changed
-    `system_fingerprint` starts it over, and the clients are told."""
+    `system_fingerprint` starts it over, and the clients are told. `/tokens` and `/usage` say how
+    the model is counted, learning and then heuristic."""
     home = tmp_path / "home"
     probe = Probe()
+    turns = 20  # ready from reply 11, then heuristic counts until the fingerprint changes
+    changed = turns - 2  # the reply whose server's fingerprint changed
     h = await Harness.create(
         tmp_path,
-        provider=FakeProvider(conversation(32, fingerprint={30: "fp2"})),
-        extensions=[Tokens(home), probe],
+        provider=FakeProvider(conversation(turns, fingerprint={changed: "fp2"})),
+        extensions=[Tokens(home), probe, shipped("usage")],
         catalog=catalog(),
         config=model_config("a"),
     )
     assert not (home / "calibration").exists(), "nothing is written before a reply is observed"
-    await talk(h, 1, 30)
-    assert (home / "calibration" / RECORD).is_file()
-
-    def before(k: int) -> tuple[Count, str | None]:
-        """How message k was counted before its request went out, and why."""
-        counted = probe.counted[k - 1]
-        return counted.nodes[2 * k + 1], counted.why
-
-    for k in (1, 5, 11):  # reply k - 1 proved span k - 2
-        count, why = before(k)
-        assert count == Count(0, Basis.CEILING, len(said(k)) + 16), k
-    _, why = before(5)
-    assert why == (
-        "a: learning from 4 replies (3 of 10 proved spans since it last changed); "
-        f"byte ceilings until then (no tokenizer: {INSTALL})"
-    )
-    bounds: dict[int, float] = {}
-    for k in range(12, 31):
-        count, why = before(k)
-        assert count.basis is Basis.HEURISTIC, k
-        assert abs(count.tokens - tok(said(k))) <= count.bound, (k, count, tok(said(k)))
-        assert count.upper < len(said(k)) // 2, "far under the ceiling of its bytes"
-        assert why == f"no tokenizer for a: heuristic counts; {INSTALL}"
-        assert probe.counted[k - 1].total.basis is Basis.HEURISTIC
-        bounds[k] = count.bound / count.tokens
-    assert bounds[30] < bounds[12], "the bound narrows over 30 replies"
-    assert bounds[30] < 0.1
-
-    # Reply 30 came from a server whose fingerprint changed.
-    assert told(h, "recalibrating") == [
-        "a: the server's system_fingerprint changed (fp1 → fp2); recalibrating"
-    ]
-    await talk(h, 31, 32)
-    for k in (31, 32):
-        count, why = before(k)
-        assert count.basis is Basis.CEILING, "a record that was reset counts nothing"
-        assert why is not None
-        assert "learning" in why
-    assert len(told(h, "recalibrating")) == 1, "told once"
-    assert (await h.view()).hook_error is None
-    await h.close()
-
-
-@scenario
-async def test_tokens_and_usage_say_how_each_model_is_counted(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    h = await Harness.create(
-        tmp_path,
-        provider=FakeProvider(conversation(13)),
-        extensions=[Tokens(home), shipped("usage")],
-        catalog=catalog(),
-        config=model_config("a"),
-    )
     assert await h.run("tokens") == "no model has been counted or observed yet"
     await talk(h, 1, 3)
     assert await h.run("tokens") == (
@@ -189,6 +139,46 @@ async def test_tokens_and_usage_say_how_each_model_is_counted(tmp_path: Path) ->
     assert line is not None
     assert line.startswith("a: heuristic ±"), line
     assert line.endswith(f"% for new nodes, from 13 replies (no tokenizer: {INSTALL})"), line
+    await talk(h, 14, changed)
+    assert (home / "calibration" / RECORD).is_file()
+
+    def before(k: int) -> tuple[Count, str | None]:
+        """How message k was counted before its request went out, and why."""
+        counted = probe.counted[k - 1]
+        return counted.nodes[2 * k + 1], counted.why
+
+    for k in (1, 5, 11):  # reply k - 1 proved span k - 2
+        count, why = before(k)
+        assert count == Count(0, Basis.CEILING, len(said(k)) + 16), k
+    _, why = before(5)
+    assert why == (
+        "a: learning from 4 replies (3 of 10 proved spans since it last changed); "
+        f"byte ceilings until then (no tokenizer: {INSTALL})"
+    )
+    bounds: dict[int, float] = {}
+    for k in range(12, changed + 1):
+        count, why = before(k)
+        assert count.basis is Basis.HEURISTIC, k
+        assert abs(count.tokens - tok(said(k))) <= count.bound, (k, count, tok(said(k)))
+        assert count.upper < len(said(k)) // 2, "far under the ceiling of its bytes"
+        assert why == f"no tokenizer for a: heuristic counts; {INSTALL}"
+        assert probe.counted[k - 1].total.basis is Basis.HEURISTIC
+        bounds[k] = count.bound / count.tokens
+    assert bounds[changed] < bounds[12], f"the bound narrows over {changed} replies"
+    assert bounds[changed] < 0.1
+
+    # Reply `changed` came from a server whose fingerprint changed.
+    assert told(h, "recalibrating") == [
+        "a: the server's system_fingerprint changed (fp1 → fp2); recalibrating"
+    ]
+    await talk(h, changed + 1, turns)
+    for k in (changed + 1, turns):
+        count, why = before(k)
+        assert count.basis is Basis.CEILING, "a record that was reset counts nothing"
+        assert why is not None
+        assert "learning" in why
+    assert len(told(h, "recalibrating")) == 1, "told once"
+    assert (await h.view()).hook_error is None
     await h.close()
 
 
@@ -200,16 +190,16 @@ async def test_without_tokens_nothing_is_written_and_counts_are_ceilings(tmp_pat
     probe = Probe()
     h = await Harness.create(
         tmp_path,
-        provider=FakeProvider(conversation(14)),
+        provider=FakeProvider(conversation(4)),
         extensions=[probe],
         catalog=catalog(),
         config=model_config("a"),
     )
-    await talk(h, 1, 14)
+    await talk(h, 1, 4)
     assert not home.exists()
     assert not list(tmp_path.rglob("calibration"))
-    assert probe.counted[13].nodes[29] == Count(0, Basis.CEILING, len(said(14)) + 16)
-    assert probe.counted[13].why is None
+    assert probe.counted[3].nodes[9] == Count(0, Basis.CEILING, len(said(4)) + 16)
+    assert probe.counted[3].why is None
     await h.close()
 
 
@@ -218,10 +208,10 @@ def result_of(text: str) -> Body:
     return Body.Results([("c", Outcome.Ok(text), Author.Tools())])
 
 
-def trained(home: Path, rate: float, noise: float = 0.0, spans: int = 60) -> CalibrationStore:
+def trained(home: Path, rate: float, noise: float = 0.0, spans: int = 10) -> CalibrationStore:
     """A store under `home` whose record for the model `a` has learned, from `spans` proved
     spans of a reply and a tool result, that a character costs `rate` tokens (give or take
-    `noise`, alternately)."""
+    `noise`, alternately). Ten spans make a record ready."""
     store = CalibrationStore(home / "calibration")
     for i in range(spans):
         reply = Body.Assistant([Part.Text("w" * (40 + 7 * i))], Stop.End)
@@ -264,7 +254,7 @@ async def test_the_hard_limit_reads_the_upper_of_a_heuristic_count(tmp_path: Pat
     """D26 T3: a large tool result counted by the heuristic, where `upper` crosses the hard limit
     and `tokens` does not. The request is not sent; with a little more room it is."""
     home = tmp_path / "home"
-    store = trained(home, rate=0.25, noise=0.1)
+    store = trained(home, rate=0.25, noise=0.1, spans=30)  # 30: near its rate, not just ready
     record = store.read(RECORD)
     assert record is not None
     assert record.ready

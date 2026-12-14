@@ -52,7 +52,10 @@ jobs:
         env:
           TAU_RATCHET_BASE: ${{ github.event.before }}
           TAU_TOKENS_FILES: require
-        run: scripts/check.sh
+        # A pushed version tag runs the tests marked `release` too (the stress and soak
+        # tests, the behavior suite over the HTTP edge and on an eager loop); a branch
+        # push leaves them out, as `scripts/check.sh` does on a laptop.
+        run: scripts/check.sh ${{ startsWith(github.ref, 'refs/tags/v') && '--release' || '' }}
 
   # Reported, never gating: coverage (Rust tests, then Python tests through the
   # instrumented cdylib) and the metrics tables. The numbers land in the job
@@ -112,7 +115,7 @@ jobs:
           /tmp/clean/bin/pip install --upgrade pip
           /tmp/clean/bin/pip install --group "$GITHUB_WORKSPACE/pyproject.toml:dev" dist/ffwf_tau-*.whl
           cd /tmp
-          /tmp/clean/bin/python -m pytest -q -p no:cacheprovider -m "not tokenizers" "$GITHUB_WORKSPACE/tests"
+          /tmp/clean/bin/python -m pytest -q -p no:cacheprovider -m "not tokenizers and not release" "$GITHUB_WORKSPACE/tests"
       - name: tests/ against both wheels
         # Everything, tests/tokens included. The real tokenizer files are not
         # fetched in this job (`gate` requires them), so the tests that read

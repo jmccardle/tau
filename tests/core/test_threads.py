@@ -17,7 +17,8 @@ from tau import Answer, Author, Body, Busy, ItemData, Job, Session, WrongAnswer
 
 FREE_THREADED = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
 THREADS = 16
-CALLS = 20
+CALLS = 5  # each thread's round of calls on its own cursor; any N > 1 interleaves
+HAMMER_CALLS = 100
 
 
 def gil_enabled() -> bool:
@@ -81,9 +82,11 @@ sys.exit(0)  # the command still runs and its output still arrives
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows: the bash tool is not ported (README)")
-def test_exiting_while_bash_streams_progress_ends_cleanly() -> None:
-    """The progress thread must not attach to an interpreter that is finalizing."""
-    for _ in range(5):
+@pytest.mark.parametrize("runs", [1, pytest.param(5, marks=pytest.mark.release)])
+def test_exiting_while_bash_streams_progress_ends_cleanly(runs: int) -> None:
+    """The progress thread must not attach to an interpreter that is finalizing.
+    A race: one run on every build, five before a release."""
+    for _ in range(runs):
         done = subprocess.run(
             [sys.executable, "-I", "-c", EXIT_WHILE_STREAMING],
             capture_output=True,
@@ -141,7 +144,7 @@ def test_threads_drive_one_cursor_without_deadlock_or_corruption(
 
     def hammer(seed: int) -> None:
         rng = random.Random(seed)
-        for n in range(CALLS * 5):
+        for n in range(HAMMER_CALLS):
             try:
                 match rng.randrange(5):
                     case 0:
@@ -198,7 +201,7 @@ spinners = [threading.Thread(target=spin, daemon=True) for _ in range(8)]
 for thread in spinners:
     thread.start()
 with tempfile.TemporaryDirectory() as tmp:
-    for n in range(30):
+    for n in range(ROUNDS):
         trace.start(Path(tmp) / f"{n}.json")
         for _ in range(300):
             session.cursors()  # a file with content takes the writer thread a while
@@ -210,9 +213,11 @@ sys.exit(1 if errors else 0)
 """
 
 
-def test_stopping_traces_while_other_threads_span_does_not_freeze() -> None:
+@pytest.mark.parametrize("rounds", [5, pytest.param(30, marks=pytest.mark.release)])
+def test_stopping_traces_while_other_threads_span_does_not_freeze(rounds: int) -> None:
+    """A race: five trace stops on every build, thirty before a release."""
     done = subprocess.run(
-        [sys.executable, "-I", "-c", TRACE_WHILE_SPANNING],
+        [sys.executable, "-I", "-c", TRACE_WHILE_SPANNING.replace("ROUNDS", str(rounds))],
         capture_output=True,
         text=True,
         check=False,

@@ -210,7 +210,11 @@ def running(argument: str) -> list[int]:
     return [pid for pid, args in commands().items() if args == ["sleep", argument]]
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+# Real signals at real processes: SIGTERM alone is the one every build sends; the rest are
+# `release`.
+@pytest.mark.parametrize(
+    "number", [signal.SIGTERM, pytest.param(signal.SIGHUP, marks=pytest.mark.release)]
+)
 def test_a_program_killed_by_sigterm_or_sighup_leaves_no_command_running(
     tmp_path: Path, number: signal.Signals
 ) -> None:
@@ -233,6 +237,7 @@ def test_a_program_killed_by_sigterm_or_sighup_leaves_no_command_running(
             os.kill(pid, signal.SIGKILL)
 
 
+@pytest.mark.release
 @pytest.mark.parametrize(
     ("first", "second"),
     [

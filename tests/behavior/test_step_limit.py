@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fakes import FAKE_MODEL, FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 
@@ -46,6 +47,17 @@ async def test_a_limit_below_one_fails_the_step_and_names_the_option(tmp_path: P
 
 
 @scenario
+async def test_the_options_say_the_default_limit_is_fifty(tmp_path: Path) -> None:
+    """The default as a client reads it; the limit-2 tests below hold that the option is the
+    limit, and the `release` test after this one runs the fifty steps."""
+    h = await Harness.create(tmp_path, provider=replies(0), extensions=[StepLimit()])
+    options = await h.client.options(h.cursor, "step_limit")
+    assert options.schema["properties"]["limit"]["default"] == 50  # type: ignore[index]
+    await h.close()
+
+
+@pytest.mark.release
+@scenario
 async def test_the_default_limit_is_fifty(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=replies(60), extensions=[KeepGoing(), StepLimit()])
     await h.send("go")
@@ -54,7 +66,9 @@ async def test_the_default_limit_is_fifty(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_it_stops_a_continue_loop_after_n_steps(tmp_path: Path) -> None:
+async def test_it_stops_a_continue_loop_after_n_steps_and_an_input_or_set_auto_counts_anew(
+    tmp_path: Path,
+) -> None:
     h = await Harness.create(
         tmp_path, provider=replies(10), extensions=[KeepGoing(), StepLimit()], config=limit(2)
     )
@@ -63,6 +77,14 @@ async def test_it_stops_a_continue_loop_after_n_steps(tmp_path: Path) -> None:
     assert len(h.provider.requests) == 2
     assert not h.session.cursor(h.cursor).auto
     assert not h.session.cursor(h.cursor).busy
+    await h.send("again")
+    await h.settle()
+    assert len(h.provider.requests) == 4, "the send gave another two steps"
+    assert not h.session.cursor(h.cursor).auto
+    await h.set_auto(True)
+    await h.settle()
+    assert len(h.provider.requests) == 6, "resuming with set_auto gave another two steps"
+    assert not h.session.cursor(h.cursor).auto
 
 
 @scenario
@@ -81,34 +103,6 @@ async def test_it_stops_a_model_that_calls_tools_every_step(tmp_path: Path) -> N
     assert len(h.provider.requests) == 3
     assert not h.session.cursor(h.cursor).auto
     assert not h.session.cursor(h.cursor).busy
-
-
-@scenario
-async def test_a_new_input_starts_the_count_over(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path, provider=replies(10), extensions=[KeepGoing(), StepLimit()], config=limit(2)
-    )
-    await h.send("go")
-    await h.settle()
-    assert len(h.provider.requests) == 2
-    await h.send("again")
-    await h.settle()
-    assert len(h.provider.requests) == 4, "the send gave another two steps"
-    assert not h.session.cursor(h.cursor).auto
-
-
-@scenario
-async def test_resuming_with_set_auto_gets_a_fresh_count(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path, provider=replies(10), extensions=[KeepGoing(), StepLimit()], config=limit(2)
-    )
-    await h.send("go")
-    await h.settle()
-    assert len(h.provider.requests) == 2
-    await h.set_auto(True)
-    await h.settle()
-    assert len(h.provider.requests) == 4
-    assert not h.session.cursor(h.cursor).auto
 
 
 @scenario
@@ -166,8 +160,8 @@ class Asking:
 async def test_a_commands_step_is_not_counted_and_the_model_gets_the_whole_limit(
     tmp_path: Path,
 ) -> None:
-    """A command's step is attended (D16 section 2): after a command that turns auto-step on,
-    exactly `limit` model steps run."""
+    """A command's step is attended (D16 section 2): commands run between steps spend none of
+    the limit, and after a command that turns auto-step on, exactly `limit` model steps run."""
     asking = Asking()
     h = await Harness.create(
         tmp_path,
@@ -175,26 +169,13 @@ async def test_a_commands_step_is_not_counted_and_the_model_gets_the_whole_limit
         extensions=[KeepGoing(), StepLimit(), asking],
         config=limit(3),
     )
-    assert await h.run("ask", {"text": "go"}) == "asked"
-    await h.settle()
-    assert len(h.provider.requests) == 3, "the command's step took none of the three"
-    assert asking.seen == [True, False, False, False], "one command's step, then three"
-    assert not h.session.cursor(h.cursor).command, "false at rest"
-    assert not h.session.cursor(h.cursor).auto
-
-
-@scenario
-async def test_a_command_run_between_steps_does_not_spend_the_budget(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path,
-        provider=replies(10),
-        extensions=[KeepGoing(), StepLimit(), Asking()],
-        config=limit(2),
-    )
     for _ in range(3):  # three commands' steps, none counted, none sampling
         await h.run("look")
         await h.settle()
     assert h.provider.requests == []
-    await h.run("ask", {"text": "go"})
+    assert await h.run("ask", {"text": "go"}) == "asked"
     await h.settle()
-    assert len(h.provider.requests) == 2
+    assert len(h.provider.requests) == 3, "neither the looks nor the command's step took one"
+    assert asking.seen == [True] * 4 + [False] * 3, "four commands' steps, then three"
+    assert not h.session.cursor(h.cursor).command, "false at rest"
+    assert not h.session.cursor(h.cursor).auto
