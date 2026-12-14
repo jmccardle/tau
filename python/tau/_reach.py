@@ -1,4 +1,4 @@
-"""A reply's **offer**, kept in the tree: `meta.offered` (D40, the 0.19 slice, proposed).
+"""A reply's **offer**, kept in the tree: `meta.offered` (D35 section 1, proposed).
 
 The driver writes, in the `meta` of each reply a sample made whose offer a `pre_sample` hook chose
 (`Subject.tools`), the names of the tools that sample was offered, in the driver's order. A sample

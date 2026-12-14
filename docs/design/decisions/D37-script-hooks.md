@@ -38,10 +38,12 @@ so the next script that defines it again installs nothing). `unhook(f)` removes 
   group with no name left is dropped.
 - The record is a `Custom` node of kind `code_hooks`, written as a value (D39 §1) under the
   cursor's reference, which moves to it: a JSON list of groups, each `{"hooks": [names],
-  "state": id, "reach": [tool names]}`. **`reach`** (amended 2026-12-13 with D40's 0.19 slice;
-  *Proposed, pending John*) is what the group's hooks may call: the tools the `code` call that
-  installed it could call (the offer of the sample that made a model's call; a job's reach for
-  its script), captured at the install. Installing a name again moves it to the new group, and
+  "state": id, "reach": [tool names]}`. **`reach`** (amended 2026-12-13;
+  *Proposed, pending John*; D35 §1) is what the group's hooks may call: the tools the `code` call
+  that installed it could call (the offer of the sample that made a model's call; a job's reach
+  for its script), captured at the install. It is written only when that offer was narrowed (a
+  `pre_sample` hook chose it); a group installed where nothing narrowed the offer has no `reach`,
+  and reaches every tool, one registered after the install too. Installing a name again moves it to the new group, and
   so to that group's reach: reinstalling captures the offer of now. A group written before has
   no `reach`, and reaches every tool, as it did. Groups run in the order they were installed, and a group's hooks in the order
   its call installed them; a name installed again goes last, with its new group. A cursor with
@@ -80,8 +82,8 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 - In a firing, `unhook(f)` removes `f` from its group (a bot that removes its last hook is over,
   section 3), and `pre_sample(g)` installs `g` in the group of the hook that called it, sharing
   its state; `g` runs from the next firing. `g` is a function that state defines.
-- The function runs as a tool call, so it has the tools its group reaches (amended 2026-12-13
-  with D40's 0.19 slice; *Proposed, pending John*: it had every tool), each through its guards,
+- The function runs as a tool call, so it has the tools its group reaches (amended 2026-12-13;
+  *Proposed, pending John*: it had every tool), each through its guards,
   and is logged and abortable as any script is. A tool outside the reach is not a function in
   it (a `NameError` that says `tool not offered: X`), and a tool it calls that takes a
   `ToolCaller` reaches no more (`tool not offered: X`). A hook a firing installs joins the

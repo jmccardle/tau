@@ -767,7 +767,7 @@ empty reply`.
 
 An agent has every tool except `agent`, or exactly the `tools` you list (a call to any other tool
 fails with `tool not offered`), so they do not nest, and the step limit bounds each one. A hook
-an agent installs or a job it starts reaches no more than the agent (proposed, D40), so they do
+an agent installs or a job it starts reaches no more than the agent (proposed), so they do
 not nest through those either.
 Its replies are counted by `/usage`, and Esc on the main cursor aborts the agents it started.
 Permission rules apply to an agent's calls as to any other. If an agent fails, the call fails with
@@ -1538,9 +1538,10 @@ Four more tools come with it:
 a [permissions](#ask-before-a-tool-runs) rule that refuses it refuses it there, and one that asks
 is asked on the calling cursor first and then on the job's.
 
-**A job reaches what its starter was offered** (proposed, D40, pending review). A background
-script can call only the tools the model that started it was offered then, kept with the job, so
-a restart that steps it again changes nothing. A tool outside them is not a function in the
+**A job reaches what its starter was offered** (proposed, pending review). When something
+narrowed what the model that started it was offered (plan mode, an agent's `tools`), a background
+script can call only the tools offered then, kept with the job, so a restart that steps it again
+changes nothing. When nothing did, it can call every tool, one that connects later too. A tool outside them is not a function in the
 script (a `NameError` that says `tool not offered: bash`). A job a hook or another job starts
 reaches what that script reaches. So a model offered only `code` and `read` starts a script
 that can read and nothing more. Jobs from sessions written before this reach every tool, as
@@ -1589,9 +1590,10 @@ pre_sample(greet)                # unhook(greet) removes it
 
 `messages` is what arrived, each a dict as `walk()` gives it; one another cursor sent has
 `sender` (`job:2:1`, `agent:0:1`). The function runs as a `code` call, and the guards judge its
-calls. It has the tools the model that installed it was offered when it did (proposed, D40,
-pending review), whatever that cursor is offered later: install it again to give it what is
-offered now. One it installs from inside a firing has the same. Hooks from sessions written
+calls. When something narrowed what the model that installed it was offered (plan mode, an
+agent's `tools`), it has the tools offered then (proposed, pending review), whatever that cursor
+is offered later: install it again to give it what is offered now. When nothing did, it has
+every tool, one that connects later too. One it installs from inside a firing has the same. Hooks from sessions written
 before this have every tool, as they did. What it returns is the reply. Returning nothing lets the model
 answer, on a cursor that has one. `@pre_sample` on the `def` does the same.
 

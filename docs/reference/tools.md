@@ -445,12 +445,13 @@ class ToolCaller
 
 Calls the tools the running tool's step was offered, each through its tool hooks.
 
-`tools` are the ones it can call: those offered to the sample that made the running call (all
-the driver has, when that is not known), the running tool among them: whether it may run
-within itself is its own to say (`code` does only in the background). A call of any other
-name answers as the driver answers the model: `Err("tool not offered: X")` or
-`Err("unknown tool: X")`. `call(tool, args_raw, reach)` runs one, `reach` being the names
-of `tools`. The caller dies with its call: afterwards a call raises `NotInHook`.
+`tools` are the ones it can call now: those offered to the sample that made the running call
+(all the driver has, when that offer was not narrowed), the running tool among them: whether
+it may run within itself is its own to say (`code` does only in the background). A call of
+any other name answers as the driver answers the model: `Err("tool not offered: X")` or
+`Err("unknown tool: X")`. `reach` is what it may call: the names it was narrowed to, or `None`
+(every tool). `call(tool, args_raw, reach)` runs one. The caller dies with its call:
+afterwards a call raises `NotInHook`.
 
 ### ToolCaller.__init__
 
@@ -458,7 +459,8 @@ of `tools`. The caller dies with its call: afterwards a call raises `NotInHook`.
 def __init__(
     self,
     tools: Sequence[Tool],
-    call: Callable[[str, str, tuple[str, ...]], Awaitable[Outcome]],
+    call: Callable[[str, str, tuple[str, ...] | None], Awaitable[Outcome]],
+    reach: Collection[str] | None = None,
 ) -> None
 ```
 
@@ -469,6 +471,15 @@ property tools: tuple[Tool, ...]
 ```
 
 The tools it can call, in the driver's order.
+
+### ToolCaller.reach
+
+```python
+property reach: tuple[str, ...] | None
+```
+
+The names of the tools it may call, or `None` when its offer was not narrowed: every
+tool, one registered after it was made too.
 
 ### ToolCaller.__call__
 

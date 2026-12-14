@@ -648,7 +648,7 @@ class CallRun:
         def shown(progress: ToolProgress) -> None:
             self._on_progress(ToolProgress(progress.node, self.id, progress.text))
 
-        async def call(tool: str, args_raw: str, reach: tuple[str, ...]) -> Outcome:
+        async def call(tool: str, args_raw: str, reach: tuple[str, ...] | None) -> Outcome:
             if self._aborted:
                 return Outcome.Interrupted()
             self._made += 1
@@ -671,7 +671,7 @@ class CallRun:
             finally:
                 self._within.discard(run)
 
-        return ToolCaller(tuple(self._tools[n] for n in names), call)
+        return ToolCaller(tuple(self._tools[n] for n in names), call, self._offered)
 
     async def _run(self, args_raw: str) -> Outcome:
         tool = self._tools.get(self._tool)

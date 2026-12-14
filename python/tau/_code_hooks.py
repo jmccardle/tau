@@ -15,10 +15,11 @@ When a sample is due on a cursor with hooks and its walk ends in new input, `Cod
 with a `code` call of `f(messages)` for each hook (`hook_source`), so no model is asked and the
 functions run as a tool call, guarded and logged as any script is. Each group runs in a namespace
 of its own, restored from its state, whatever the line where the cursor stands defines, and
-reaches only its **reach** (D40, proposed): the tools the `code` call that installed it could
-call, captured then (a call of another answers `tool not offered: X`). A hook installed in a
-firing joins the firing's group, so it reaches no more. A group written before reach was
-recorded has none, and reaches every tool, as it did.
+reaches only its **reach** (D37 §2, proposed): when the offer of the `code` call that installed
+it was narrowed, the tools that call could call, captured then (a call of another answers `tool
+not offered: X`); else every tool, one registered later too (the group records no `reach`). A
+hook installed in a firing joins the firing's group, so it reaches no more. A group written
+before reach was recorded has none, and reaches every tool, as it did.
 
 A cursor with no configuration branch (no reference, or one whose walk has no unset `Config` but
 the session's root) has its first value hung under an unset `Config` where it was made

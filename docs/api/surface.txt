@@ -518,8 +518,10 @@ class ToolCaller
     def __init__(
         self,
         tools: Sequence[Tool],
-        call: Callable[[str, str, tuple[str, ...]], Awaitable[Outcome]],
+        call: Callable[[str, str, tuple[str, ...] | None], Awaitable[Outcome]],
+        reach: Collection[str] | None = None,
     ) -> None
+    property reach: tuple[str, ...] | None
     def retire(self) -> None
     property tools: tuple[Tool, ...]
     def within(self, names: Collection[str]) -> 'ToolCaller'

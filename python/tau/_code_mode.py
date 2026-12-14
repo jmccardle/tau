@@ -139,7 +139,7 @@ class _Session:
         values = values_of(node, node.cursor_id)
         self.installed = groups_on(values)
         self.groups = [_Held(list(g.hooks), g.state, g, g.reach) for g in self.installed]
-        self.target = _Held([], -1, None, tuple(t.name for t in call.tools))  # what installs reach
+        self.target = _Held([], -1, None, call.reach)  # what it installs reaches what it does
         self._reads = reads(values)
         self._early: list[dict[str, object]] = []
         self.shadowed: dict[str, str] = {}
@@ -154,7 +154,8 @@ class _Session:
         self.target = target
 
     def reaching(self, held: "_Held") -> None:
-        """What runs next is the group `held`'s: it calls only what that reaches (D40, proposed)."""
+        """What runs next is the group `held`'s: it calls only what that reaches (D37 §2,
+        proposed)."""
         self._call = self._given if held.reach is None else self._given.within(held.reach)
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:

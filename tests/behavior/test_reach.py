@@ -1,4 +1,4 @@
-"""A script no sample made reaches only what its maker was offered (D40, the 0.19 slice, proposed).
+"""A script no sample made reaches only what its maker was offered (proposed: D35 §1, D36 §3, D37).
 
 A model's `code` call reaches what its sample was offered (D35 section 1). A hook a script installs
 (D37) and a job it starts (D36) reach the offer of the cursor that installed or started them, as it
@@ -16,7 +16,19 @@ from harness import Harness, say, scenario
 from test_jobs_edges import asks, call, let_go, outcomes, script
 from test_pre_sample_tools import Offers
 
-from tau import Agents, Author, Body, CodeMode, Jobs, Node, Outcome, Part, Stop, ToolCaller
+from tau import (
+    Agents,
+    Author,
+    Body,
+    CodeMode,
+    Jobs,
+    Node,
+    Outcome,
+    Part,
+    Stop,
+    ToolCaller,
+    TreeHandle,
+)
 
 
 def reply_of(h: Harness, cursor: int) -> tuple[str, str]:
@@ -411,4 +423,124 @@ async def test_a_batch_whose_reply_records_no_offer_is_not_checked(tmp_path: Pat
     await h.step()
     await h.settle()
     assert len(bash.calls) == 1, "a reply written before the record is checked as it was: not"
+    await h.close()
+
+
+# 8. an offer nothing narrowed is every tool, one registered later too
+
+
+class Connects:
+    """An extension whose tool arrives after the session started, as an MCP server's does."""
+
+    name = "connects"
+
+    def __init__(self) -> None:
+        self.tools: tuple[FakeTool, ...] = ()
+        self.tree: TreeHandle | None = None
+
+    async def start(self, tree: TreeHandle) -> None:
+        self.tree = tree
+
+    def connect(self, tool: FakeTool) -> None:
+        assert self.tree is not None
+        self.tools = (tool,)
+        self.tree.reassemble()
+
+
+CALLS_LATE = """
+def calls_late(messages):
+    return late()
+
+pre_sample(calls_late)
+"""
+
+
+async def late_hook(tmp_path: Path, *narrowed: Offers) -> tuple[Harness, FakeTool]:
+    """A session whose `code` call installs `calls_late` before `late` is registered, then
+    registers it."""
+    late, connects = FakeTool("late", "late ran"), Connects()
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([script(CALLS_LATE), say("installed"), say("the model")]),
+        extensions=[*narrowed, connects, CodeMode()],
+    )
+    await h.send("install")
+    await h.settle()
+    connects.connect(late)
+    await h.settle()
+    return h, late
+
+
+@scenario
+async def test_a_hook_installed_under_every_tool_reaches_a_tool_registered_later(
+    tmp_path: Path,
+) -> None:
+    h, late = await late_hook(tmp_path)
+    reference = h.session.cursor(h.cursor).reference
+    assert reference is not None
+    hooks = h.session.tree.node(reference).body
+    assert isinstance(hooks, Body.Custom)
+    assert "reach" not in json.loads(hooks.data)[0], "every tool: no list of names"
+    assert await told(h, "go", h.cursor) == ("hook", "late ran")
+    assert len(late.calls) == 1
+    await h.close()
+
+
+@scenario
+async def test_a_hook_installed_under_a_narrowed_offer_does_not_reach_a_tool_registered_later(
+    tmp_path: Path,
+) -> None:
+    h, late = await late_hook(tmp_path, Offers(["code"]))
+    assert await told(h, "go", h.cursor) == ("model", "the model")
+    assert "tool not offered: late" in firing_error(h, h.cursor)
+    assert late.calls == []
+    await h.close()
+
+
+async def late_bot(tmp_path: Path, *narrowed: Offers) -> tuple[Harness, FakeTool, int]:
+    """A session whose background `code` call starts a bot whose hook calls `late` before `late`
+    is registered, then registers it; and the bot's cursor."""
+    late, connects = FakeTool("late", "late ran"), Connects()
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider(
+            [script(CALLS_LATE, background=True), say("bot started"), say("heard")]
+        ),
+        extensions=[*narrowed, connects, CodeMode(), Jobs()],
+    )
+    await h.send("go")
+    await h.settle()
+    [job] = [n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "job"]
+    assert isinstance(job.body, Body.Custom)
+    reach = json.loads(job.body.data).get("reach")
+    assert (reach is None) == (not narrowed), reach
+    connects.connect(late)
+    await h.settle()
+    [bot] = [
+        c
+        for c in h.session.cursors()
+        if any(x.startswith("job:") for x in h.session.cursor(c).labels)
+    ]
+    return h, late, bot
+
+
+@scenario
+async def test_a_bot_started_under_every_tool_reaches_a_tool_registered_later(
+    tmp_path: Path,
+) -> None:
+    h, late, bot = await late_bot(tmp_path)
+    assert await told(h, "ping", bot) == ("hook", "late ran")
+    assert len(late.calls) == 1
+    await h.close()
+
+
+@scenario
+async def test_a_bot_started_under_a_narrowed_offer_does_not_reach_a_tool_registered_later(
+    tmp_path: Path,
+) -> None:
+    h, late, bot = await late_bot(tmp_path, Offers(["code"]))
+    by, text = await told(h, "ping", bot)
+    assert by == "hook"
+    assert text.startswith("error: NameError: name 'late' is not defined; tool not offered: late")
+    assert late.calls == []
     await h.close()

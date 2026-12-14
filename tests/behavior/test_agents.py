@@ -29,7 +29,8 @@ from tau import (
 )
 
 OFFERED_NONE = '{"offered": []}'
-"""The `meta` of an agent's reply where it is offered no tool (D40: a chosen offer is recorded)."""
+"""The `meta` of an agent's reply where it is offered no tool (D35 §1: a chosen offer is
+recorded)."""
 
 
 def agent(id: str, task: str, to: str | None = None) -> Part.Call:
