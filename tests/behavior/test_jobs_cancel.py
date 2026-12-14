@@ -184,3 +184,75 @@ async def test_a_cancelled_job_leaves_the_jobs_it_started_running(tmp_path: Path
     assert second == Outcome.Ok("job:0:2 cancelled")
     assert h.session.cursors() == [h.cursor]
     await h.close()
+
+
+# a message a job sent before it was cancelled
+
+
+SENDS_THEN_WAITS = """
+first()
+send("sent before the cancel")
+second()
+send("never sent")
+"""
+
+
+@scenario
+async def test_a_message_sent_before_a_cancel_is_delivered_and_starts_nothing_of_the_job(
+    tmp_path: Path,
+) -> None:
+    """A job's `send` puts the message on the other cursor's scratchpad at once; `cancel` does not
+    take it back, so it is read after the cancel (best effort, as `cancel` says). Reading it, and
+    answering it, runs nothing of the job's: its cursor stays closed, its script is not run again,
+    nothing more of it is written after its `job_done`, and a restart does not open it either."""
+    first, second = FakeTool("first", "1", gate=Gate()), FakeTool("second", "2", gate=Gate())
+    hold = FakeTool("hold", "held", gate=Gate())
+    provider = FakeProvider(
+        [
+            script(SENDS_THEN_WAITS, background=True),
+            asks(call("hold", "c2")),  # cursor 0 is busy when the message comes
+            asks(call("cancel", "c3", job="job:0:1")),  # the other cursor cancels the job
+            say("cancelled"),
+            asks(call("send", "c4", text="are you there?", to=1)),  # cursor 0 answers the job
+            say("read it"),
+        ]
+    )
+    h = await Harness.create(
+        tmp_path, provider=provider, tools=[first, second, hold], extensions=[CodeMode(), Jobs()]
+    )
+    await h.send("go")
+    await h.settle()
+    job = h.session.label("job:0:1")
+    assert job == 1
+    assert first.gate is not None
+    first.gate.release()
+    await h.until(lambda: len(second.calls) == 1)
+    assert [i.data.text for i in h.session.cursor(h.cursor).items] == [  # pyright: ignore[reportAttributeAccessIssue]
+        "[job:0:1] sent before the cancel"
+    ], "queued on cursor 0, which is running hold"
+    other = await h.client.open(h.session.tree.walk(h.session.cursor(h.cursor).at)[2].id)
+    await h.send("cancel the job", cursor=other)
+    await h.settle()
+    assert job not in h.session.cursors()
+    [done] = custom(h, "job_done")
+    [job_node] = custom(h, "job")
+    written = {n.id for n in under(h, job_node.id)}
+    assert hold.gate is not None
+    hold.gate.release()  # cursor 0 goes on, and reads the message
+    assert second.gate is not None
+    second.gate.release()
+    await h.settle()
+    assert "[job:0:1] sent before the cancel" in users(h), "delivered after the cancel"
+    assert outcomes(h.bodies())[-1] == Outcome.Err(
+        f"cursor 1 is not open (open: {', '.join(str(c) for c in h.session.cursors() if c)})"
+    ), "the reply to the job finds it closed"
+    assert job not in h.session.cursors()
+    assert (len(first.calls), len(second.calls)) == (1, 1), "the script did not run again"
+    assert custom(h, "job_done") == [done]
+    assert {n.id for n in under(h, job_node.id)} == written, "nothing of the job is written after"
+    assert not any("never sent" in u for u in users(h))
+    await h.crash()
+    await h.settle()
+    assert job not in h.session.cursors(), "a restart does not open it"
+    assert len(provider.requests) == 6
+    await h.close()
