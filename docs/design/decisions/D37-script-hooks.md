@@ -38,7 +38,12 @@ so the next script that defines it again installs nothing). `unhook(f)` removes 
   group with no name left is dropped.
 - The record is a `Custom` node of kind `code_hooks`, written as a value (D39 §1) under the
   cursor's reference, which moves to it: a JSON list of groups, each `{"hooks": [names],
-  "state": id}`. Groups run in the order they were installed, and a group's hooks in the order
+  "state": id, "reach": [tool names]}`. **`reach`** (amended 2026-12-13 with D40's 0.19 slice;
+  *Proposed, pending John*) is what the group's hooks may call: the tools the `code` call that
+  installed it could call (the offer of the sample that made a model's call; a job's reach for
+  its script), captured at the install. Installing a name again moves it to the new group, and
+  so to that group's reach: reinstalling captures the offer of now. A group written before has
+  no `reach`, and reaches every tool, as it did. Groups run in the order they were installed, and a group's hooks in the order
   its call installed them; a name installed again goes last, with its new group. A cursor with
   no configuration branch (D39 §1: no reference, or one on a plain line) first gets an unset
   `Config` under the node it was opened at, and the record under that: the branch names no
@@ -75,8 +80,13 @@ When a sample is due on a cursor with hooks and its walk ends in input no reply 
 - In a firing, `unhook(f)` removes `f` from its group (a bot that removes its last hook is over,
   section 3), and `pre_sample(g)` installs `g` in the group of the hook that called it, sharing
   its state; `g` runs from the next firing. `g` is a function that state defines.
-- The function runs as a tool call, so it has every tool, each through its guards, and is logged
-  and abortable as any script is. A real hook has no running call and so no tools (D35, "not
+- The function runs as a tool call, so it has the tools its group reaches (amended 2026-12-13
+  with D40's 0.19 slice; *Proposed, pending John*: it had every tool), each through its guards,
+  and is logged and abortable as any script is. A tool outside the reach is not a function in
+  it (a `NameError` that says `tool not offered: X`), and a tool it calls that takes a
+  `ToolCaller` reaches no more (`tool not offered: X`). A hook a firing installs joins the
+  firing's group, so it reaches no more than the hook that installed it, never wider; a job a
+  firing starts reaches the group's reach (D36 §3). A real hook has no running call and so no tools (D35, "not
   decided"): this is why a script's hook is not one.
 - `messages` is the new input, each as `walk()` gives a node, and is in every script's
   namespace. A message another cursor sent has `sender` (`job:2:1`, `agent:0:1`, `cursor 3`),

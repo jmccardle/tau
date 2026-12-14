@@ -124,7 +124,20 @@ when the provider had nothing to report, or the reply was interrupted. The
 driver refuses a `Finish` whose `meta` is not a JSON object. D26 T2 adds `sent` (the stamp of
 the request, see *Rendered*), `timings` and `server` (llama.cpp, see *drift marker*), and what a
 bill says besides counts (Anthropic's `service_tier`, `speed`, `inference_geo` and
-`server_tool_use`; OpenAI's `prediction`).
+`server_tool_use`; OpenAI's `prediction`). D40's 0.19 slice (proposed, pending John) adds
+**`offered`**, written by τ rather than the provider: see *meta.offered*.
+
+### meta.offered
+`tau._reach` (`OFFERED`, `offered_in`, `with_offered`) · D40 0.19 slice, D35 §1 (proposed, pending
+John) · new
+
+The names of the tools a reply was offered, in the driver's order, in its `meta`: the driver
+writes them in each reply a sample made whose offer a `pre_sample` hook chose (a sample offered
+every tool records none, which reads the same and leaves most replies as they were), and `Jobs` in the reply it drafts for a job's call (the job's *reach*).
+A batch is checked against what its reply records (*tool not offered*), whether the driver that
+sampled it is still running or not, and its tools' `ToolCaller`s reach no more. A reply with no
+`offered` (one written before the key existed, or one a hook drafted without it, such as a
+firing) is not checked: every tool, as before.
 
 ### call
 *spike* `Part::Call` · retires toolCall block, `BlockedCall`
@@ -1635,9 +1648,11 @@ variable `parent` (`None` where no label names one). It may be closed. Not a nod
 D36 §3, D39 §4 (proposed) · new
 
 A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked),
-`label` and `state` (the id of the `code_state` node the job's line's scripts start from, fixed
+`label`, `state` (the id of the `code_state` node the job's line's scripts start from, fixed
 when the call took its turn to start; `null`, or absent in a node written before, for none: they
-start empty; D35 §4, proposed); it hangs under the parent of the reply that made the call, beside
+start empty; D35 §4, proposed) and `reach` (the job's *reach*, the `CallDraft.reach` of the call
+that started it; absent in a node written before, or when that was not known: every tool; D40,
+proposed); it hangs under the parent of the reply that made the call, beside
 that reply (D36 §3, proposed), `derived_from` the batch that asked. It records the job, an event
 on the job's reference walk: the job's cursor is opened on it and refers to an unset `Config`
 hung under it, off the job's line, where its configuration branch starts (proposed, D39 §1 and
@@ -1652,13 +1667,15 @@ walk has one after its `job` node has made its call, wherever its cursor stands.
 cancelled it: a job is over when its `job` node has one.
 
 ### ToolCaller, a call within
-`tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`; `tau._tool_caller`), injected by annotation
-(`INJECT_CALLER`) · D35 §1 · new
+`tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`, `within(names)`; `tau._tool_caller`),
+injected by annotation (`INJECT_CALLER`) · D35 §1 · new
 
 What a tool made from a function calls the step's other tools with. A **call within** runs as a
 call of the batch does (the "not offered" check, `pre_tool`, the tool, `pre_result`, the image
 rule) and answers the calling tool; nothing is written for it. `tools` are what it can call: the
-tools the running call's sample was offered, the running tool among them. Its call id is the running
+tools the running call's sample was offered, the running tool among them: its *reach*.
+`within(names)` is a caller of fewer, dying with it, whose calls of the others answer `tool not
+offered: X` (D40, proposed: how a firing reaches only its group's reach). Its call id is the running
 call's, `/`, and a count from 1. Aborted with the running call; its progress is shown as the
 running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
 
@@ -1761,12 +1778,16 @@ left when it ended, which they share (proposed, D39 §4). A call that fails inst
 nothing. Installing a name again moves it to the new group; `unhook(f)` removes the name
 wherever it is; a group with no name left is dropped. A `code_hooks` node, written as a value
 under the cursor's reference, which moves to it, holds every group: a JSON list of
-`{"hooks": [names], "state": id}`. A cursor's hooks are those of the last one on its
+`{"hooks": [names], "state": id, "reach": [tool names]}`; `reach`, the group's *reach* (D40,
+proposed), is what the installing `code` call could call, and absent in a group written before:
+every tool. A cursor's hooks are those of the last one on its
 configuration branch, so they go where the cursor goes and only cursors that share that branch
 have them. A **firing** is the `code`
 call `CodeMode.pre_sample` drafts (call id `hook<N>`): it runs each group's hooks, in order, in a
 namespace of its own restored from the group's state, whatever the line where the cursor stands
-defines, and answers what they printed and what the last one returned. A group whose saved state
+defines, calling only that group's reach (a tool outside it is no function there, and a tool it
+calls reaches no more), and answers what they printed and what the last one returned. A hook a
+firing installs joins the firing's group and its reach. A group whose saved state
 changed gets a new `code_state` node, then a `code_hooks` node naming it, both values under the
 reference, which moves there; a firing that changes nothing writes nothing, and a firing writes
 no state on the line. `messages` is the input no reply has answered, as `walk()` gives nodes. Not
@@ -2477,8 +2498,25 @@ put back.
 `Err("tool not offered: X")` · D24 section 8, driver · new (8E-4)
 
 A call to a registered tool that the sample which made it was not offered (`subject.tools` after
-`pre_sample`) is not run: its outcome is this error, written before any `pre_tool` hook. A reply the
-driver did not sample (loaded with a batch pending, or gone back to) is not checked.
+`pre_sample`) is not run: its outcome is this error, written before any `pre_tool` hook. The offer
+is read from the reply (*meta.offered*, D40, proposed), so a batch loaded pending, or gone back
+to, is checked as it would have been; a reply that records none (written before, or drafted by a
+hook) is not checked. A call within a tool, a firing's or a job's, gets the same error for a tool
+outside its *reach*.
+
+### reach
+`CallDraft.reach`, `ToolCaller.tools`; recorded as a hook group's `reach`, a `job` node's `reach`,
+a reply's `meta.offered` · D40 0.19 slice; D35 §1, D36 §3, D37 §1-2 (proposed, pending John) · new
+
+The tools a piece of code may call. A model's reply reaches what its sample was offered. Code
+no sample made reaches what the cursor that made it was offered when it did, captured then and
+kept in the tree: a hook group, what the `code` call that installed it could call; a job, what
+the code that started it could call (a model's call: its sample's offer; a firing's or a job's
+script: that script's reach). Installing in a firing joins the firing's group, so a reach is never
+widened by the code that holds it; reinstalling a hook from a cursor that is offered more now
+captures the wider offer. A call outside it answers `tool not offered: X`, and in a script a tool
+outside it is no function (a `NameError` that says so). A record written before reach was kept
+holds none: every tool, as before.
 
 ### off by default (a built-in)
 `OFF_BY_DEFAULT` in `tau._builtins` · D24 M10, D19 · new (8E-4); `agents` left it in 0.18
@@ -4716,7 +4754,7 @@ one of the driver's tools (extensions' included) fails the step as a hook that b
 contract does, `ValueError` naming the unknown names and the tools there are; so does a `str`
 (`TypeError`) or `tools` set at any other point (`ValueError`: nothing else uses it). An offer is
 not a wall: a model may call a tool it was not offered, and the call runs unless a `pre_tool`
-hook refuses it. An extension reads the driver's tool names with `Cursor.tools()`, and offers
+hook refuses it. An extension reads the driver's tool names with `Cursor.tools()` (any handle's `tools()`, D40), and offers
 those of its own choosing that are among them (plan mode's `read`, `grep`, `bash`); naming one the
 driver lacks fails the step. Every `pre_sample` answer replaces the last offer: the next sample
 starts at `None` again, also after a step that was halted, answered by a draft, aborted or closed.
@@ -4724,8 +4762,9 @@ starts at `None` again, also after a step that was halted, answered by a draft, 
 ### CallDraft
 `tau.CallDraft` (`_protocols.py`) · new
 
-The call draft a tool hook receives: `{id, tool, args_raw, outcome?}`. `id` and `tool` are
-read-only (an edit would be ignored, so setting one raises `AttributeError`); `args_raw` and
+The call draft a tool hook receives: `{id, tool, args_raw, outcome?, reach}`. `reach` (D40,
+proposed) is the *reach* of the code that made the call, `None` when not known. `id`, `tool` and
+`reach` are read-only (an edit would be ignored, so setting one raises `AttributeError`); `args_raw` and
 `outcome` may be set. Setting `outcome` in `pre_tool` answers the call (later `pre_tool`
 hooks still run); in `pre_result` it edits the outcome. The hook that changed the outcome is
 its `by`.
