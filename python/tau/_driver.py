@@ -16,8 +16,8 @@ rules about performing one effect:
 - A question open when its cursor is aborted or sent elsewhere is declined, and so is one asked
   later in that step; a question never waits on a client being there (D16 section 3).
 - A sample is offered the tools its `pre_sample` hooks left in `subject.tools` (all if none did),
-  and a call it makes to a registered tool outside the offer is `Err("tool not offered: X")`
-  without running any hook (a reply this driver did not sample is not checked).
+  and its reply records a choice (`tau._reach`); a call to a registered tool outside what its reply
+  records is `Err("tool not offered: X")` without running any hook, after a restart too.
 - Every change a client could see is published by one comparison (`Hub.sync`), after each
   call, each pump pass, and each handle write; nothing is announced by hand.
 - A failure of the driver cancels every effect in flight; `stop()` cancels
@@ -56,7 +56,6 @@ from tau._effects import (
     call_gate,
     image_gate,
     input_checked,
-    offer_of,
     open_for_tool,
     run_hooks,
 )
@@ -80,6 +79,7 @@ from tau._protocols import (
     reverser_of,
 )
 from tau._questions import Questions
+from tau._reach import offered_in
 from tau._tools import assemble_tools
 from tau._user_config import UserConfig
 from tau._values import Context, Kind
@@ -662,12 +662,13 @@ class Driver:
             return input_checked(effect, partial(self._image_gate, self.session.cursor(cursor).at))
         return effect
 
-    def _offered_tools(self, cursor: int) -> tuple[Tool, ...]:
-        """The tools a sample of `cursor` is offered: its `pre_sample` hooks' choice, once."""
+    def _offered_tools(self, cursor: int) -> tuple[tuple[Tool, ...], bool]:
+        """The tools a sample of `cursor` is offered: its `pre_sample` hooks' choice, once; and
+        whether they chose (its reply records the offer only then: `tau._reach`)."""
         offered = self._offered.pop(cursor, None)
         tools = tuple(t for n, t in self._tools.items() if offered is None or n in offered)
         self._made_with[cursor] = (self.session.cursor(cursor).at, tuple(t.name for t in tools))
-        return tools
+        return tools, offered is not None
 
     def _dispatch(self, cursor: int, job: Job) -> None:
         session = self.session
@@ -684,7 +685,7 @@ class Driver:
                     self._catalog,
                     session,
                     cursor,
-                    self._offered_tools(cursor),
+                    *self._offered_tools(cursor),
                     live,
                     self._options.model,
                 )
@@ -710,9 +711,7 @@ class Driver:
                         batch=node,
                         tool_keywords=self._tool_keywords,
                         on_progress=live,
-                        offered=offer_of(
-                            self._made_with.get(cursor), session.tree.node(node).parent
-                        ),
+                        offered=offered_in(session.tree.node(node).body),
                         image_problem=gate,
                     )
                     for c in calls

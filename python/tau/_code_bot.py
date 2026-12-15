@@ -98,6 +98,7 @@ class BotCall(Protocol):
     def remove(self, name: str) -> None: ...
     def drop(self, senders: Collection[str], text: str) -> None: ...
     def tool(self, name: str, args_raw: str) -> Result: ...
+    def registered(self) -> Collection[str]: ...
 
 
 class Bots:
@@ -283,7 +284,8 @@ def _failure(
     except Exception as e:
         where = _line(script, e)
         tools = script.names.get("tools")
-        hint = name_hint(e, tools.keys()) if isinstance(tools, Tools) else ""
+        reached = tools.keys() if isinstance(tools, Tools) else ()
+        hint = name_hint(e, reached, script.registered())
         kind = "ToolError" if isinstance(e, ToolFailed) else type(e).__name__  # the script's name
         return [f"{role} ({function.__name__}) failed: {kind}: {e}{hint}{where}"]
     return []

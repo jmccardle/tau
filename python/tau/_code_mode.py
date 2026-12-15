@@ -34,7 +34,7 @@ import contextvars
 import inspect
 import json
 import types
-from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
+from collections.abc import Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, ClassVar
 
@@ -76,14 +76,7 @@ from tau._core import Author, Body, Draft, ItemData, NoSuchNode, Outcome, Part, 
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._parents import CODE_READS, is_job, parent, reads, unsigned, values_of
 from tau._protocols import CallDraft, Progress
-from tau._recall import (
-    SLOT,
-    author_name,
-    call_log,
-    ids,
-    seen,
-    text_of,
-)
+from tau._recall import SLOT, author_name, call_log, script_recall, seen, text_of
 from tau._tool_caller import ToolCaller
 from tau._tools import ToolError
 from tau._value_nodes import value_child
@@ -122,11 +115,12 @@ class Options:
 @dataclass
 class _Held:
     """A hook group while a `code` call may change it: its `hooks`, the id of its `state` node,
-    and the group it was when the call began (`None` for the one the call installs)."""
+    the group it was when the call began (`None` for the one the call installs), and its reach."""
 
     hooks: list[str]
     state: int
     original: Group | None
+    reach: tuple[str, ...] | None
 
 
 class _Session:
@@ -134,7 +128,7 @@ class _Session:
 
     def __init__(self, node: NodeHandle, call: ToolCaller, run: Run, progress: Progress) -> None:
         self.node = node
-        self._call = call
+        self._given = self._call = call
         self.run = run
         self._progress = progress
         self._loop = asyncio.get_running_loop()
@@ -145,8 +139,8 @@ class _Session:
         self.defined: dict[str, tuple[str, object]] = {}
         values = values_of(node, node.cursor_id)
         self.installed = groups_on(values)
-        self.groups = [_Held(list(g.hooks), g.state, g) for g in self.installed]
-        self.target = _Held([], -1, None)
+        self.groups = [_Held(list(g.hooks), g.state, g, g.reach) for g in self.installed]
+        self.target = _Held([], -1, None, call.reach)  # what it installs reaches what it does
         self._reads = reads(values)
         self._early: list[dict[str, object]] = []
         self.shadowed: dict[str, str] = {}
@@ -159,6 +153,11 @@ class _Session:
         self.script = script
         self.defined = {}
         self.target = target
+
+    def reaching(self, held: "_Held") -> None:
+        """What runs next is the group `held`'s: it calls only what that reaches (D37 §2,
+        proposed)."""
+        self._call = self._given if held.reach is None else self._given.within(held.reach)
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:
         try:
@@ -237,6 +236,10 @@ class _Session:
         if isinstance(outcome, Outcome.Err):
             raise ToolFailed(outcome.error)
         raise Stopped("the call was aborted")
+
+    def registered(self) -> tuple[str, ...]:
+        """The names of every tool of the session, reached or not."""
+        return self.node.tools()
 
     def store(self, text: object) -> int:
         """Keep text in a slot and return its node id. The answer of a tool is logged already:
@@ -360,9 +363,11 @@ class _Session:
         """The hook groups once this call is over: `new_state` is the state node of the group it
         installs, if it installs one. A call that `failed` changes no hook, only states."""
         if failed:
-            return tuple(Group(g.original.hooks, g.state) for g in self.groups if g.original)
+            return tuple(Group(o.hooks, g.state, o.reach) for g in self.groups if (o := g.original))
         return tuple(
-            Group(tuple(g.hooks), g.state if new_state is None or g.original else new_state)
+            Group(
+                tuple(g.hooks), g.state if new_state is None or g.original else new_state, g.reach
+            )
             for g in self.groups
             if g.hooks
         )
@@ -417,7 +422,7 @@ class _Session:
         given: dict[str, object] = {n: f for n, f in functions.items() if n not in self.shadowed}
         given.update(found)
         if (recall := functions.get("recall")) is not None:
-            given["recall"] = _recalls(recall)
+            given["recall"] = script_recall(recall)
         given.update(helpers)
         given["__builtins__"] = shown
         given["__name__"] = NAMESPACE
@@ -439,9 +444,12 @@ def _undecorated(source: str) -> str:
     return ast.unparse(made)
 
 
-def _said(script: Script, ran: Ran, printed: str, tools: Collection[str]) -> tuple[str, str | None]:
+def _said(
+    script: Script, ran: Ran, printed: str, tools: Collection[str], registered: Collection[str]
+) -> tuple[str, str | None]:
     """A run as text: what it printed and its value, and the error that ended it if one did,
-    with a hint for a `NameError` that has one (`name_hint`, over the script's `tools`)."""
+    with a hint for a `NameError` that has one (`name_hint`, over the script's `tools` and the
+    session's, `registered`)."""
     if ran.error is None:
         value = ran.value
         shown = "" if value is None else value if isinstance(value, str) else repr(value)
@@ -453,7 +461,8 @@ def _said(script: Script, ran: Ran, printed: str, tools: Collection[str]) -> tup
     if isinstance(error, BotFailed):  # it says where: the firing's own line would not
         return printed, str(error)
     name = "ToolError" if isinstance(error, ToolFailed) else type(error).__name__
-    return printed, f"{name}: {error}{name_hint(error, tools)}{script.line_of(error)}"
+    hint = name_hint(error, tools, registered)
+    return printed, f"{name}: {error}{hint}{script.line_of(error)}"
 
 
 def _tools(given: Mapping[str, object]) -> Collection[str]:
@@ -505,17 +514,6 @@ def _answer(said: str, notes: Sequence[str], error: str | None) -> str:
     if error is not None:
         raise ToolError("\n".join(part for part in [text, error] if part))
     return text or NOTHING
-
-
-def _recalls(tool: Callable[..., str]) -> Callable[..., list[int]]:
-    """A script's `recall`: the `recall` tool's call, answering the ids of what it found."""
-
-    def recall(query: str, scope: str = "history", limit: int = 5) -> list[int]:
-        """The ids of the nodes whose text best matches `query`, best first, from the `"history"`
-        of this branch or the whole `"session"`; read one with `slots[id]`."""
-        return ids(tool(query=query, scope=scope, limit=limit))
-
-    return recall
 
 
 def _code_calls(batch: NodeHandle) -> tuple[str, ...]:
@@ -697,7 +695,7 @@ class CodeMode:
             extend(node, node.cursor_id, hooks_body(groups), value=True)
         if not groups and ran.error is None:
             notes.extend(_uninstalled(node, script, namespace))
-        said, error = _said(script, ran, "".join(session.printed), _tools(given))
+        said, error = _said(script, ran, "".join(session.printed), _tools(given), node.tools())
         return _answer(said, [*notes, *lost], error)
 
 
@@ -762,6 +760,7 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
         if not held.hooks:
             continue
         script = Script.of(calls_of(held.hooks))
+        session.reaching(held)
         given = session.namespace()
         namespace = dict(given)
         session.enter(namespace, script, held)
@@ -780,7 +779,7 @@ async def _fire(session: _Session, node: NodeHandle, limit: int) -> str:
     if last is None:
         return NOTHING
     _keep(session, node, changed, failed=last[1].error is not None)
-    said, error = _said(last[0], last[1], "".join(session.printed), last[2])
+    said, error = _said(last[0], last[1], "".join(session.printed), last[2], node.tools())
     return _answer(said, notes, error)
 
 

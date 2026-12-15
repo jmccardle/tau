@@ -83,6 +83,7 @@ from tau._parents import (
     values_of,
 )
 from tau._protocols import CallDraft
+from tau._reach import reach_of, with_offered
 from tau._tools import ToolError
 
 ARGUMENT = "background"
@@ -102,24 +103,38 @@ _SHOWN = 200
 @dataclass(frozen=True)
 class Job:
     """What a `job` node holds: the `tool` to call with `args_raw`, the cursor `by` that asked
-    for it, its `label`, and `state`, the `code_state` node its line's scripts start from
-    (`None`: they start empty), fixed when it took its turn to start (`tau._code_state`)."""
+    for it, its `label`, `state`, the `code_state` node its line's scripts start from (`None`:
+    they start empty), fixed when it took its turn to start (`tau._code_state`), and `reach`, the
+    tools the code that started it could call (`None`: not known, every tool)."""
 
     tool: str
     args_raw: str
     by: int
     label: str
     state: int | None = None
+    reach: tuple[str, ...] | None = None
 
     def body(self) -> Body:
-        """The `Custom` node that holds it."""
-        return Body.Custom(JOB, json.dumps(self.__dict__))
+        """The `Custom` node that holds it (no `reach` when it has none, as before it was kept)."""
+        record: dict[str, object] = dict(self.__dict__)
+        if self.reach is None:
+            del record["reach"]
+        else:
+            record["reach"] = list(self.reach)
+        return Body.Custom(JOB, json.dumps(record))
+
+    def call(self, id: str) -> Body:
+        """The reply that makes the job's call, `id`: recording its reach as the reply's offer
+        (`tau._reach`), so the call and what it runs reach no more, after a restart too."""
+        meta = None if self.reach is None else with_offered(None, self.reach)
+        return Body.Assistant([Part.Call(id, self.tool, self.args_raw)], Stop.Tools, None, meta)
 
     @staticmethod
     def of(body: Body) -> "Job | None":
         """The job a node with this body holds; `None` for any other body. `ValueError` for a
         `job` node whose data is not one. A `job` node written before `state` was recorded
-        reads as one that starts empty."""
+        reads as one that starts empty, and one written before `reach` was, as one that reaches
+        every tool."""
         if not isinstance(body, Body.Custom) or body.kind != JOB:
             return None
         value: object = json.loads(body.data)
@@ -134,7 +149,8 @@ class Job:
             and isinstance(label, str)
         ):
             raise ValueError("a job node holds tool, args_raw, by and label")
-        return Job(tool, args_raw, by, label, started_from(body)[1])
+        reach = reach_of(record, "a job node's reach is a list of tool names")
+        return Job(tool, args_raw, by, label, started_from(body)[1], reach)
 
     def source(self) -> str:
         """What it runs, on one line: a script's source for a `code` job, else the arguments."""
@@ -338,7 +354,7 @@ class Jobs:
         wanted, call.args_raw = flag
         if not wanted or call.outcome is not None:
             return None
-        label, cursor = self._started(node, call.tool, call.args_raw)
+        label, cursor = self._started(node, call)
         call.outcome = Outcome.Ok(
             f"{label} started on cursor {cursor}. Its result will be sent to you when it "
             f'finishes; go on with other work. jobs() lists what is running, cancel("{label}") '
@@ -346,7 +362,7 @@ class Jobs:
         )
         return None
 
-    def _started(self, node: NodeHandle, tool: str, args_raw: str) -> tuple[str, int]:
+    def _started(self, node: NodeHandle, call: CallDraft) -> tuple[str, int]:
         """A new job for the call: its node under the parent of the reply that made the call
         (D36 section 3: where the conversation caused it, beside that reply; made from the batch's
         node), recording the state its script starts from (the one the batch's node has now: a
@@ -354,7 +370,9 @@ class Jobs:
         line's), a cursor on it labelled
         `job:P:N` whose reference is an unset `Config` under it (D39 section 1: its
         configuration branch starts there, off its line), and the message that makes it step.
-        Returns the label and the cursor."""
+        The job reaches what the call's maker could (`CallDraft.reach`). Returns the label and
+        the cursor."""
+        tool = call.tool
         under = node.node.parent
         if under is None:
             raise ValueError(f"node {node.id}, the reply of a call, has no parent")
@@ -363,7 +381,7 @@ class Jobs:
         while self._labelled(node, f"{PREFIX}{to}:{number}"):
             number += 1
         label = f"{PREFIX}{to}:{number}"
-        job = Job(tool, args_raw, to, label, latest_node(node.tree, node.id))
+        job = Job(tool, call.args_raw, to, label, latest_node(node.tree, node.id), call.reach)
         at = node.append(under, job.body(), derived_from=node.id)
         branch = first_place(node, at)
         cursor = node.open(at)
@@ -401,8 +419,7 @@ class Jobs:
             return f"{job.label} is over: it takes no message"
         own = Author.Extension(self.name)
         if not _called(ref_walk, node):
-            call = Part.Call(f"job{node.id}", job.tool, job.args_raw)
-            subject.draft = Draft(Body.Assistant([call], Stop.Tools), [], own)
+            subject.draft = Draft(job.call(f"job{node.id}"), [], own)
             extend(cursor, cursor.id, Body.Custom(JOB_CALLED, job.label), value=False)
         elif subject.draft is None:
             last = cursor.walk()[-1].body

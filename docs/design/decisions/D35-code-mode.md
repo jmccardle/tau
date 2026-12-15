@@ -38,6 +38,35 @@ It returns the outcome to the calling tool.
   script starting a script in the background; a tool that calls itself without end is its own
   fault, as a function that does is). Anything else answers `tool not offered: X` or `unknown tool: X`, as it
   would for the model.
+- **The scripts no sample made** (amended 2026-12-13; *Proposed, pending John*). A hook's firing (D37 §2) and a job's call (D36 §3) are replies an extension drafted:
+  no sample was offered anything, and until now their `ToolCaller` got every tool, so a cursor
+  offered only `code` could install a hook that ran `bash`. Each now has a **reach**: the offer
+  of the cursor that installed the hook or started the job, captured then and kept in the tree
+  (the hook group's `reach`, the `job` node's `reach`). Only an offer a `pre_sample` hook
+  narrowed is kept as a list of names; an offer nothing narrowed is kept as none, which means
+  every tool, so a tool registered later (an MCP server's that connects after the install) is
+  reached too, as the cursor itself would be offered it (amended 2026-12-14: a list of the
+  names there were at the install left such a tool out). A firing calls only its group's reach
+  (`ToolCaller.within`); a job's call is made by a reply whose `meta.offered` is the job's reach,
+  so the driver checks it and gives its tools a caller of no more, as for a model's reply. A
+  call outside the reach answers `tool not offered: X`; in a script, a tool outside it is not a
+  function, as in a model's script: a `NameError` whose message adds `tool not offered: X`. What
+  the code that made a call reaches is `CallDraft.reach` (`Jobs` records it on the `job` node).
+- **What existing hooks and jobs lose** (same amendment). A hook or job installed or started
+  after this loses every tool its installing cursor was not offered then: a hook installed by a
+  cursor narrowed to `code` no longer runs `bash`; a job or bot a sub-agent starts no longer
+  reaches `agent` (a sub-agent is offered every tool but `agent`), so agents no longer nest
+  through jobs; a bot started where `sleep` or `send` was not offered cannot run its timer or
+  `send`. A cursor offered more later does not widen a hook installed earlier: installing it
+  again does. Unchanged: a model's own `code` calls, every cursor whose offer no hook narrows
+  (its hooks and jobs reach every tool, one registered after they were made too), and sessions written before (their
+  groups, `job` nodes and replies have no record, and reach every tool).
+- **The offer is in the tree** (same amendment, *Proposed, pending John*). Each reply a sample
+  made records, in its `meta`, the tools that sample was offered (`offered`), when a `pre_sample`
+  hook chose them (a sample offered every tool records none, which means every tool); a batch is checked
+  against what its reply records, not a list in the driver's memory, so a batch pending at a
+  restart is checked as it would have been before it. A reply that records none (written before
+  this, or an extension's draft that records none) is not checked, as before: nothing is guessed.
 - **Call ids**: the running call's id, `/`, and a count from 1 (`c1/1`). Extensions key state by
   node and call id; these cannot collide with a model's.
 - **Asking**: a hook's `ask` works, because the running call is a live effect and questions

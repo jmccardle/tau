@@ -246,7 +246,8 @@ async def test_a_hook_that_changes_its_state_writes_a_state_and_a_hooks_node(
     state, hooks = walk[-2], walk[-1]
     assert state.parent == before
     assert kinds(walk[-2:]) == ["code_state", "code_hooks"]
-    assert hook_groups(hooks) == [{"hooks": ["counter"], "state": state.id}]
+    [group] = hook_groups(hooks)
+    assert group == {"hooks": ["counter"], "state": state.id}, "no reach: its offer was every tool"
     assert h.session.tree.children(before) == [state.id], "nothing else under the old one"
     await h.close()
 

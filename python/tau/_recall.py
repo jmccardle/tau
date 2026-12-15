@@ -14,7 +14,7 @@ turns up, nearest first. `Tree.search` calls the same nodes the node's history.
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal, cast
 
@@ -209,3 +209,15 @@ class Recall:
         found = node.tree.search(query, at, limit=limit + 1, k1=tuned.k1, b=tuned.b)
         nodes = [node.tree.node(i) for i in found if i != node.id][:limit]
         return listed(nodes, query) if nodes else NOTHING_FOUND
+
+
+def script_recall(tool: Callable[..., str]) -> Callable[..., list[int]]:
+    """A script's `recall` (`tau._code_mode`): the `recall` tool's call, answering the ids of what
+    it found."""
+
+    def recall(query: str, scope: str = "history", limit: int = 5) -> list[int]:
+        """The ids of the nodes whose text best matches `query`, best first, from the `"history"`
+        of this branch or the whole `"session"`; read one with `slots[id]`."""
+        return ids(tool(query=query, scope=scope, limit=limit))
+
+    return recall

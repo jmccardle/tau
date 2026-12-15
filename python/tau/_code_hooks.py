@@ -6,16 +6,20 @@ state, the `code_state` node (`tau._code_state`) that the call left when it ende
 part of the cursor's **configuration branch** (D39 section 1, `tau._parents.configuration_branch`):
 a `Custom` node of kind `code_hooks` is written under the cursor's reference as a value
 (`tau._value_nodes`), and the reference moves to it. It holds every group: a JSON list of
-`{"hooks": [name, ...], "state": id}`. The hooks of a cursor are those of the last such node on
-its configuration branch (`groups_on`), so they go where the cursor goes: a cursor moved,
-compacted or pruned keeps them, a cursor that only stands on a line where another installed hooks
-has none, and so has a cursor whose reference walk has no configuration branch.
+`{"hooks": [name, ...], "state": id, "reach": [tool, ...]}`. The hooks of a cursor are those of
+the last such node on its configuration branch (`groups_on`), so they go where the cursor goes: a
+cursor moved, compacted or pruned keeps them, a cursor that only stands on a line where another
+installed hooks has none, and so has a cursor whose reference walk has no configuration branch.
 
 When a sample is due on a cursor with hooks and its walk ends in new input, `CodeMode` answers it
 with a `code` call of `f(messages)` for each hook (`hook_source`), so no model is asked and the
-functions run as a tool call: with every tool, guarded and logged as any script is. Each group
-runs in a namespace of its own, restored from its state, whatever the line where the cursor stands
-defines.
+functions run as a tool call, guarded and logged as any script is. Each group runs in a namespace
+of its own, restored from its state, whatever the line where the cursor stands defines, and
+reaches only its **reach** (D37 §2, proposed): when the offer of the `code` call that installed
+it was narrowed, the tools that call could call, captured then (a call of another answers `tool
+not offered: X`); else every tool, one registered later too (the group records no `reach`). A
+hook installed in a firing joins the firing's group, so it reaches no more. A group written
+before reach was recorded has none, and reaches every tool, as it did.
 
 A cursor with no configuration branch (no reference, or one whose walk has no unset `Config` but
 the session's root) has its first value hung under an unset `Config` where it was made
@@ -29,6 +33,7 @@ from typing import TYPE_CHECKING, cast
 
 from tau._core import Body, Config, Node
 from tau._parents import JOB, configuration_branch, nearest
+from tau._reach import reach_of
 from tau._recall import kind_of, seen
 from tau._value_nodes import value_child
 
@@ -41,23 +46,32 @@ HOOK_CALL = "hook"
 """What the id of the `code` call that runs a cursor's hooks starts with."""
 _MALFORMED = (
     'a code_hooks node\'s data is a JSON list of hook groups, each {"hooks": [names], '
-    '"state": the id of a code_state node}'
+    '"state": the id of a code_state node, "reach": [tool names]}'
 )
 
 
 @dataclass(frozen=True)
 class Group:
     """A **hook group**: the `hooks` one `code` call installed, by name in the order they were
-    installed, and `state`, the id of the `code_state` node they run from."""
+    installed, `state`, the id of the `code_state` node they run from, and `reach`, the names of
+    the tools they may call (`None`: every tool, for a group written before reach was kept)."""
 
     hooks: tuple[str, ...]
     state: int
+    reach: tuple[str, ...] | None
 
 
 def hooks_body(groups: Sequence[Group]) -> Body:
     """The `Custom` node that says `groups` are the hooks installed."""
-    data = [{"hooks": list(g.hooks), "state": g.state} for g in groups]
+    data = [_record(g) for g in groups]
     return Body.Custom(CODE_HOOKS, json.dumps(data))
+
+
+def _record(group: Group) -> dict[str, object]:
+    record: dict[str, object] = {"hooks": list(group.hooks), "state": group.state}
+    if group.reach is not None:
+        record["reach"] = list(group.reach)
+    return record
 
 
 def _group(item: object) -> Group:
@@ -68,7 +82,7 @@ def _group(item: object) -> Group:
         raise ValueError(_MALFORMED)
     if not isinstance(state, int) or isinstance(state, bool):
         raise ValueError(_MALFORMED)
-    return Group(tuple(cast("list[str]", names)), state)
+    return Group(tuple(cast("list[str]", names)), state, reach_of(record, _MALFORMED))
 
 
 def groups_on(values: Sequence[Node]) -> tuple[Group, ...]:

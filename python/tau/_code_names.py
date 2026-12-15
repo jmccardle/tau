@@ -117,14 +117,23 @@ def files_hint(name: str, tools: Collection[str]) -> str:
     return f"; files are tools: {', '.join(shown)}" if shown else ""
 
 
-def name_hint(error: BaseException, tools: Collection[str]) -> str:
-    """What to add to a script's `NameError`: the files hint (`files_hint`) for `open`, or, for a
-    name that is a tool's but for its case (`Agent`, `Bash`), that tool's name."""
+def name_hint(
+    error: BaseException, tools: Collection[str], registered: Collection[str] = ()
+) -> str:
+    """What to add to a script's `NameError`: the files hint (`files_hint`) for `open`; for a
+    tool of the session's (`registered`) that the script cannot call (`tools` are those it can),
+    that it is not offered; or, for a name that is a tool's but for its case (`Agent`, `Bash`),
+    that tool's name."""
     name = getattr(error, "name", None) if isinstance(error, NameError) else None
     if not isinstance(name, str):
         return ""
     if found := files_hint(name, tools):
         return found
+    if name in registered and name not in tools:
+        return (
+            f"; tool not offered: {name}: a script calls only the tools its cursor was offered "
+            "(a hook's or a job's: when it was installed or started)"
+        )
     same = [t for t in tools if t != name and t.lower() == name.lower()]
     return f"; names are case-sensitive: the tool is {same[0]}(...)" if same else ""
 

@@ -152,6 +152,11 @@ class TreeHandle:
         """The `Author` this handle's writes carry: `Author.Extension` with the extension's name."""
         return Author.Extension(self.extension)
 
+    def tools(self) -> tuple[str, ...]:
+        """The names of the driver's tools, the extensions' included, in the order a sample is
+        offered them: the names a `pre_sample` hook may put in `Subject.tools`."""
+        return self._wiring.tools()
+
     def retire(self) -> None:
         """Called by the driver when the hook coroutine returns, or for the handle an extension's
         `start` was given, when its `stop` has returned: the handle is dead. Its reads still work;
@@ -551,7 +556,6 @@ class Cursor(TreeHandle):
         self._writes = HandleWrites(wiring.session, id)  # the writes ride this hook's phase
         self._asker = asker
         self._show = wiring.show
-        self._tools = wiring.tools
         self._options = wiring.options
         self._here = lambda: self.cursor(self.id).at
         self.id = id
@@ -578,11 +582,6 @@ class Cursor(TreeHandle):
         """The qualified names of the models the catalog defines, in file order: what
         `set_model` accepts."""
         return self._options.models()
-
-    def tools(self) -> tuple[str, ...]:
-        """The names of the driver's tools, the extensions' included, in the order a sample is
-        offered them: the names a `pre_sample` hook may put in `Subject.tools`."""
-        return self._tools()
 
     def show(self, text: str | None) -> None:
         """Show `text` on this cursor to every client, as this extension's one line

@@ -46,6 +46,7 @@ from tau._protocols import (
     Tool,
     ToolHook,
 )
+from tau._reach import with_offered
 from tau._tool_caller import ToolCaller
 from tau._tools import FunctionTool, ToolError
 from tau._values import Context
@@ -246,6 +247,7 @@ class SampleRun:
         session: Session,
         cursor: int,
         tools: Sequence[Tool],
+        chosen: bool,
         on_delta: Callable[[Delta], None],
         model_at: Callable[[int], str],
     ) -> None:
@@ -263,6 +265,7 @@ class SampleRun:
         self._providers = providers
         self._catalog = catalog
         self._tools = tools
+        self._chosen = chosen  # a hook chose the offer: the reply records it (`tau._reach`)
         self._on_delta = on_delta
         self._open: _Run | None = None
         self._indices: dict[str, int] = {}  # the provider's own index of each call it named
@@ -413,9 +416,10 @@ class SampleRun:
         error = self._task.exception()
         if error is None:  # a sample that finished before the abort reached it stays whole
             finish = self._task.result()
-            return Answer.Sampled(
-                self._parts, SampleEnd.Finished(finish.stop, finish.reason, finish.meta)
-            )
+            meta = finish.meta
+            if self._chosen:
+                meta = with_offered(meta, [t.name for t in self._tools])
+            return Answer.Sampled(self._parts, SampleEnd.Finished(finish.stop, finish.reason, meta))
         if self._cancelled:  # a sample that failed after the abort is an abort
             return Answer.Sampled(self._unfinished(), SampleEnd.Cancelled())
         if isinstance(error, SampleError):
@@ -449,14 +453,17 @@ class _CallWithin:
 class CallRun:
     """One call of a batch: `pre_tool` hooks, the tool, `pre_result` hooks.
 
-    `offered` is the names of the tools the sample that made the call was offered, or `None` when
-    that is not known (all): a registered tool outside it is not run (`tool not offered: X`).
+    `offered` is the call's reach: the names of the tools the sample that made the call was
+    offered (as its reply records them, `tau._reach`), or `None` when that is not known (all): a
+    registered tool outside it is not run (`tool not offered: X`), and hooks see it as
+    `CallDraft.reach`.
     `abort` cancels the tool; a hook that is running finishes (Q34). A tool that opted in
     (`tool_keywords` names it) is given a `Progress` that turns each call into
     `on_progress(ToolProgress(node, call id, text))` on the loop while the tool runs, and does
     nothing before or after. A function tool that takes a `ToolCaller` is given one: each call
-    it makes is a `CallRun` of its own, offered what this call was without this call's tool,
-    aborted with this call, and showing its progress as this call's.
+    it makes is a `CallRun` of its own, offered what that `ToolCaller` reaches (this call's
+    offer, or less: `ToolCaller.within`), aborted with this call, showing its progress as this
+    call's.
     """
 
     def __init__(  # noqa: PLR0913 - what one call needs to run
@@ -515,7 +522,8 @@ class CallRun:
             and self._tool not in self._offered
         ):
             return Outcome.Err(f"tool not offered: {self._tool}"), Author.Tools()
-        draft = CallDraft(self.id, self._tool, self._args_raw)
+        reach = None if self._offered is None else tuple(self._offered)
+        draft = CallDraft(self.id, self._tool, self._args_raw, reach=reach)
         by: Author = Author.Tools()
         try:
             answered = await self._hooks("pre_tool", draft)
@@ -640,7 +648,7 @@ class CallRun:
         def shown(progress: ToolProgress) -> None:
             self._on_progress(ToolProgress(progress.node, self.id, progress.text))
 
-        async def call(tool: str, args_raw: str) -> Outcome:
+        async def call(tool: str, args_raw: str, reach: tuple[str, ...] | None) -> Outcome:
             if self._aborted:
                 return Outcome.Interrupted()
             self._made += 1
@@ -654,7 +662,7 @@ class CallRun:
                 batch=self._batch,
                 tool_keywords=self._tool_keywords,
                 on_progress=shown,
-                offered=names,
+                offered=reach,
                 image_problem=self._image_problem,
             )
             self._within.add(run)
@@ -663,7 +671,7 @@ class CallRun:
             finally:
                 self._within.discard(run)
 
-        return ToolCaller(tuple(self._tools[n] for n in names), call)
+        return ToolCaller(tuple(self._tools[n] for n in names), call, self._offered)
 
     async def _run(self, args_raw: str) -> Outcome:
         tool = self._tools.get(self._tool)
@@ -776,11 +784,3 @@ def _with_bytes(session: Session | None, image: Image) -> Image:
         return image
     return session.tree.image(image)
 
-
-def offer_of(
-    made: tuple[int, tuple[str, ...]] | None, parent: int | None
-) -> tuple[str, ...] | None:
-    """The names of the tools offered to the sample that wrote a reply whose parent is `parent`,
-    if this driver took that sample from `made` (its cursor's last: where it began, what it was
-    offered). A reply from before a reload, or one a cursor went back to, is not known."""
-    return made[1] if made is not None and made[0] == parent else None

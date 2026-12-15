@@ -56,8 +56,16 @@ class CalibrationStore
     def read(self, name: str) -> Calibration | None
     def remove(self, name: str) -> bool
 class CallDraft
-    def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None
+    def __init__(
+        self,
+        id: str,
+        tool: str,
+        args_raw: str,
+        outcome: Outcome | None = None,
+        reach: Sequence[str] | None = None,
+    ) -> None
     property id: str
+    property reach: tuple[str, ...] | None
     property tool: str
 class CodeMode
     def __init__(self) -> None
@@ -141,7 +149,6 @@ class Cursor(TreeHandle)
     def set_model(self, model: Model) -> int
     def set_options(self, **changes: object) -> int
     def show(self, text: str | None) -> None
-    def tools(self) -> tuple[str, ...]
     def walk(self) -> list[Node]
     def write(
         self,
@@ -402,6 +409,7 @@ class TreeHandle
         cursor: int | None = None,
         level: NoticeLevel = 'info',
     ) -> None
+    def tools(self) -> tuple[str, ...]
     property tree: Tree
 @dataclass(frozen=True)
 class UndoMarker
@@ -509,9 +517,16 @@ class Tool(Protocol)
     property parameters: Mapping[str, object]
 class ToolCaller
     async def __call__(self, tool: str, args_raw: str) -> Outcome
-    def __init__(self, tools: Sequence[Tool], call: Callable[[str, str], Awaitable[Outcome]]) -> None
+    def __init__(
+        self,
+        tools: Sequence[Tool],
+        call: Callable[[str, str, tuple[str, ...] | None], Awaitable[Outcome]],
+        reach: Collection[str] | None = None,
+    ) -> None
+    property reach: tuple[str, ...] | None
     def retire(self) -> None
     property tools: tuple[Tool, ...]
+    def within(self, names: Collection[str]) -> 'ToolCaller'
 class ToolError(Exception)
 class WriteTool
     def __init__(self, cwd: str | os.PathLike[str] | None = None) -> None

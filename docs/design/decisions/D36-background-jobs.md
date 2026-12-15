@@ -70,7 +70,16 @@ and the node is in the tree, so a reload joins them again with no state in the e
    records `state`, the `code_state` node the job's script starts from (proposed 2026-12-11,
    pending John; D35 §4): the one the reply's node has when the call takes its turn, which is
    what the reply's earlier `code` calls left, else the line's latest, `null` for none. A job of
-   another tool records it too, for a script later run on its line;
+   another tool records it too, for a script later run on its line. And it records **`reach`**
+   (amended 2026-12-13; *Proposed, pending John*; D35 §1): the tools the code that
+   made the call could call (`CallDraft.reach`): the offer of the sample that made the reply,
+   or, for a job started by a hook's firing or another job's script, that script's reach. It
+   is a list only when that offer was narrowed (a `pre_sample` hook chose it); otherwise the node
+   records none, and the job reaches every tool, one registered after it started too. The
+   reply `pre_sample` drafts for the job's call carries it as `meta.offered`, so the driver
+   checks the call and gives its tools (a `code` script among them) a `ToolCaller` of no more,
+   on its first run and on a run after a restart alike. A `job` node written before has no
+   `reach`, and its job reaches every tool, as it did;
 2. it opens a cursor on that node, labels it `job:P:N` (as an agent is `agent:P:N`), sets its
    reference to an unset `Config` it hangs under the node, beside the job's line (proposed, D39
    §1 and §4: the job's configuration branch starts there and names no config, and its line stays
