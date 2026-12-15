@@ -12,9 +12,10 @@ and:
    an extension's import);
 2. loads the config, loads the extensions, adds the built-in `session_name`, applies the run's
    `--set EXTENSION.FIELD=VALUE` options (the config's `cli` layer, checked against the loaded
-   extensions' options), and for a new session selects the model (an existing session or a fork
-   already records its model in its `Config` node, so `--model` is refused for them: `/model`
-   switches a running session);
+   extensions' options), and for a new session selects the model, `--model` or else the config's
+   `default_model`, or none (D39: then the session starts with no model, and `/model` sets one;
+   an existing session or a fork already records its model, or none, in its `Config` nodes, so
+   `--model` is refused for them: `/model` switches a running session);
 3. asks `system` for the text of the `System` node, for a new session only: by default
    `tau.system_prompt` (D20) with the prompt flags (`--append-system-prompt`, `-nc`;
    `--system-prompt` is a layer of the config, given to `load_config`), so an unreadable context
@@ -107,19 +108,19 @@ class _Assembled:
 class Started:
     """A running session: its `session` and `driver` (started), the `providers` the program
     closes through `stop`, the `loaded` config and the `model` (selected for a new session, else
-    the one recorded at the first cursor), the session's working directory `cwd` (the process is
-    in it), the session's `directory` (`None`: in memory) and whether this run `created` it (a new
-    session or a fork). `sources` are the extension sources the start planned, one per row of
-    `tau ext list`, `warnings` what the config names that this start lacks (one line each;
-    frontends print them), and `prompt` the parts of the system prompt it assembled (`None`:
-    the session already had one, or the program supplied the text). A session named during the
-    run counts as used."""
+    the one recorded at the first cursor; `None` if none is configured, D39), the session's
+    working directory `cwd` (the process is in it), the session's `directory` (`None`: in
+    memory) and whether this run `created` it (a new session or a fork). `sources` are the
+    extension sources the start planned, one per row of `tau ext list`, `warnings` what the
+    config names that this start lacks (one line each; frontends print them), and `prompt` the
+    parts of the system prompt it assembled (`None`: the session already had one, or the program
+    supplied the text). A session named during the run counts as used."""
 
     session: Session
     driver: Driver
     providers: Mapping[str, Provider]
     loaded: LoadedConfig
-    model: str
+    model: str | None
     cwd: Path
     directory: Path | None
     created: bool
@@ -190,7 +191,8 @@ def start_report(started: Started) -> list[str]:
     directory, or in memory; new, opened or forked), the working directory, the model, the
     config files read, each extension loaded with its source key and origin, and for a new
     session the parts of the system prompt with their sizes in bytes."""
-    lines = [_session_line(started), f"working directory {started.cwd}", f"model {started.model}"]
+    model = started.model or "unset"
+    lines = [_session_line(started), f"working directory {started.cwd}", f"model {model}"]
     loaded = started.loaded
     files = [user_config_path(loaded.home)]
     if loaded.project is not None:
@@ -237,31 +239,39 @@ async def _close(providers: Mapping[str, Provider]) -> None:
 
 
 def _create(
-    choice: SessionChoice, loaded: LoadedConfig, model: str, system: SystemText, now: int
+    choice: SessionChoice, loaded: LoadedConfig, model: str | None, system: SystemText, now: int
 ) -> tuple[Session, Path | None]:
-    """A new session, in a new directory unless the choice is `--no-session`."""
+    """A new session, in a new directory unless the choice is `--no-session`: its root an unset
+    `Config`, then one naming `model` if there is one (D39), then the `System`."""
     text = system(choice.cwd, loaded)
     directory = None
     if choice.sessions is not None:
         directory = make_session_directory(choice.sessions, now, choice.cwd, choice.name, None)
     try:
-        return Session.create(model_config(model), text, now, directory), directory
+        config = None if model is None else model_config(model)
+        return Session.create(config, text, now, directory), directory
     except BaseException:
         if directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
         raise
 
 
-def _recorded_model(session: Session, node: int) -> str:
+def _recorded_model(session: Session, node: int) -> str | None:
     """The model in force at `node`: the one the latest `Config` on its walk that names a model
-    set (a `Config` that only sets an extension's options names none; a root always names one)."""
+    set (a `Config` that only sets an extension's options names none), or `None` if an unset
+    `Config`, or one that clears the model, comes first (D39: none is configured there).
+    `ConfigError` if the walk has neither (a session from before D13)."""
     current: int | None = node
     while current is not None:
         here = session.tree.node(current)
+        if isinstance(here.body, Body.Config) and here.body.config.data is None:
+            return None
         if isinstance(here.body, Body.Config):
-            recorded = config_fields(here.body.config).model
-            if recorded is not None:
-                return recorded
+            fields = config_fields(here.body.config)
+            if fields.clears_model:
+                return None
+            if fields.model is not None:
+                return fields.model
         current = here.parent
     raise ConfigError("the session's Config names no model")
 
@@ -290,7 +300,7 @@ def _lease(choice: SessionChoice, on_lease: Callable[[Path], None] | None) -> Se
     return held
 
 
-def _fork(choice: SessionChoice, now: int) -> tuple[Session, Path, str]:
+def _fork(choice: SessionChoice, now: int) -> tuple[Session, Path, str | None]:
     """A new session copying one walk of the source, which is read without its lease, and the
     model it records. Everything that can fail on the source fails before the directory is made."""
     assert choice.source is not None
@@ -345,13 +355,12 @@ def _session(  # noqa: PLR0913 - the pieces of one start
     *,
     selected: str | None,
     now: int,
-) -> tuple[Session, Path | None, str]:
+) -> tuple[Session, Path | None, str | None]:
     """The session the choice is, with its directory and model: created (with the `selected`
-    model), forked, or the `held` one, named if `-n` says so. What this creates is removed if it
-    fails."""
+    model, or none), forked, or the `held` one, named if `-n` says so. What this creates is
+    removed if it fails."""
     match choice.kind:
         case "new":
-            assert selected is not None
             session, directory = _create(choice, loaded, selected, system, now)
             return session, directory, selected
         case "fork":
@@ -531,7 +540,8 @@ async def start_session_on_lease(  # noqa: PLR0913 - one start, every input it h
         added = list(found.extensions)
         assembled = _Assembled(flags)
         text = system if system is not None else assembled
-        selected = select_model(loaded.catalog, model, pick=prompts.pick) if new else None
+        chosen = new and (model is not None or loaded.catalog.default_model is not None)
+        selected = select_model(loaded.catalog, model, pick=prompts.pick) if chosen else None
         session, directory, selected = _session(
             choice, held, loaded, text, selected=selected, now=clock.now()
         )

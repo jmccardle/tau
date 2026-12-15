@@ -40,7 +40,7 @@ The top-level keys:
 | key | what |
 |---|---|
 | `models` | your models, in groups (below) |
-| `default_model` | the qualified name used when a program is not told which |
+| `default_model` | the qualified name used when a program is not told which; without it a new session has no model until `/model` sets one |
 | `extensions` | per-extension options: `{"step_limit": {"limit": 30}}`, and three keys that are not options but how τ runs the extension: `order` (its hook order), `start_timeout` and `stop_timeout` (seconds its `start` and `stop` may take: 30 and 5 unless set) |
 | `load` | which extension sources are on: `{"shouter": false}` |
 | `system_prompt` | the base text of the system prompt |
@@ -144,7 +144,12 @@ that sees it as 1k.
 
 A session records the *name* of its model, not the settings. Editing a model in your config
 therefore changes every session that names it, and a name that no longer resolves fails that
-session's next sample. `/model NAME` in a session switches that branch to another configured model.
+session's next sample. `/model NAME` in a session switches that branch to another configured model: it writes a `Config`
+node, unless the branch is on that model already, and stands on an equal `Config` node the cursor's
+place already has. `/cursor_model NAME` switches this cursor alone, wherever it goes: before each
+sample the cursor puts its model on the line it stands on, as `/model` would.
+`/cursor_model none` clears the cursor's own model and keeps its other settings: it follows its
+line's model again.
 
 ### `tau config check`
 

@@ -153,7 +153,7 @@ class Started
     driver: Driver
     providers: Mapping[str, Provider]
     loaded: LoadedConfig
-    model: str
+    model: str | None
     cwd: Path
     directory: Path | None
     created: bool
@@ -164,13 +164,13 @@ class Started
 
 A running session: its `session` and `driver` (started), the `providers` the program
 closes through `stop`, the `loaded` config and the `model` (selected for a new session, else
-the one recorded at the first cursor), the session's working directory `cwd` (the process is
-in it), the session's `directory` (`None`: in memory) and whether this run `created` it (a new
-session or a fork). `sources` are the extension sources the start planned, one per row of
-`tau ext list`, `warnings` what the config names that this start lacks (one line each;
-frontends print them), and `prompt` the parts of the system prompt it assembled (`None`:
-the session already had one, or the program supplied the text). A session named during the
-run counts as used.
+the one recorded at the first cursor; `None` if none is configured, D39), the session's
+working directory `cwd` (the process is in it), the session's `directory` (`None`: in
+memory) and whether this run `created` it (a new session or a fork). `sources` are the
+extension sources the start planned, one per row of `tau ext list`, `warnings` what the
+config names that this start lacks (one line each; frontends print them), and `prompt` the
+parts of the system prompt it assembled (`None`: the session already had one, or the program
+supplied the text). A session named during the run counts as used.
 
 ### Started.never_used
 

@@ -59,6 +59,7 @@ def core_values() -> list[object]:
         tau.Body.Assistant(parts, tau.Stop.Tools, "tool_use", '{"usage": 1}'),
         tau.Body.Results([("1", o, tau.Author.Tools()) for o in outcome]),
         tau.Body.Config(tau.Config("{}")),
+        tau.Body.Config(tau.Config(None)),  # unset (D39): `{"Config": {"data": null}}`
         tau.Body.Custom("kind", "data"),
         tau.Author.Provider(),
         tau.Author.Core(),
@@ -88,6 +89,7 @@ def events(values: list[object]) -> list[tau.Event]:
         HookFailure("e", "pre_step", "E: x"),
         "fake/m",
         (("e", "text"),),
+        7,
     )
     deltas = [
         TextDelta("a"),
@@ -97,7 +99,7 @@ def events(values: list[object]) -> list[tau.Event]:
         ToolProgress(2, "c", "out"),
         Retrying(1, 3, 2.0, "HTTP 529: overloaded"),
     ]
-    bare = CursorView(0, 1, True, False, (), (), None, None, None, ())
+    bare = CursorView(0, 1, True, False, (), (), None, None, None, (), None)
     return [
         view,
         bare,

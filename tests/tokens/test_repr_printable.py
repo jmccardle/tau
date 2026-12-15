@@ -4,6 +4,7 @@ a table made from `unicodedata`: scripts/pyprintable.py)."""
 
 import re
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -21,15 +22,42 @@ def table_version() -> str:
     return found.group(1)
 
 
-def test_every_code_point_prints_as_python_repr_prints_it() -> None:
+def every_code_point() -> list[int]:
+    return [*range(0xD800), *range(0xE000, 0x110000)]  # all but the surrogates
+
+
+def the_edges() -> list[int]:
+    """The code points where printing changes: each side of every edge of `str.isprintable`,
+    all of ASCII, and each side of the widths of an escape (\\x, \\u, \\U)."""
+    codes = every_code_point()
+    printable = list(map(str.isprintable, map(chr, codes)))
+    edges = {
+        c
+        for i in range(1, len(codes))
+        if printable[i] != printable[i - 1]
+        for c in (codes[i - 1], codes[i])
+    }
+    edges |= set(range(0x80)) | {0xFF, 0x100, 0xFFFF, 0x10000, 0x10FFFF}
+    return sorted(edges)
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        pytest.param(the_edges, id="edges"),
+        pytest.param(every_code_point, id="every", marks=pytest.mark.release),
+    ],
+)
+def test_code_points_print_as_python_repr_prints_them(codes: Callable[[], list[int]]) -> None:
+    """Every build renders the edges of the table; a release renders all 1.1 million."""
     if unicodedata.unidata_version != table_version():
         pytest.skip(
             f"the table is Unicode {table_version()}, this Python is {unicodedata.unidata_version}"
         )
     template = ChatTemplate("{% for m in messages %}{{ [m.content] }}\n{% endfor %}")
-    codes = [c for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF]
-    for start in range(0, len(codes), BATCH):
-        batch = codes[start : start + BATCH]
+    points = codes()
+    for start in range(0, len(points), BATCH):
+        batch = points[start : start + BATCH]
         got = template.render([{"role": "user", "content": chr(c)} for c in batch])
         want = "".join(f"{[chr(c)]!r}\n" for c in batch)
         if got != want:

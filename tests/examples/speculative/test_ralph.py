@@ -43,7 +43,7 @@ def load(name: str) -> ModuleType:
 
 
 ralph = load("ralph")
-ROOT = 1  # the System node: where the cursor begins
+ROOT = 2  # the System node: where the cursor begins
 
 
 async def until(condition: Callable[[], bool]) -> None:
@@ -109,7 +109,7 @@ async def test_it_loops_fresh_contexts_until_the_model_writes_done(tmp_path: Pat
     assert await h.run("ralph", {"prompt": str(prompt)}) == f"ralph: {prompt} from node {ROOT}"
     await h.settle()
 
-    assert [len(r.walk) for r in h.provider.requests] == [3, 5, 3, 3, 5], "every iteration is fresh"
+    assert [len(r.walk) for r in h.provider.requests] == [4, 6, 4, 4, 6], "every iteration is fresh"
     assert users(h) == ["task 1", "task 2", "task 2"], "the file is read again each iteration"
     assert not h.session.cursor(h.cursor).auto
     assert h.session.cursor(h.cursor).next == Next.Wait
@@ -307,7 +307,7 @@ async def test_a_missing_prompt_file_fails_the_command_before_anything_is_writte
     h = await Harness.create(tmp_path, extensions=[ralph.Ralph()])
     with pytest.raises(Exception, match="FileNotFoundError"):
         await h.run("ralph", {"prompt": str(tmp_path / "nope.md")})
-    assert len(h.nodes()) == 2
+    assert len(h.nodes()) == 3
     await h.close()
 
 
@@ -348,5 +348,5 @@ async def test_the_command_line_is_a_path_and_an_optional_node(tmp_path: Path) -
     assert parse("/ralph PROMPT.md", commands, {}).args == {"prompt": "PROMPT.md"}
     assert parse("/ralph PROMPT.md 1", commands, {}).args == {"prompt": "PROMPT.md", "root": 1}
     found = await h.client.complete(h.cursor, "node", "")
-    assert [c.value for c in found] == ["1", "0"], "newest first, then the root"
+    assert [c.value for c in found] == ["2", "1", "0"], "newest first, then the root"
     await h.close()

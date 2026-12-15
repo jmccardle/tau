@@ -3,6 +3,7 @@ last message, and taking back a pending line (D23 sections 2 and 10, 8C-2)."""
 
 from pathlib import Path
 
+import pytest
 from fakes import FakeProvider, FakeTool, Gate, Reply
 from harness import Harness, scenario
 from textual.app import App
@@ -12,7 +13,7 @@ from tuikit import Gatekeeper, answer, click, press, rest, running, say, shows, 
 
 from tau import Attachments, Author, Body, ItemData, Part, Stop, TextDelta
 
-SYS = 1  # the system node: a new session is Config 0, System 1
+SYS = 2  # the system node: the unset root 0, the Config 1, the System 2 (D39)
 
 
 def users(h: Harness) -> list[tuple[int | None, str, Author]]:
@@ -26,37 +27,39 @@ async def tree_up(pilot: Pilot[None], app: App[None]) -> None:
 
 
 @scenario
-async def test_the_cursor_bar_appears_with_a_second_cursor_and_shows_labels(tmp_path: Path) -> None:
+async def test_the_cursor_bar_shows_the_cursors_and_alt_arrows_and_ctrl_z_say_when_they_cannot(
+    tmp_path: Path,
+) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     async with running(h, tmp_path) as (app, pilot):
-        assert "[0]" not in app.screen_text(), "one cursor needs no tabs"
+        # a single cursor has nowhere to go
+        await press(pilot, "alt+right")
+        await until(pilot, lambda: "there is only one cursor" in app.toasts)
+        assert app.cursor == h.cursor
+        # Ctrl+Z with no message says so
+        await press(pilot, "ctrl+z")
+        await until(pilot, lambda: "there is no message to edit" in app.toasts)
+        assert app.draft == ""
+        # closing the viewed cursor moves the view to another
+        scout = await h.client.open(SYS)
+        await h.set_auto(False, scout)
+        await shows(pilot, app, "[0] 1 ")
+        await press(pilot, "alt+right")
+        await shows(pilot, app, " 0 [1]")
+        await h.client.close_cursor(scout)
+        await until(pilot, lambda: app.cursor == h.cursor)
+        assert any("was closed" in t for t in app.toasts)
+        # the cursor bar appears with a second cursor, and shows labels
+        await until(pilot, lambda: "[0]" not in app.screen_text())  # one cursor needs no tabs
         other = await h.client.open(SYS)
         await h.set_auto(False, other)
-        await shows(pilot, app, "[0] 1 ")
+        await shows(pilot, app, f"[0] {other} ")
         await h.client.set_label(other, "scout")
-        await shows(pilot, app, "[0] 1 scout ")
+        await shows(pilot, app, f"[0] {other} scout ")
         await h.client.set_label(h.cursor, "main")
-        await shows(pilot, app, "[0 main] 1 scout ")
+        await shows(pilot, app, f"[0 main] {other} scout ")
         await h.client.close_cursor(other)
         await until(pilot, lambda: "scout" not in app.screen_text())  # a closed cursor has no tab
-    await h.close()
-
-
-@scenario
-async def test_a_tab_marks_a_working_cursor_and_an_open_question(tmp_path: Path) -> None:
-    gate = Gatekeeper()
-    script = [Reply([Part.Call("a", "ta", "{}")], Stop.Tools), say("done")]
-    h = await Harness.create(
-        tmp_path,
-        provider=FakeProvider(script),
-        tools=[FakeTool("ta", "ran")],
-        extensions=[gate],
-    )
-    async with running(h, tmp_path) as (app, pilot):
-        other = await h.client.open(SYS)
-        await h.client.send(other, "go")
-        await shows(pilot, app, "1 …?")
-        assert "run ta?" not in app.screen_text(), "its question shows when it is viewed"
     await h.close()
 
 
@@ -85,6 +88,7 @@ async def test_alt_arrows_view_the_next_cursor_and_its_walk(tmp_path: Path) -> N
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_switching_watches_the_new_cursor_and_its_sample_in_flight(tmp_path: Path) -> None:
     gate = Gate()
@@ -121,7 +125,8 @@ async def test_a_question_on_another_cursor_shows_when_that_cursor_is_viewed(
     async with running(h, tmp_path) as (app, pilot):
         scout = await h.client.open(SYS)
         await h.client.send(scout, "go")
-        await shows(pilot, app, "1 …?")
+        await shows(pilot, app, "1 …?")  # its tab marks a working cursor with an open question
+        assert "run ta?" not in app.screen_text(), "its question shows when it is viewed"
         await press(pilot, "alt+right")
         await shows(pilot, app, "run ta?")
         await answer(pilot, app)  # the switch draws that cursor's walk again
@@ -133,36 +138,11 @@ async def test_a_question_on_another_cursor_shows_when_that_cursor_is_viewed(
     await h.close()
 
 
-@scenario
-async def test_a_single_cursor_has_nowhere_to_go(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path) as (app, pilot):
-        await press(pilot, "alt+right")
-        await until(pilot, lambda: "there is only one cursor" in app.toasts)
-        assert app.cursor == h.cursor
-    await h.close()
-
-
-@scenario
-async def test_closing_the_viewed_cursor_moves_the_view_to_another(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path) as (app, pilot):
-        scout = await h.client.open(SYS)
-        await h.set_auto(False, scout)
-        await shows(pilot, app, "[0] 1 ")
-        await press(pilot, "alt+right")
-        await shows(pilot, app, " 0 [1]")
-        await h.client.close_cursor(scout)
-        await until(pilot, lambda: app.cursor == h.cursor)
-        assert any("was closed" in t for t in app.toasts)
-    await h.close()
-
-
 # Ctrl+Z: edit the last message
 
 
 @scenario
-async def test_ctrl_z_goes_before_the_last_message_and_puts_its_text_in_the_editor(
+async def test_ctrl_z_undoes_typing_and_on_an_empty_editor_goes_before_the_last_message(
     tmp_path: Path,
 ) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
@@ -170,6 +150,16 @@ async def test_ctrl_z_goes_before_the_last_message_and_puts_its_text_in_the_edit
         await type_line(pilot, "one")
         await press(pilot, "enter")
         await shows(pilot, app, "first")
+        # on a half-typed line, Ctrl+Z is the editor's undo
+        at = (await h.view()).at
+        await type_line(pilot, "half typed")
+        await rest(pilot)
+        await press(pilot, "ctrl+z")
+        await until(pilot, lambda: app.draft != "half typed")
+        assert (await h.view()).at == at, "undo is the editor's: the cursor stayed"
+        await press(pilot, "ctrl+c")  # empty the editor
+        await until(pilot, lambda: app.draft == "")
+        # on an empty editor it goes before the last message and puts its text in the editor
         await press(pilot, "ctrl+z")
         await until(pilot, lambda: app.draft == "one")
         await until(pilot, lambda: "[User] one" not in app.screen_text())
@@ -212,16 +202,6 @@ async def test_ctrl_z_puts_back_what_was_typed_so_resending_attaches_each_file_o
 
 
 @scenario
-async def test_ctrl_z_with_no_message_says_so(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path) as (app, pilot):
-        await press(pilot, "ctrl+z")
-        await until(pilot, lambda: "there is no message to edit" in app.toasts)
-        assert app.draft == ""
-    await h.close()
-
-
-@scenario
 async def test_ctrl_z_on_a_busy_cursor_asks_before_aborting(tmp_path: Path) -> None:
     gate = Gate()
     h = await Harness.create(
@@ -251,7 +231,7 @@ async def test_ctrl_z_on_a_busy_cursor_asks_before_aborting(tmp_path: Path) -> N
 
 
 @scenario
-async def test_up_on_an_empty_editor_takes_back_the_pending_line(tmp_path: Path) -> None:
+async def test_up_takes_back_a_pending_line_but_not_one_the_cursor_took(tmp_path: Path) -> None:
     gate = Gate()
     script = [Reply([Part.Text("one")], gate=gate), say("two")]
     h = await Harness.create(tmp_path, provider=FakeProvider(script))
@@ -259,6 +239,7 @@ async def test_up_on_an_empty_editor_takes_back_the_pending_line(tmp_path: Path)
         await type_line(pilot, "go")
         await press(pilot, "enter")
         await shows(pilot, app, "working…")
+        # Up on an empty editor takes back the pending line
         await type_line(pilot, "wait, no")
         await press(pilot, "enter")
         await shows(pilot, app, "> wait, no")
@@ -266,12 +247,22 @@ async def test_up_on_an_empty_editor_takes_back_the_pending_line(tmp_path: Path)
         await until(pilot, lambda: app.draft == "wait, no")
         await until(pilot, lambda: "> wait, no" not in app.screen_text())
         assert (await h.view()).items == ()
-        gate.release()
+        # a line the cursor took is not taken back: the same line, sent again
+        await press(pilot, "enter")
+        await shows(pilot, app, "> wait, no")
+        gate.release()  # the step ends and takes the line
         await shows(pilot, app, "[Assistant] one")
-        assert [t for _, t, _ in users(h)] == ["go"], "the line was never sent"
+        await shows(pilot, app, "[User] wait, no")
+        await press(pilot, "up")
+        await until(pilot, lambda: app.draft == "wait, no")  # the history again, no reclaim
+        assert [t for _, t, _ in users(h)] == ["go", "wait, no"], (
+            "the line taken back was not sent then (else it would be here twice); the line the "
+            "step took stays"
+        )
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_up_does_not_take_back_another_clients_line(tmp_path: Path) -> None:
     gate = Gate()
@@ -295,26 +286,6 @@ async def test_up_does_not_take_back_another_clients_line(tmp_path: Path) -> Non
     await h.close()
 
 
-@scenario
-async def test_a_line_the_cursor_took_is_not_taken_back(tmp_path: Path) -> None:
-    gate = Gate()
-    script = [Reply([Part.Text("one")], gate=gate), say("two")]
-    h = await Harness.create(tmp_path, provider=FakeProvider(script))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "go")
-        await press(pilot, "enter")
-        await shows(pilot, app, "working…")
-        await type_line(pilot, "late")
-        await press(pilot, "enter")
-        await shows(pilot, app, "> late")
-        gate.release()  # the step ends and takes the line
-        await shows(pilot, app, "[User] late")
-        await press(pilot, "up")
-        await until(pilot, lambda: app.draft == "late")  # the history again, no reclaim
-        assert [t for _, t, _ in users(h)] == ["go", "late"], "the node stays"
-    await h.close()
-
-
 # The tree screen
 
 
@@ -330,12 +301,26 @@ def tree_rows(app: App[None]) -> list[str]:
 
 
 @scenario
-async def test_ctrl_g_shows_the_nodes_with_the_cursor_marked(tmp_path: Path) -> None:
+async def test_the_tree_screen_marks_the_cursor_and_o_opens_a_cursor_at_a_node(
+    tmp_path: Path,
+) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first")]))
     async with running(h, tmp_path) as (app, pilot):
         await type_line(pilot, "one")
         await press(pilot, "enter")
         await shows(pilot, app, "first")
+        at = (await h.view()).at
+        await press(pilot, "ctrl+g")
+        await tree_up(pilot, app)
+        # Ctrl+Z does nothing behind the tree
+        await press(pilot, "ctrl+z")
+        await rest(pilot)
+        assert app.screen.query(Tree), "the tree is still up"
+        assert (await h.view()).at == at
+        assert app.draft == ""
+        await press(pilot, "escape")
+        await until(pilot, lambda: not app.screen.query(Tree))
+        # Ctrl+G shows the nodes with the cursor marked, and leaving moves nothing
         await h.client.set_label(h.cursor, "main")
         await shows(pilot, app, "[0 main]")
         await press(pilot, "ctrl+g")
@@ -348,6 +333,32 @@ async def test_ctrl_g_shows_the_nodes_with_the_cursor_marked(tmp_path: Path) -> 
         await press(pilot, "escape")
         await until(pilot, lambda: not app.screen.query(Tree))
         assert (await h.view()).at == len(h.nodes()) - 1, "leaving moved nothing"
+        # o opens a cursor at the node under the highlight
+        await press(pilot, "ctrl+g")
+        await tree_up(pilot, app)
+        await press(pilot, "up")  # the node before the cursor's: the user message
+        await pilot.pause()
+        await press(pilot, "o")
+        await shows(pilot, app, "[0 main] 1 ")
+        views = [e for e in h.heard if getattr(e, "cursor", None) == 1]
+        assert views, "the session has a second cursor"
+        assert (await h.view(1)).at == SYS + 1, "at the user message"
+        assert app.cursor == h.cursor, "opening does not move the view"
+    await h.close()
+
+
+@scenario
+async def test_l_in_the_tree_labels_the_viewed_cursor(tmp_path: Path) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([]))
+    async with running(h, tmp_path) as (app, pilot):
+        await press(pilot, "ctrl+g")
+        await tree_up(pilot, app)
+        await press(pilot, "l")
+        await until(pilot, lambda: bool(app.screen.query("#text-dialog")))
+        await type_line(pilot, "mine")
+        await press(pilot, "enter")
+        await shows(pilot, app, "[0 mine]")
+        assert [name for name, _ in h.session.labels()] == ["mine"]
     await h.close()
 
 
@@ -375,80 +386,7 @@ async def test_enter_in_the_tree_goes_to_the_highlighted_node(tmp_path: Path) ->
     await h.close()
 
 
-@scenario
-async def test_o_in_the_tree_opens_a_cursor_at_the_node(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "one")
-        await press(pilot, "enter")
-        await shows(pilot, app, "first")
-        await press(pilot, "ctrl+g")
-        await tree_up(pilot, app)
-        await press(pilot, "up")  # the node before the cursor's: the user message
-        await pilot.pause()
-        await press(pilot, "o")
-        await shows(pilot, app, "[0] 1 ")
-        views = [e for e in h.heard if getattr(e, "cursor", None) == 1]
-        assert views, "the session has a second cursor"
-        assert (await h.view(1)).at == 2, "at the user message"
-        assert app.cursor == h.cursor, "opening does not move the view"
-    await h.close()
-
-
-@scenario
-async def test_l_in_the_tree_labels_the_viewed_cursor(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([]))
-    async with running(h, tmp_path) as (app, pilot):
-        await press(pilot, "ctrl+g")
-        await tree_up(pilot, app)
-        await press(pilot, "l")
-        await until(pilot, lambda: bool(app.screen.query("#text-dialog")))
-        await type_line(pilot, "mine")
-        await press(pilot, "enter")
-        await shows(pilot, app, "[0 mine]")
-        assert [name for name, _ in h.session.labels()] == ["mine"]
-    await h.close()
-
-
 # Moves that wait on a dialog hold on to the cursor they began on
-
-
-@scenario
-async def test_ctrl_z_types_as_undo_and_edits_only_on_an_empty_editor(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "one")
-        await press(pilot, "enter")
-        await shows(pilot, app, "first")
-        at = (await h.view()).at
-        await type_line(pilot, "half typed")
-        await rest(pilot)
-        await press(pilot, "ctrl+z")
-        await until(pilot, lambda: app.draft != "half typed")
-        assert (await h.view()).at == at, "undo is the editor's: the cursor stayed"
-        await press(pilot, "ctrl+c")  # empty the editor
-        await until(pilot, lambda: app.draft == "")
-        await press(pilot, "ctrl+z")
-        await until(pilot, lambda: app.draft == "one")
-    await h.close()
-
-
-@scenario
-async def test_ctrl_z_does_nothing_behind_the_tree(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "one")
-        await press(pilot, "enter")
-        await shows(pilot, app, "first")
-        at = (await h.view()).at
-        await press(pilot, "ctrl+g")
-        await tree_up(pilot, app)
-        await press(pilot, "ctrl+z")
-        await rest(pilot)
-        assert app.screen.query(Tree), "the tree is still up"
-        assert (await h.view()).at == at
-        assert app.draft == ""
-    await h.close()
 
 
 @scenario
@@ -475,6 +413,7 @@ async def test_ctrl_n_on_a_busy_cursor_asks_before_leaving(tmp_path: Path) -> No
     await h.close()
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_line_that_met_a_lost_connection_may_have_been_delivered(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([]))

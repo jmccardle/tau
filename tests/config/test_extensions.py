@@ -53,10 +53,22 @@ BUILT_INS = [
     "usage",
 ]  # the extensions, in hook order
 KEYS = sorted(
-    [*BUILT_INS, "bash_guard", "hooks", "mcp", "retry", "router", "search", "token_calls"]
+    [
+        *BUILT_INS,
+        "bash_guard",
+        "code",
+        "hooks",
+        "jobs",
+        "mcp",
+        "recall",
+        "retry",
+        "router",
+        "search",
+        "token_calls",
+    ]
 )
-"""The keys `load` takes: `retry` is a provider wrapper; `bash_guard`, `hooks`, `mcp`, `router`,
-`search` and `token_calls` are off by default."""
+"""The keys `load` takes: `retry` is a provider wrapper; `bash_guard`, `code`, `hooks`, `jobs`,
+`mcp`, `recall`, `router`, `search` and `token_calls` are off by default."""
 MODULE = """
 name = "{name}"
 {extra}
@@ -211,12 +223,15 @@ def test_an_installed_package_comes_after_built_ins_and_before_drop_ins(world: W
         "attachments",
         "base_tools",
         "bash_guard",
+        "code",
         "compaction",
         "fetch",
         "hooks",
+        "jobs",
         "mcp",
         "permissions",
         "prune",
+        "recall",
         "retry",
         "router",
         "search",
@@ -375,11 +390,15 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
     assert result.code == 0
     pad = " " * 14
     lines = result.out.splitlines()
-    assert lines[:36] == [
+    assert lines[:51] == [
         "tau           always     built-in",
-        f"{pad}commands: /model; tools: none",
+        f"{pad}/model         Switch this branch to a configured model.",
+        f"{pad}/cursor_model  Switch this cursor alone to a configured model, wherever it goes: "
+        "its next sample puts the model on the line it stands on.",
+        f"{pad}tools: none",
         "session_name  always     built-in (added by the startup)",
-        f"{pad}commands: /name; tools: none",
+        f"{pad}/name  Show this session's name, or set it (an empty name removes it).",
+        f"{pad}tools: none",
         "agents        on         built-in",
         f"{pad}commands: none; tools: agent",
         "attachments   on         built-in",
@@ -388,18 +407,28 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
         f"{pad}commands: none; tools: {', '.join(BASE_TOOLS)}",
         "bash_guard    off        built-in",
         f"{pad}off (default); to turn it on: tau ext enable bash_guard",
+        "code          off        built-in",
+        f"{pad}off (default); to turn it on: tau ext enable code",
         "compaction    on         built-in",
-        f"{pad}commands: /compact; tools: none",
+        f"{pad}/compact  Summarize this conversation now, on a new line (the old one stays in "
+        "the tree).",
+        f"{pad}tools: none",
         "fetch         on         built-in",
         f"{pad}commands: none; tools: fetch",
         "hooks         off        built-in",
         f"{pad}off (default); to turn it on: tau ext enable hooks",
+        "jobs          off        built-in",
+        f"{pad}off (default); to turn it on: tau ext enable jobs",
         "mcp           off        built-in",
         f"{pad}off (default); to turn it on: tau ext enable mcp",
         "permissions   on         built-in",
         f"{pad}commands: none; tools: none",
         "prune         on         built-in",
-        f"{pad}commands: /prune; tools: none",
+        f"{pad}/prune  Shorten this conversation without a model: old turns become a transcript "
+        "and old tool output goes, on a new line (the old one stays in the tree).",
+        f"{pad}tools: none",
+        "recall        off        built-in",
+        f"{pad}off (default); to turn it on: tau ext enable recall",
         "retry         on         built-in (provider wrapper)",
         f"{pad}commands: none; tools: none",
         "router        off        built-in",
@@ -407,7 +436,14 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
         "search        off        built-in",
         f"{pad}off (default); to turn it on: tau ext enable search",
         "session       on         built-in",
-        f"{pad}commands: /clear, /branch, /tree, /export; tools: none",
+        f"{pad}/clear   Start this conversation again, keeping the system prompt and this "
+        "branch's settings (/undo goes back).",
+        f"{pad}/branch  Open a new cursor on the node this one is on, to try something else from "
+        "here.",
+        f"{pad}/tree    Draw the session's tree as text, with each open cursor where it is.",
+        f"{pad}/export  Write this conversation as Markdown, as `tau export` does without its "
+        "header.",
+        f"{pad}tools: none",
         "skills        on         built-in",
         f"{pad}commands: none; tools: none",
         "step_limit    on         built-in",
@@ -418,7 +454,7 @@ def test_ext_list_prints_a_row_per_source_then_its_reason_or_contents(world: Wor
     shadowed = f"ralph         shadowed   {user_dir(world) / 'ralph.py'}"
     assert shadowed in lines
     assert f"{pad}by project {root / '.tau/extensions/ralph.py'}" in lines
-    assert f"{pad}commands: /go; tools: none" in lines
+    assert f"{pad}/go  Say it." in lines
 
 
 def test_ext_alone_and_a_failed_json_listing_follow_the_usual_exit_codes(world: World) -> None:

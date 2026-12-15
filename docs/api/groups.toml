@@ -17,7 +17,7 @@ reader = "An extension is a module that adds hooks, tools, commands and options 
 names = [
     "Extension", "CursorHook", "ToolHook", "CallDraft", "Subject", "Cursor", "NodeHandle",
     "TreeHandle", "Form", "DefinitionError", "Model", "CursorId", "LabelName", "NodeId",
-    "StepLimit", "Attachments", "Skills", "Compaction", "Permissions", "CommandHooks", "Agents", "Prune", "UndoMarker", "CURSOR_POINTS", "TOOL_POINTS",
+    "StepLimit", "Attachments", "Skills", "Compaction", "Permissions", "CommandHooks", "Agents", "Prune", "CodeMode", "Recall", "Jobs", "UndoMarker", "CURSOR_POINTS", "TOOL_POINTS", "LIFECYCLE_HOOKS",
     "Mcp", "McpServer", "McpOAuth", "McpConfigError",
     "Count", "Basis", "ImageRule", "image_rule", "RequestCount", "Reading", "reading", "counted", "Counter", "CountJob", "CounterAnswer", "Span", "SpanProof",
     "Observation", "Tokens", "TokenCalls", "Tokenizers", "Calibration", "CalibrationStore", "CalibrationError",
@@ -29,7 +29,7 @@ id = "tools"
 title = "Tools"
 reader = "What the model can call. Write a `Tool`, or use the six base tools."
 names = [
-    "Tool", "Progress", "ToolError", "ReadTool", "WriteTool", "EditTool", "GrepTool", "FindTool",
+    "Tool", "Progress", "ToolCaller", "ToolError", "ReadTool", "WriteTool", "EditTool", "GrepTool", "FindTool",
     "BashTool", "base_tools", "Image", "BadImage",
 ]
 
@@ -108,7 +108,7 @@ id = "config"
 title = "Configuration and context"
 reader = "Models, the config files, trust, extension loading, the system prompt."
 names = [
-    "ModelConfig", "model_config", "ConfigError", "ModelCatalog", "ResolvedModel", "ConfigProblem",
+    "ModelConfig", "model_config", "ConfigError", "Unconfigured", "ModelCatalog", "ResolvedModel", "ConfigProblem",
     "LayerText", "read_models", "check_config", "LoadedConfig", "load_config", "UserConfig",
     "Prompts", "prompts", "select_model", "Trusted", "TrustError", "UntrustedProject",
     "DotenvError", "Ask", "Pick", "Layer", "Origin", "Severity", "SourceKind", "SourceState", "ExtensionSource", "ExtensionLoadError", "list_extensions",

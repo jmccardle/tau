@@ -3,7 +3,9 @@
 An extension names its options type in its `options` attribute. Each field is a hint of
 `tau._values` with a plain default (a field with none must be configured). What a field
 holds at a node is the last one set: the layers' `extensions.<name>` (`ModelCatalog`), then the
-`Config` nodes on the node's walk, root to node, each setting only the fields it names. A
+`Config` nodes on the node's walk, root to node, each setting only the fields it names; an unset
+`Config` (D39) sets nothing and starts the fold again, so only those below it count, and
+`{"model": null}` clears the model alone. A
 `list[T]` field's default is a tuple, since a dataclass refuses a list default; the options
 hold a list either way. A
 named type that is looked up in the session (`CursorId`, `LabelName`, `NodeId`) is refused in
@@ -13,11 +15,11 @@ options: stored options are read without one. A `Model` is checked against the c
 import dataclasses
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, Protocol, cast, get_type_hints
 
-from tau._config import ConfigError, ModelConfig, config_fields
+from tau._config import ConfigError, ModelConfig, Unconfigured, config_fields
 from tau._config_keys import ORDER, TIMEOUTS
-from tau._core import Body, Node, Session
+from tau._core import Body, Config, Node, Session
 from tau._model_sections import build_section, model_options_type
 from tau._values import (
     Context,
@@ -37,12 +39,49 @@ if TYPE_CHECKING:  # _config_layers checks options, so it imports us
 
 
 @dataclass(frozen=True)
-class _Fold:
+class Fold:
     """What the `Config` nodes on one node's walk set, folded: the last `model` named, and per
-    extension the options set (each option's last value)."""
+    extension the options set (each option's last value), since `unset`, the nearest unset
+    `Config` on the walk (`None`: there is none). `cleared` is the `Config` that cleared the model
+    (`{"model": null}`) where no later one names one, else `None`."""
 
     model: str | None = None
     extensions: Mapping[str, Mapping[str, object]] = field(default_factory=lambda: {})
+    unset: int | None = None
+    cleared: int | None = None
+
+
+def fold_config(base: Fold, config: Config, node: int | None = None) -> Fold:
+    """`base` with a `Config` (the node `node`) added below it: an unset one starts the fold again
+    (`unset` says where); any other sets its `model`, or clears it (`"model": null`), and, option
+    by option, its extensions' options. `ConfigError` for a `config` that is malformed."""
+    if config.data is None:
+        return Fold(unset=node)
+    set_here = config_fields(config)
+    over = set_here.extensions
+    model, cleared = base.model, base.cleared
+    if set_here.clears_model:
+        model, cleared = None, node
+    elif set_here.model is not None:
+        model, cleared = set_here.model, None
+    return Fold(
+        model,
+        {
+            **base.extensions,
+            **{k: {**base.extensions.get(k, {}), **v} for k, v in over.items()},
+        },
+        base.unset,
+        cleared,
+    )
+
+
+def fold_nodes(walk: Iterable[Node]) -> Fold:
+    """What the `Config` nodes of `walk` (root first) set, folded as a branch's are."""
+    base = Fold()
+    for here in walk:
+        if isinstance(here.body, Body.Config):
+            base = fold_config(base, here.body.config, here.id)
+    return base
 
 
 def option_fields(extension: str, options: object) -> tuple[Field, ...]:
@@ -172,7 +211,7 @@ class ExtensionOptions:
         self._fields: dict[str, tuple[Field, ...]]
         # Per node, the options its walk's Config nodes set. A node never changes, so each is
         # folded once, from its parent's; a node that is no Config shares its parent's.
-        self._folds: dict[int, _Fold] = {}
+        self._folds: dict[int, Fold] = {}
         self.generation = 0  # up by one at each `reload`: the hub compares the forms only then
         self.reload(extensions)
 
@@ -210,13 +249,20 @@ class ExtensionOptions:
         return tuple(self._types)
 
     def model(self, node: int) -> str:
-        """The qualified name of the last model a `Config` on `node`'s walk names: the model the
-        next sample from there uses. `ConfigError` if none names one, or a `Config` on the walk
-        is malformed."""
-        name = self._fold(node).model
-        if name is None:
-            raise ConfigError("config is missing 'model'")
-        return name
+        """The qualified name of the last model a `Config` on `node`'s walk names (below its
+        nearest unset one): the model the next sample from there uses. `Unconfigured` naming the
+        `Config` that cleared the model if one did and none below it names one, else naming the
+        unset `Config` if none below it names one; `ConfigError` if none names one on a walk
+        without an unset `Config` (a session from before D39), or a `Config` on the walk is
+        malformed."""
+        fold = self._fold(node)
+        if fold.model is not None:
+            return fold.model
+        if fold.cleared is not None:
+            raise Unconfigured(fold.cleared, cleared=True)
+        if fold.unset is not None:
+            raise Unconfigured(fold.unset)
+        raise ConfigError("config is missing 'model'")
 
     def models(self) -> tuple[str, ...]:
         """The qualified names of the models the catalog defines, in file order."""
@@ -242,10 +288,10 @@ class ExtensionOptions:
         layered = self._catalog().extensions.get(extension, {})
         return {**layered, **self._fold(node).extensions.get(extension, {})}
 
-    def _fold(self, node: int) -> _Fold:
+    def _fold(self, node: int) -> Fold:
         tree = self._session.tree
         chain: list[Node] = []
-        base = _Fold()
+        base = Fold()
         current: int | None = node
         while current is not None:
             if current in self._folds:
@@ -256,15 +302,7 @@ class ExtensionOptions:
             current = here.parent
         for here in reversed(chain):
             if isinstance(here.body, Body.Config):
-                set_here = config_fields(here.body.config)
-                over = set_here.extensions
-                base = _Fold(
-                    base.model if set_here.model is None else set_here.model,
-                    {
-                        **base.extensions,
-                        **{k: {**base.extensions.get(k, {}), **v} for k, v in over.items()},
-                    },
-                )
+                base = fold_config(base, here.body.config, here.id)
             self._folds[here.id] = base
         return base
 
@@ -348,3 +386,46 @@ class ExtensionOptions:
                 problems: list[str] = check(list(self._tool_names()), list(new))
                 if problems:
                     raise ConfigError("\n".join(problems))
+
+
+class OptionsReader(Protocol):
+    """What a handle reads and checks options by: the driver's `ExtensionOptions`."""
+
+    def at(self, extension: str, node: int) -> Any:
+        """The extension's options instance at `node`."""
+        ...
+
+    def check_config(
+        self, at: int, model: str | None, extensions: Mapping[str, Mapping[str, object]]
+    ) -> None:
+        """Raise `ConfigError` unless a `Config` node under `at` setting `model` and `extensions`
+        is valid: a model in the catalog, options that fit their extension's type once folded."""
+        ...
+
+    def model(self, node: int) -> str:
+        """The qualified name of the model the branch at `node` is on; `ConfigError` if none."""
+        ...
+
+    def models(self) -> tuple[str, ...]:
+        """The qualified names of the models the catalog defines."""
+        ...
+
+    def resolved(self, name: str) -> ModelConfig:
+        """The model named exactly `name` (qualified), as the next sample resolves it;
+        `ConfigError` if the catalog has none."""
+        ...
+
+    def model_options(self, extension: str, model: str) -> Any:
+        """The extension's section of the model `model`, as its `model_options` type;
+        `ConfigError` if it declares none or the section does not fit."""
+        ...
+
+    def save(self, extension: str, changes: Mapping[str, object]) -> None:
+        """Set the extension's options in the user's config file; `ConfigError` if they do not
+        fit, or there is no file to write."""
+        ...
+
+    def saved(self, extension: str) -> Mapping[str, object]:
+        """The options the user's config file itself sets for the extension, as JSON values;
+        `ConfigError` if there is no file to read."""
+        ...

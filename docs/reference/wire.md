@@ -41,7 +41,7 @@ A JSON object as Python holds it: what a schema or a decoded JSON object is type
 ## PROTOCOL
 
 ```python
-PROTOCOL: Final = 3
+PROTOCOL: Final = 4
 ```
 
 The wire protocol's version. D12: a version marks a released protocol. It goes up by one at a
@@ -50,7 +50,9 @@ release whose `docs/protocol.schema.json` differs from the last tag's, never per
 may carry images, `input` and `send` take them, and `image` reads one's bytes; and (D32)
 `complete` and `complete_line` answer `Completion`s, a `Notice` names its cursor, extension and
 level, the event `Commands` carries the command forms, and `models` answers the catalog's models
-as `ModelInfo`s.
+as `ModelInfo`s. 4 is 0.19's (D39): `Config.data` may be null (an unset config), and every new
+session's root is such an unset `Config`; `CursorView` carries the cursor's `reference`, and
+`set_reference` sets or clears it.
 
 ## ProtocolError
 

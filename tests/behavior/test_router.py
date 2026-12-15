@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,13 @@ from shipped import shipped
 
 from tau import (
     Appended,
+    Author,
     Body,
     Client,
     ConfigError,
+    Cursor,
     Event,
+    Model,
     Notice,
     Part,
     Stop,
@@ -46,6 +50,7 @@ TABLE = {
     "when": ["```", r"(?i)\b(prove|derive)\b", "^.{0,24}$", "(?s)."],
     "use": ["coder", "think", "cheap", "main"],
 }
+NARROW = {"when": ["prove"], "use": ["think"]}
 
 
 def catalog(**options: object) -> Any:
@@ -94,6 +99,39 @@ def story(h: Harness) -> list[str]:
     return out
 
 
+def own(h: Harness) -> list[str]:
+    """The cursor's reference walk below its unset `Config` (its configuration branch), as
+    `story` gives a walk."""
+    reference = h.session.cursor(h.cursor).reference
+    assert reference is not None, "the cursor has no reference"
+    walk = h.session.tree.walk(reference)
+    start = max(
+        i
+        for i, n in enumerate(walk)
+        if isinstance(n.body, Body.Config) and n.parent is not None and n.body.config.data is None
+    )
+    out: list[str] = []
+    for node in walk[start + 1 :]:
+        match node.body:
+            case Body.Config(config=config):
+                out.append(f"config {config.data}")
+            case Body.Custom(kind=kind, data=data):
+                out.append(f"custom {kind} {data}")
+            case _:
+                out.append(type(node.body).__name__)
+    return out
+
+
+def routers(h: Harness) -> list[str]:
+    """The nodes on the cursor's line that the router wrote: its `Config` and `route` nodes."""
+    walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
+    return [
+        f"{type(n.body).__name__} {n.body.config.data if isinstance(n.body, Body.Config) else ''}"
+        for n in walk
+        if n.by == Author.Extension("router")
+    ]
+
+
 async def listen(client: Client, heard: list[Event]) -> None:
     async for event in client:
         heard.append(event)
@@ -115,28 +153,30 @@ async def test_each_input_is_routed_by_its_text_and_a_node_is_written_only_on_a_
         await say_to(h, text)
     assert used(provider) == ["cheap", "cheap", "think", "coder", "main", "cheap"]
     assert story(h) == [
+        "Core config None",  # the unset root (D39)
         'Core config {"model": "main"}',
         "System",
-        'Extension config {"model": "cheap"}',
-        'custom route {"model": "cheap", "why": "/^.{0,24}$/"}',
+        'Extension config {"model":"cheap"}',
+        'custom route {"model": "cheap", "why": "/^.{0,24}$/", "was": "main", "on": "line"}',
         "user 'hi'",
         "assistant",
         "user 'hello again'",
         "assistant",
-        'Extension config {"model": "think"}',
-        'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/"}',
+        'Extension config {"model":"think"}',
+        'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/", '
+        '"was": "cheap", "on": "line"}',
         "user 'prove that the square root of 2 is irrational'",
         "assistant",
-        'Extension config {"model": "coder"}',
-        'custom route {"model": "coder", "why": "/```/"}',
+        'Extension config {"model":"coder"}',
+        'custom route {"model": "coder", "why": "/```/", "was": "think", "on": "line"}',
         "user '```py\\nprint(1)\\n```'",
         "assistant",
-        'Extension config {"model": "main"}',
-        'custom route {"model": "main", "why": "/(?s)./"}',
+        'Extension config {"model":"main"}',
+        'custom route {"model": "main", "why": "/(?s)./", "was": "coder", "on": "line"}',
         "user 'now explain what that code does, in detail please'",
         "assistant",
-        'Extension config {"model": "cheap"}',
-        'custom route {"model": "cheap", "why": "/^.{0,24}$/"}',
+        'Extension config {"model":"cheap"}',
+        'custom route {"model": "cheap", "why": "/^.{0,24}$/", "was": "main", "on": "line"}',
         "user 'ok'",
         "assistant",
     ]
@@ -178,7 +218,9 @@ async def test_a_prefix_forces_a_model_and_is_not_sent(tmp_path: Path) -> None:
         "user '!oops what is this'",
         "user 'hello there'",
     ]
-    assert 'custom route {"model": "think", "why": "prefix"}' in story(h)
+    assert 'custom route {"model": "think", "why": "prefix", "was": "main", "on": "line"}' in story(
+        h
+    )
     await h.close()
 
 
@@ -207,7 +249,10 @@ async def test_two_inputs_in_one_step_are_routed_each_but_sampled_once(tmp_path:
     await h.step()
     await h.settle()
     assert used(provider) == ["cheap"], "the last input's route, for both"
-    assert 'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/"}' in story(h)
+    assert (
+        'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/", '
+        '"was": "main", "on": "line"}'
+    ) in story(h)
     await h.close()
 
 
@@ -230,7 +275,13 @@ async def test_a_later_gate_that_refuses_the_input_leaves_the_routers_nodes_behi
     )
     await say_to(h, "prove it")
     assert "not today" in h.notices()
-    assert [line.split()[0] for line in story(h)] == ["Core", "System", "Extension", "custom"]
+    assert [line.split()[0] for line in story(h)] == [
+        "Core",
+        "Core",
+        "System",
+        "Extension",
+        "custom",
+    ]
     assert not [n for n in h.nodes() if isinstance(n.body, Body.User)], "no input was delivered"
     await h.close()
 
@@ -253,10 +304,195 @@ async def test_once_puts_the_branch_back_after_the_turns_last_reply(tmp_path: Pa
     )
     await say_to(h, "prove it")
     assert used(provider) == ["think", "think"], "a tool batch is the same turn"
-    assert story(h)[-3:] == ["Results", "assistant", 'Extension config {"model": "main"}']
+    assert story(h)[-3:] == ["Results", "assistant", 'Extension config {"model":"main"}']
     await say_to(h, "tell me a long story about the sea")
     assert used(provider) == ["think", "think", "main"]
-    assert len([line for line in story(h) if "config" in line]) == 3, "root, go, back"
+    assert len([line for line in story(h) if "config" in line]) == 4, "unset root, root, go, back"
+    await h.close()
+
+
+@scenario
+async def test_once_puts_a_line_that_had_no_model_back_on_none(tmp_path: Path) -> None:
+    provider = FakeProvider([say("done"), say("again")])
+    h = await Harness.create(
+        tmp_path,
+        provider=provider,
+        extensions=[shipped("router")],
+        catalog=catalog(once=True),
+        unconfigured=True,
+    )
+    await say_to(h, "prove it")
+    assert story(h) == [
+        "Core config None",
+        "System",
+        'Extension config {"model":"think"}',
+        'custom route {"model": "think", "why": "/(?i)\\\\b(prove|derive)\\\\b/", '
+        '"was": null, "on": "line"}',
+        "user 'prove it'",
+        "assistant",
+        'Extension config {"model":null}',
+    ], "back to no model: a Config that clears the one the router set"
+    await say_to(h, "tell me a long story about the sea")
+    assert used(provider) == ["think", "main"], "the next turn is routed from no model again"
+    assert story(h)[-1] == 'Extension config {"model":null}'
+    await h.close()
+
+
+@scenario
+async def test_once_puts_back_a_route_of_an_earlier_turn_when_turned_on_later(
+    tmp_path: Path,
+) -> None:
+    h, provider = await start(tmp_path, 2, **NARROW)
+    await say_to(h, "prove it")  # no `once`: the route stays
+    await h.configure("router", {"once": True})
+    await say_to(h, "tell me more about it")
+    assert used(provider) == ["think", "think"]
+    assert story(h)[-1] == 'Extension config {"model":"main"}', "the route is put back now"
+    await h.close()
+
+
+@scenario
+async def test_once_puts_back_nothing_where_something_else_changed_the_model(
+    tmp_path: Path,
+) -> None:
+    h, provider = await start(tmp_path, 3, **NARROW)
+    await say_to(h, "prove it")
+    await h.run("model", {"model": "coder"})
+    await h.settle()
+    await h.configure("router", {"once": True})
+    await say_to(h, "tell me more about it")
+    await h.run("model", {"model": "think"})  # the routed model again, but set by /model
+    await h.settle()
+    await say_to(h, "and the rest of it")
+    assert used(provider) == ["think", "coder", "think"]
+    assert story(h)[-1] == "assistant", "the router did not set the model in force: no restore"
+    assert len(routers(h)) == 2, "the route's two nodes, and nothing since"
+    await h.close()
+
+
+@scenario
+async def test_once_puts_back_nothing_for_a_route_node_that_records_nothing(
+    tmp_path: Path,
+) -> None:
+    """A session written before `route` nodes said what they replaced."""
+
+    class OldRoute:
+        name = "old_route"
+
+        def __init__(self) -> None:
+            self.commands = (self.old,)
+
+        async def old(self, cursor: Cursor) -> None:
+            """Write a route as the router once did."""
+            cursor.set_model(Model("think"))
+            cursor.write(Body.Custom("route", json.dumps({"model": "think", "why": "/prove/"})))
+
+    provider = FakeProvider([say("done")])
+    h = await Harness.create(
+        tmp_path,
+        config=model_config("main"),
+        provider=provider,
+        extensions=[shipped("router"), OldRoute()],
+        catalog=catalog(**NARROW, once=True),
+    )
+    await h.run("old")
+    await h.settle()
+    await say_to(h, "tell me more about it")
+    assert used(provider) == ["think"]
+    assert story(h)[-1] == "assistant", "nothing recorded, so nothing to put back"
+    await h.close()
+
+
+@scenario
+async def test_a_sticky_route_on_a_line_following_cursor_stays_on_its_line(
+    tmp_path: Path,
+) -> None:
+    h, provider = await start(tmp_path, 2, **NARROW)
+    await say_to(h, "prove it")
+    await h.go_to(system(h))
+    await h.settle()
+    await say_to(h, "start over somewhere else")
+    assert used(provider) == ["think", "main"], "the route belongs to the line it was written on"
+    await h.close()
+
+
+# A cursor with its own model (`/cursor_model`, D39 section 3)
+
+
+async def with_own_model(
+    tmp_path: Path, replies: int, **options: object
+) -> tuple[Harness, FakeProvider]:
+    """Session model `main`; the cursor's own model `coder`; `prove` routes to `think`."""
+    h, provider = await start(tmp_path, replies, **{**NARROW, **options})
+    await h.run("cursor_model", {"model": "coder"})
+    await h.settle()
+    return h, provider
+
+
+def system(h: Harness) -> int:
+    return next(n.id for n in h.nodes() if isinstance(n.body, Body.System))
+
+
+def route(model: str, why: str, was: str) -> str:
+    return f'custom route {{"model": "{model}", "why": "{why}", "was": "{was}", "on": "cursor"}}'
+
+
+@scenario
+async def test_a_cursor_with_its_own_model_is_routed_on_its_reference_and_once_puts_it_back(
+    tmp_path: Path,
+) -> None:
+    h, provider = await with_own_model(tmp_path, 4, once=True)
+    await say_to(h, "prove it")
+    await say_to(h, "tell me more about it")
+    await say_to(h, "!think and again")
+    await say_to(h, "and the rest of it")
+    assert used(provider) == ["think", "coder", "think", "coder"]
+    assert own(h) == [
+        'config {"model":"coder"}',
+        'config {"model":"think"}',
+        route("think", "/prove/", "coder"),
+        'config {"model":"coder"}',
+        'config {"model":"think"}',
+        route("think", "prefix", "coder"),
+        'config {"model":"coder"}',
+    ]
+    assert routers(h) == [], "nothing on the line: the session's model is as it was"
+    assert h.notices() == ["now on think (/prove/)", "now on think (prefix)"]
+    await h.close()
+
+
+@scenario
+async def test_a_sticky_route_on_a_cursor_with_its_own_model_follows_the_cursor(
+    tmp_path: Path,
+) -> None:
+    h, provider = await with_own_model(tmp_path, 3)
+    await say_to(h, "prove it")
+    await say_to(h, "tell me more about it")
+    await h.go_to(system(h))
+    await h.settle()
+    await say_to(h, "start over somewhere else")
+    assert used(provider) == ["think", "think", "think"]
+    assert own(h) == [
+        'config {"model":"coder"}',
+        'config {"model":"think"}',
+        route("think", "/prove/", "coder"),
+    ]
+    assert routers(h) == []
+    await h.close()
+
+
+@scenario
+async def test_once_puts_back_nothing_where_the_cursors_own_model_was_changed(
+    tmp_path: Path,
+) -> None:
+    h, provider = await with_own_model(tmp_path, 2)
+    await say_to(h, "prove it")
+    await h.run("cursor_model", {"model": "main"})
+    await h.settle()
+    await h.configure("router", {"once": True})
+    await say_to(h, "tell me more about it")
+    assert used(provider) == ["think", "main"]
+    assert own(h)[-1] == 'config {"model":"main"}', "nothing appended after /cursor_model"
     await h.close()
 
 
@@ -280,7 +516,7 @@ async def test_an_abort_in_the_tool_phase_leaves_the_branch_on_the_routed_model(
     assert story(h)[-3:] == ["user 'prove it'", "assistant", "Results"], "no reply, so no restore"
     assert [line for line in story(h) if "config" in line][
         -1
-    ] == 'Extension config {"model": "think"}'
+    ] == 'Extension config {"model":"think"}'
     await h.close()
 
 

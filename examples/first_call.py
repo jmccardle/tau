@@ -28,7 +28,7 @@ def text(body: Body) -> str:
         case Body.Assistant(parts=parts):
             return " ".join(f"<{type(p).__name__}> {getattr(p, 'text', p)}" for p in parts)
         case Body.Config(config=config):
-            return config.data
+            return "unset" if config.data is None else config.data
         case _:
             return str(getattr(body, "text", body))
 

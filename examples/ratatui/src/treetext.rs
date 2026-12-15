@@ -163,7 +163,14 @@ pub fn describe(node: &Node) -> (Tag, &'static str, String) {
         }
         Body::Results(results) => (Tag::Tool, "tool", plural(results.len(), "result", None)),
         Body::System(_) => (Tag::System, "system", "system prompt".to_owned()),
-        Body::Config(config) => (Tag::Structural, "config", config_line(&config.data)),
+        Body::Config(config) => (
+            Tag::Structural,
+            "config",
+            config
+                .data
+                .as_deref()
+                .map_or_else(|| "unset".to_owned(), config_line),
+        ),
         Body::Custom { kind, .. } => (Tag::Structural, "custom", kind.clone()),
     }
 }

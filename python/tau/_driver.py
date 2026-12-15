@@ -16,8 +16,8 @@ rules about performing one effect:
 - A question open when its cursor is aborted or sent elsewhere is declined, and so is one asked
   later in that step; a question never waits on a client being there (D16 section 3).
 - A sample is offered the tools its `pre_sample` hooks left in `subject.tools` (all if none did),
-  and a call it makes to a registered tool outside the offer is `Err("tool not offered: X")`
-  without running any hook (a reply this driver did not sample is not checked).
+  and its reply records a choice (`tau._reach`); a call to a registered tool outside what its reply
+  records is `Err("tool not offered: X")` without running any hook, after a restart too.
 - Every change a client could see is published by one comparison (`Hub.sync`), after each
   call, each pump pass, and each handle write; nothing is announced by hand.
 - A failure of the driver cancels every effect in flight; `stop()` cancels
@@ -44,7 +44,7 @@ from tau._builtin import Tau
 from tau._calls import Calls, frontend
 from tau._client import LocalClient
 from tau._clock import SystemClock
-from tau._commands import CommandTable, assemble_commands
+from tau._commands import CommandTable, assemble_commands, rescan
 from tau._config import ConfigError
 from tau._config_layers import ModelCatalog
 from tau._core import Answer, Busy, Ending, Hook, ItemData, Job, Session
@@ -63,7 +63,8 @@ from tau._events import LiveDelta, Notice
 from tau._handles import Handles, Subject
 from tau._hook_order import HookOrder
 from tau._hub import Hub
-from tau._lifecycle import Lifecycle, configured_timeouts
+from tau._lifecycle import Lifecycle, configured_timeouts, names_not_in, tell_all, told
+from tau._lifecycle_hooks import LifecycleHooks
 from tau._meter import Counts
 from tau._model_list import listed_from, model_list
 from tau._options import ExtensionOptions
@@ -71,7 +72,6 @@ from tau._protocols import (
     Clock,
     Extension,
     Provider,
-    Rescanning,
     Tool,
     check_extensions,
     check_tools,
@@ -79,6 +79,7 @@ from tau._protocols import (
     reverser_of,
 )
 from tau._questions import Questions
+from tau._reach import offered_in
 from tau._tools import assemble_tools
 from tau._user_config import UserConfig
 from tau._values import Context, Kind
@@ -103,8 +104,8 @@ class _Outstanding:
 @dataclass(frozen=True)
 class DriverState:
     """What a harness reads to tell quiet from busy: the effects running (`units`), whether the
-    pump has something to do (`queued`: a report or poke to take, or a busy cursor with no
-    effect out; never once the driver has failed or stopped, when the session may be closed),
+    pump has something to do (`queued`: a report or poke to take, a busy cursor with no effect
+    out, or a lifecycle hook due or running; never once the driver has failed or stopped),
     the questions open, the effects parked in the driver (`parked`: an effect with a question
     open or a handle's `rest` or `close_cursor` out waits for an answer or another cursor, and
     counts once however many it has out), what the driver died of, and whether it was stopped.
@@ -158,6 +159,8 @@ class Driver:
     while nothing is in flight.
     """
 
+    _life_hooks: LifecycleHooks  # made after the hub, which tells it what it saw
+
     def __init__(  # noqa: PLR0913 - the driver is given each thing it drives or asks
         self,
         session: Session,
@@ -206,6 +209,7 @@ class Driver:
             self._model_at,
             lambda: (self._commands.generation, self._options.generation, self._catalog),
             lambda: (self._commands.forms_now(), listed_from(self._catalog, self._options)),
+            lambda opened, closed: self._life_hooks.saw(opened, closed),  # noqa: PLW0108
         )
         self._tasks = Tasks()
         self._poke = partial(self._queue.put_nowait, None)  # wake the pump
@@ -225,7 +229,7 @@ class Driver:
         self._handles = Handles(
             session,
             self._ask,
-            lambda client, notice: safe(partial(_tell, self._life, self._hub, client, notice))(),
+            lambda client, notice: safe(partial(told, self._life, self._hub, client, notice))(),
             self.clock.now,
             safe(self._poke),
             safe(self._hub.sync),
@@ -244,12 +248,25 @@ class Driver:
             lambda: self._life.starting(),  # noqa: PLW0108 - made later
             lambda name: reverser_of(self._extensions, name),
             lambda c: self._leavers.until_left(c, lambda: _running(self._failure, self._stopped)),
+            lambda cursor, closed: self._life_hooks.reopened(cursor, closed),  # noqa: PLW0108
         )
         self._life = Lifecycle(
             self._handles.lifecycle,
             lambda name: configured_timeouts(self._catalog.timeouts)(name),  # noqa: PLW0108
-            partial(_tell_all, self._hub),
+            partial(tell_all, self._hub),
             self._check,
+        )
+        self._life_hooks = LifecycleHooks(
+            lambda: self._extensions,
+            self._handles.tree,
+            lambda name: configured_timeouts(self._catalog.timeouts)(name),  # noqa: PLW0108
+            self._life.report,
+            rest=self.rest,
+            resting=lambda c: (
+                c not in session.cursors() or not (session.cursor(c).busy or c in self._out)
+            ),
+            live=lambda: self._failure is None and not self._stopped,
+            spawn=self._tasks.spawn,
         )
         self._changing = frontend(self._check, self._hub, self._poke)
         self._commands = CommandTable(
@@ -265,7 +282,7 @@ class Driver:
             at_rest=lambda c: not (session.cursor(c).busy or c in self._out),
             spawn=lambda coro: self._tasks.spawn(coro, effect=True),
             on_loop=safe,
-            rescan=lambda: _rescan(self._extensions, self._commands, self._hub),
+            rescan=lambda: rescan(self._extensions, self._commands, self._hub),
         )
         self._image_gate = image_gate(
             self._providers, lambda: self._catalog, session, self._options.model
@@ -284,6 +301,8 @@ class Driver:
             rest=self.rest,
             left=self._leavers.left,
             image_gate=self._image_gate,
+            aborted=self._life_hooks.aborted,
+            reopened=self._life_hooks.reopened,
         )
         # effect -> waits on cursors it has out
         self._waits: Counter[asyncio.Task[None]] = Counter()
@@ -354,8 +373,9 @@ class Driver:
         a failure is reported, not raised), the new set is adopted (options, tools, tool owners,
         commands; every folded `Config` forgotten), and the new extensions are started in load
         order. An extension object in both lists is neither stopped nor started. Clients are sent
-        `Commands` if the forms changed. A `start` that fails stops those this reload started, and
-        the driver adopts the extensions both lists share alone; `ExtensionLoadError` names it.
+        `Commands` if the forms changed; then each extension's `session_reload` runs. A `start`
+        that fails stops those this reload started, and the driver adopts the extensions both
+        lists share alone (no `session_reload`); `ExtensionLoadError` names it.
         There is no way back to the old instances: restarting is the safer path. The tree is not
         rewritten: a `Config` node that sets options of an extension no longer here (or no longer
         fitting its type) fails when it is read (`ConfigError`), not now."""
@@ -375,30 +395,36 @@ class Driver:
         self._life.held = True
         try:
             await self._life.stop([o for o in old if not any(o is e for e in fitted.every)])
-            self._hub.forget_standing(_names_not_in(old, kept))
+            self._hub.forget_standing(names_not_in(old, kept))
             self._apply(fitted)
             try:
                 await self._life.start(fitted.every)
             except BaseException:
                 self._apply(_fitted(self._given, self._catalog, kept))
-                self._hub.forget_standing(_names_not_in(fitted.every, kept))
+                self._hub.forget_standing(names_not_in(fitted.every, kept))
                 raise
         finally:
             self._life.held = False
             self._hub.sync()  # what an extension that is gone showed; the forms
             self._poke()
+        await self._life_hooks.session("session_reload", self._extensions)
 
     # Lifecycle
 
     async def start(self) -> None:
-        """Run each extension's `start`, in load order, then start the pump. Call inside the
-        running loop, once. A `start` that raises or outlives its timeout stops the ones started
-        before it (reverse order) and raises `ExtensionLoadError` naming it; the pump never runs,
-        and the driver is stopped."""
+        """Run each extension's `start`, then each `session_new`, in load order, then start the
+        pump. Call inside the running loop, once. A `start` or `session_new` that raises or
+        outlives its timeout stops the extensions started (reverse order) and raises
+        `ExtensionLoadError` naming it; the pump never runs, and the driver is stopped."""
         self._home = (asyncio.get_running_loop(), threading.get_ident())
         self._life.held = True
         try:
             await self._life.start(self._extensions)
+            try:
+                await self._life.session_new(self._extensions, self._handles.tree)
+            except BaseException:
+                await self._life.stop(self._life.started())
+                raise
         except BaseException:
             self._stopped = True
             self._hub.end()
@@ -409,8 +435,9 @@ class Driver:
         self._tasks.spawn(self._pump())
 
     async def stop(self) -> None:
-        """Cancel everything without answering, as a crash would; then stop every started
-        extension in reverse load order (its spawned tasks cancelled, then its `stop`; a failure is
+        """Cancel everything without answering, as a crash would (a lifecycle hook due is dropped);
+        then each `session_close` and stop every started extension, each in reverse load order
+        (its spawned tasks cancelled, then its `stop`; a failure in either is
         written to stderr and the next one runs). `rest` and every frontend call raise from now
         on; client streams end, later ones at once."""
         self._stopped = True
@@ -418,6 +445,7 @@ class Driver:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await self._life_hooks.session("session_close", self._life.started()[::-1])
         await self._life.stop(self._life.started())
         self._hub.end()
         self._commands.clear()
@@ -437,6 +465,7 @@ class Driver:
             and not self._stopped
             and (
                 not self._queue.empty()
+                or self._life_hooks.pending()
                 or any(
                     self.session.cursor(c).busy and c not in self._out
                     for c in self.session.cursors()
@@ -531,8 +560,8 @@ class Driver:
         try:
             while self._failure is None:
                 for cursor in () if self._life.held else self.session.cursors():
-                    if cursor in self._out:
-                        continue
+                    if cursor in self._out or cursor not in self.session.cursors():
+                        continue  # out, or closed by an effect this pass started (an eager loop)
                     if not self.session.cursor(cursor).busy:
                         self._questions.rested(cursor)
                         continue
@@ -633,12 +662,13 @@ class Driver:
             return input_checked(effect, partial(self._image_gate, self.session.cursor(cursor).at))
         return effect
 
-    def _offered_tools(self, cursor: int) -> tuple[Tool, ...]:
-        """The tools a sample of `cursor` is offered: its `pre_sample` hooks' choice, once."""
+    def _offered_tools(self, cursor: int) -> tuple[tuple[Tool, ...], bool]:
+        """The tools a sample of `cursor` is offered: its `pre_sample` hooks' choice, once; and
+        whether they chose (its reply records the offer only then: `tau._reach`)."""
         offered = self._offered.pop(cursor, None)
         tools = tuple(t for n, t in self._tools.items() if offered is None or n in offered)
         self._made_with[cursor] = (self.session.cursor(cursor).at, tuple(t.name for t in tools))
-        return tools
+        return tools, offered is not None
 
     def _dispatch(self, cursor: int, job: Job) -> None:
         session = self.session
@@ -655,7 +685,7 @@ class Driver:
                     self._catalog,
                     session,
                     cursor,
-                    self._offered_tools(cursor),
+                    *self._offered_tools(cursor),
                     live,
                     self._options.model,
                 )
@@ -681,9 +711,7 @@ class Driver:
                         batch=node,
                         tool_keywords=self._tool_keywords,
                         on_progress=live,
-                        offered=_offer_of(
-                            self._made_with.get(cursor), session.tree.node(node).parent
-                        ),
+                        offered=offered_in(session.tree.node(node).body),
                         image_problem=gate,
                     )
                     for c in calls
@@ -724,21 +752,6 @@ def _counter_failed(hub: Hub, cursor: int, text: str) -> None:
     hub.notify(None, Notice(text, cursor, None, "warning"))
 
 
-def _tell_all(hub: Hub, notice: Notice) -> None:
-    """A notice to every client, after what is pending is published."""
-    hub.sync()
-    hub.notify(None, notice)
-
-
-def _offer_of(
-    made: tuple[int, tuple[str, ...]] | None, parent: int | None
-) -> tuple[str, ...] | None:
-    """The names of the tools offered to the sample that wrote a reply whose parent is `parent`,
-    if this driver took that sample from `made` (its cursor's last: where it began, what it was
-    offered). A reply from before a reload, or one a cursor went back to, is not known."""
-    return made[1] if made is not None and made[0] == parent else None
-
-
 # What the pump and the effects never take for a failure: the driver's own cancelling, and the
 # process being told to go.
 _PASSES = (asyncio.CancelledError, KeyboardInterrupt, SystemExit, GeneratorExit)
@@ -775,26 +788,3 @@ def _cancel(outs: dict[int, _Outstanding], cursor: int) -> None:
     if out is None:
         raise RuntimeError(f"cursor {cursor}: abort cancels an effect, but none is out")
     out.cancel()
-
-
-def _rescan(extensions: Sequence[Extension], commands: CommandTable, hub: Hub) -> None:
-    """Ask each extension that has a `rescan` (the commands it lists come from files) whether its
-    commands changed, and run the new ones if any did; clients are sent them (`Commands`)."""
-    changed = [e.rescan() for e in extensions if isinstance(e, Rescanning)]
-    if any(changed):
-        commands.use(assemble_commands(extensions))
-        hub.sync()
-
-
-def _tell(life: Lifecycle, hub: Hub, client: str | None, notice: Notice) -> None:
-    """A handle's notice: one to everyone told by an extension's `start` stands (the hub sends it
-    to each client that connects later too); any other goes to who is there."""
-    if client is None and life.starting():
-        hub.stand(notice)
-    else:
-        hub.notify(client, notice)
-
-
-def _names_not_in(extensions: Sequence[Extension], kept: Sequence[Extension]) -> set[str]:
-    """The names of `extensions` that are not (the same objects as) any of `kept`."""
-    return {e.name for e in extensions if not any(e is k for k in kept)}

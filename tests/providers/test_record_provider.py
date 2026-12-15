@@ -338,7 +338,12 @@ async def test_the_builtin_tool_case_is_one_raw_gemini_request_that_replays(
     async with replayed(case_dir, tmp_path) as run:
         assert run.replies == run.expected == [reply]
         assert [m is not None and m["usage"] for m in run.metas] == [reply["usage"]]
-        assert [type(n.body) for n in run.walk] == [Body.Config, Body.System, Body.User]
+        assert [type(n.body) for n in run.walk] == [
+            Body.Config,
+            Body.Config,
+            Body.System,
+            Body.User,
+        ]
         assert len(run.sent) == 1
         with pytest.raises(ValueError, match="no driver"):
             _ = run.driver

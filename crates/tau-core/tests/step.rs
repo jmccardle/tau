@@ -119,7 +119,7 @@ fn send(s: &mut Session, cursor: u64, t: &str) {
 
 #[test]
 fn each_outcome_records_who_produced_it() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "look");
     let mut samples = 0;
     let mut step = Step::wake(&s, c, false);
@@ -163,7 +163,7 @@ fn each_outcome_records_who_produced_it() {
 
 #[test]
 fn post_hooks_run_on_synced_data_and_pre_phase_writes_share_one_sync() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     s.outbox.clear();
     send(&mut s, c, "look");
     let mut samples = 0;
@@ -201,6 +201,7 @@ fn post_hooks_run_on_synced_data_and_pre_phase_writes_share_one_sync() {
             Record::Write { .. } => "write",
             Record::Move(_) => "move",
             Record::Label { .. } => "label",
+            Record::Reference { .. } => "reference",
             Record::Close { .. } => "close",
             Record::Sync { pad: Some(_) } => "SYNC+pad",
             Record::Sync { pad: None } => "SYNC",
@@ -220,7 +221,7 @@ fn post_hooks_run_on_synced_data_and_pre_phase_writes_share_one_sync() {
 /// everything a crash drops and reloads.
 #[test]
 fn pre_reply_move_chooses_where_the_reply_lands() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     drive(&mut s, &mut step, |job, s| match job {
@@ -260,7 +261,7 @@ fn pre_reply_move_chooses_where_the_reply_lands() {
 
 #[test]
 fn abort_during_sample_commits_the_partial_reply() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut aborted = false;
@@ -328,7 +329,7 @@ fn ending(jobs: &[Job]) -> Ending {
 
 #[test]
 fn an_http_error_leaves_a_side_node_and_the_cursor_where_it_was() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let jobs = drive(&mut s, &mut step, |job, _| match job {
@@ -351,7 +352,7 @@ fn an_http_error_leaves_a_side_node_and_the_cursor_where_it_was() {
 
 #[test]
 fn a_mid_stream_error_commits_the_partial_reply_and_fails() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let jobs = drive(&mut s, &mut step, |job, _| match job {
@@ -379,7 +380,7 @@ fn a_mid_stream_error_commits_the_partial_reply_and_fails() {
 
 #[test]
 fn abort_during_sample_with_no_parts_commits_nothing() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut jobs = vec![];
@@ -408,7 +409,7 @@ fn abort_during_sample_with_no_parts_commits_nothing() {
 
 #[test]
 fn abort_leaves_pending_input_pending_and_a_send_then_delivers_it() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     loop {
@@ -451,7 +452,7 @@ fn abort_leaves_pending_input_pending_and_a_send_then_delivers_it() {
 
 #[test]
 fn a_cursor_hook_string_halts_the_step() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let jobs = drive(&mut s, &mut step, |job, _| match job {
@@ -473,7 +474,7 @@ fn a_cursor_hook_string_halts_the_step() {
 
 /// Sends `text` as `by`, halts it at `pre_input`, and returns the session and the step's jobs.
 fn halted_input(by: Author) -> (Session, u64, Vec<Job>) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     s.add_item(
         c,
         ItemData::Input {
@@ -500,7 +501,7 @@ fn an_inputs_author_is_the_user_nodes_author() {
         Author::Frontend("term".into()),
         Author::Extension("gm".into()),
     ] {
-        let (mut s, c) = Session::create("{}", "sys", 0);
+        let (mut s, c) = Session::create(None, "sys", 0);
         s.add_item(
             c,
             ItemData::Input {
@@ -543,7 +544,7 @@ fn a_halted_input_notifies_a_frontend_but_not_an_extension() {
 
 #[test]
 fn a_pre_sample_move_chooses_what_is_sampled_and_where_the_reply_lands() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut script = scripted(vec![reply(vec![text("hello")], Stop::End)]);
@@ -574,7 +575,7 @@ fn a_pre_sample_move_chooses_what_is_sampled_and_where_the_reply_lands() {
 
 #[test]
 fn a_post_reply_move_changes_where_the_tools_phase_looks() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     // An older batch elsewhere in the tree.
     let sys = s.at(c).unwrap();
     let old = s
@@ -627,7 +628,7 @@ fn a_post_reply_move_changes_where_the_tools_phase_looks() {
 
 /// A session resting at a one-call batch, answered once.
 fn answered_batch() -> (Session, u64, u64) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "look");
     let mut step = Step::wake(&s, c, false);
     let mut first = true;
@@ -720,7 +721,7 @@ fn stop() -> Answer {
 
 #[test]
 fn a_second_hooks_feed_before_the_next_job_is_refused() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     // To the pre_sample hook, answer it, then answer again with no job out.
@@ -743,7 +744,7 @@ fn a_second_hooks_feed_before_the_next_job_is_refused() {
 
 #[test]
 fn a_second_feed_at_a_pre_input_hook_is_refused_not_a_panic() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let job = step.next_job(&mut s).unwrap();
@@ -762,7 +763,7 @@ fn a_second_feed_at_a_pre_input_hook_is_refused_not_a_panic() {
 
 #[test]
 fn a_stop_at_rest_does_not_restart_the_step() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut step = Step::wake(&s, c, false);
     drive(&mut s, &mut step, |_, _| vec![ok()]);
     assert!(step.resting());
@@ -774,7 +775,7 @@ fn a_stop_at_rest_does_not_restart_the_step() {
 
 #[test]
 fn a_hook_feed_while_a_sample_is_out_is_refused() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     loop {
@@ -792,7 +793,7 @@ fn a_hook_feed_while_a_sample_is_out_is_refused() {
 
 #[test]
 fn a_stop_while_calls_are_out_does_not_discard_the_batch() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     loop {
@@ -823,7 +824,7 @@ fn a_stop_while_calls_are_out_does_not_discard_the_batch() {
 
 #[test]
 fn a_call_done_with_no_batch_out_is_refused() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let mut step = Step::wake(&s, c, false);
     let done = Answer::CallDone {
         call: "a".into(),
@@ -838,7 +839,7 @@ fn a_call_done_with_no_batch_out_is_refused() {
 
 #[test]
 fn a_pre_input_draft_that_delivers_nothing_is_written_and_the_item_stays_pending() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     step.next_job(&mut s).unwrap();
@@ -871,7 +872,7 @@ fn a_pre_input_draft_that_delivers_nothing_is_written_and_the_item_stays_pending
 
 #[test]
 fn a_pre_input_hook_that_leaves_no_draft_commits_nothing_and_the_input_stays_pending() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     s.auto.insert(c, false);
     let mut step = Step::wake(&s, c, true);
@@ -914,7 +915,7 @@ fn has_hook(jobs: &[Job], point: Hook, ending: Option<&Ending>) -> bool {
 /// and every other job answered plainly. Returns the session, the cursor, and the
 /// jobs seen.
 fn turn_with_hook_answer(point: Hook, answer: Answer) -> (Session, u64, Vec<Job>) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut script = scripted(vec![
@@ -1038,7 +1039,7 @@ fn a_post_result_hook_string_halts_the_step_with_the_results_kept() {
 
 #[test]
 fn each_hook_job_carries_what_its_point_is_about() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut script = scripted(vec![
@@ -1108,7 +1109,7 @@ fn a_hook_is_named_as_an_extension_defines_it() {
 
 #[test]
 fn a_finished_sample_is_the_reply_with_the_providers_finish_string_and_meta() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     drive(&mut s, &mut step, |job, _| match job {
@@ -1144,7 +1145,7 @@ fn a_post_step_hook_that_raises_turns_auto_step_off_as_a_string_does() {
 
 #[test]
 fn abort_while_the_pre_sample_hooks_run_ends_the_step_without_sampling() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "hi");
     let mut step = Step::wake(&s, c, false);
     let mut jobs = vec![];
@@ -1170,7 +1171,7 @@ fn abort_while_the_pre_sample_hooks_run_ends_the_step_without_sampling() {
 
 #[test]
 fn abort_while_the_inputs_are_offered_leaves_the_rest_pending() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     send(&mut s, c, "one");
     send(&mut s, c, "two");
     let mut step = Step::wake(&s, c, false);

@@ -33,6 +33,7 @@ from wire import (
 
 from tau import (
     Body,
+    Config,
     Delta,
     Finish,
     Live,
@@ -355,7 +356,7 @@ async def test_a_plain_turn_logs_the_model_name_and_neither_the_key_nor_the_url(
         await driver.client("test").send(cursor, "hello")
         await driver.rest(cursor)
         walk = bodies(session, cursor)
-        assert walk[0] == Body.Config(model_config(ALIAS))
+        assert walk[:2] == [Body.Config(Config(None)), Body.Config(model_config(ALIAS))]
         assert walk[-2] == Body.User("hello")
         assert isinstance(walk[-1], Body.Assistant)
         assert (walk[-1].parts, walk[-1].stop) == ([Part.Text("hi")], Stop.End)

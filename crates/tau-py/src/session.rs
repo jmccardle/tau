@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use pyo3::prelude::*;
 use tau_core::machine::Machine;
+use tau_core::search::Index;
 use tau_core::step;
 use tau_core::tree::{self, Provenance};
 use tau_store::Store;
@@ -21,6 +22,9 @@ pub(crate) struct Inner {
     /// The session directory whose `images/` holds this session's image bytes (D30): the
     /// store's, or the one a read copy was read from; `None` in memory, where the nodes hold them.
     pub(crate) images: Option<PathBuf>,
+    /// The session's words (D38), read from its nodes when a search asks. Under a lock of its
+    /// own, so a search is a call that only reads the session.
+    pub(crate) index: Mutex<Index>,
 }
 
 impl Inner {
@@ -242,6 +246,18 @@ impl Shared {
             Ok(m.remove_label(label, hook)?)
         })
     }
+
+    pub(crate) fn set_reference(
+        &self,
+        py: Python<'_>,
+        cursor: u64,
+        node: Option<u64>,
+        hook: Option<u64>,
+    ) -> PyResult<()> {
+        self.write(py, tracing::info_span!("py.set_reference"), |m| {
+            Ok(m.set_reference(cursor, node, hook)?)
+        })
+    }
 }
 
 /// One session: its tree, cursors, scratchpad, and every cursor's step. It does no IO of its
@@ -291,6 +307,7 @@ fn stored(
                 machine: Machine::new(session),
                 store,
                 images: directory.clone(),
+                index: Mutex::default(),
             }
             .save()
         })
@@ -319,19 +336,19 @@ pub fn is_leased(py: Python<'_>, directory: PathBuf) -> PyResult<bool> {
 
 #[pymethods]
 impl Session {
-    /// A new session with a `Config` root, a `System` node, and cursor 0 on
-    /// it. In `directory` (created if missing) when given, else in memory.
+    /// A new session: an unset `Config` root (D39), `config` under it if given, a `System` node,
+    /// and cursor 0 on it. In `directory` (created if missing) when given, else in memory.
     #[staticmethod]
     #[pyo3(signature = (config, system, now, directory = None))]
     #[allow(clippy::needless_pass_by_value)] // pyo3 extracts `PathBuf`; only `&Path` is used
     fn create(
         py: Python<'_>,
-        config: Config,
+        config: Option<Config>,
         system: &str,
         now: u64,
         directory: Option<PathBuf>,
     ) -> PyResult<Self> {
-        let (session, _) = tree::Session::create(tree::Config::from(config), system, now);
+        let (session, _) = tree::Session::create(config.map(tree::Config::from), system, now);
         stored(py, session, directory)
     }
 
@@ -371,6 +388,7 @@ impl Session {
                 machine: Machine::loaded(session),
                 store: None,
                 images: Some(directory),
+                index: Mutex::default(),
             },
         )
     }
@@ -389,6 +407,7 @@ impl Session {
                 machine: Machine::loaded(session),
                 store: Some(store),
                 images: Some(directory),
+                index: Mutex::default(),
             },
         )
     }
@@ -561,6 +580,13 @@ impl Session {
         self.shared.remove_label(py, label, None)
     }
 
+    /// Point `cursor`'s reference at `node`, or clear it with `None` (D39). Where the cursor
+    /// stands does not change. Setting the value it has writes nothing. `CursorClosed` if the
+    /// cursor is closed, `NoSuchNode` if `node` is not a node.
+    fn set_reference(&self, py: Python<'_>, cursor: u64, node: Option<u64>) -> PyResult<()> {
+        self.shared.set_reference(py, cursor, node, None)
+    }
+
     // A cursor hook's calls on its own cursor: refused (`NotInHook`) unless a
     // cursor hook job is out for it.
 
@@ -681,6 +707,14 @@ impl Session {
         })
     }
 
+    /// `cursor`'s reference: a node id, or `None` until one is set (D39). A closed cursor
+    /// keeps its own. `NoSuchCursor` if the cursor was never opened.
+    fn reference(&self, py: Python<'_>, cursor: u64) -> PyResult<Option<u64>> {
+        let span = tracing::info_span!("py.reference");
+        self.shared
+            .read(py, span, |i| Ok(i.machine.session.reference(cursor)?))
+    }
+
     /// Drain the `(client, cursor, extension, text)` messages to clients, oldest first: each a
     /// client's input that a `pre_input` hook of `extension` (`None`: not a hook's) halted on
     /// `cursor`.
@@ -758,5 +792,9 @@ impl HandleWrites {
 
     fn remove_label(&self, py: Python<'_>, label: &str) -> PyResult<()> {
         self.shared.remove_label(py, label, self.hook)
+    }
+
+    fn set_reference(&self, py: Python<'_>, cursor: u64, node: Option<u64>) -> PyResult<()> {
+        self.shared.set_reference(py, cursor, node, self.hook)
     }
 }

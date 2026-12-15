@@ -80,7 +80,7 @@ async def test_undo_again_goes_back_one_more_message(tmp_path: Path) -> None:
     result = await undo(h, format="json")
     assert result is not None
     answer = json.loads(result)
-    assert answer["to"] == 1, "the System node: before the first message"
+    assert answer["to"] == 2, "the System node: before the first message"
     assert answer["user"]["text"] == "first"
     assert answer["marker"] is None
     with pytest.raises(CommandFailed, match="nothing to undo on this branch"):
@@ -115,7 +115,7 @@ async def test_the_json_answer_gives_back_what_was_typed_not_what_a_hook_made_of
     assert result is not None
     assert json.loads(result) == {
         "from": user.id + 1,
-        "to": 1,
+        "to": 2,
         "marker": None,
         "label": "your last message",
         "user": {"node": user.id, "text": "quiet please"},
@@ -203,6 +203,7 @@ async def test_undo_after_clear_returns_to_the_conversation(tmp_path: Path) -> N
     await h.run("clear")
     await h.settle()
     assert [type(n.body) for n in h.session.tree.walk(at(h))] == [
+        Body.Config,
         Body.Config,
         Body.System,
         Body.Custom,

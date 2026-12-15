@@ -36,7 +36,7 @@ from typing import Annotated, ClassVar, Literal, Protocol
 from urllib.parse import quote
 
 from tau._compaction import hard_limit
-from tau._config import ConfigError, ModelConfig
+from tau._config import ConfigError, ModelConfig, configured
 from tau._core import Body, Calibration, CalibrationError, CalibrationStore, calibration_features
 from tau._counts import (
     Basis,
@@ -346,7 +346,10 @@ class TokenCalls:
     options = CallOptions
 
     async def pre_sample(self, cursor: Cursor, subject: Subject) -> None:
-        """Ask the server to count the request about to be sent, when `when` says to."""
+        """Ask the server to count the request about to be sent, when `when` says to; nothing
+        where no model is configured (D39): no request will be sent."""
+        if configured(cursor.model) is None:
+            return
         if cursor.options().when == "straddle" and not await _straddles(cursor):
             return
         try:

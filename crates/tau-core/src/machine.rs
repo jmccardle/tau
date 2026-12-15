@@ -195,6 +195,24 @@ impl Machine {
         Ok(())
     }
 
+    /// Set a cursor's reference to `node`, or clear it with `None` (D39 §1). `hook` as for
+    /// `open`.
+    ///
+    /// # Errors
+    ///
+    /// `NoSuchCursor` if `cursor` was never opened; `Closed` if it is closed; `NoSuchNode`
+    /// if `node` is not a node.
+    pub fn set_reference(
+        &mut self,
+        cursor: CursorId,
+        node: Option<NodeId>,
+        hook: Option<CursorId>,
+    ) -> Result<(), Error> {
+        self.session.set_reference(cursor, node)?;
+        self.sync_unless_hook(hook);
+        Ok(())
+    }
+
     /// Remove a label. `hook` as for `open`.
     ///
     /// # Errors

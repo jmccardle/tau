@@ -11,7 +11,7 @@ from tuikit import press, running, say, shows, type_line, until
 
 from tau import Attachments, Body
 
-SYS = 1  # the system node: a new session is Config 0, System 1
+SYS = 2  # the system node: the unset root 0, the Config 1, the System 2 (D39)
 
 
 @scenario
@@ -35,14 +35,21 @@ async def test_ctrl_z_runs_undo_and_puts_back_what_was_typed(tmp_path: Path) -> 
 
 
 @scenario
-async def test_ctrl_z_goes_back_over_clear_and_says_so(tmp_path: Path) -> None:
+async def test_ctrl_z_goes_back_over_clear_and_a_typed_undo_puts_back_what_was_typed(
+    tmp_path: Path,
+) -> None:
     h = await Harness.create(
         tmp_path,
         provider=FakeProvider([say("first")]),
         extensions=[shipped("session"), shipped("undo")],
     )
     async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "hello")
+        # Ctrl+Z with nothing to undo says so
+        await until(pilot, lambda: any(f.name == "undo" for f in app.session.commands))
+        await press(pilot, "ctrl+z")
+        await until(pilot, lambda: "nothing to undo on this branch" in app.toasts)
+        # Ctrl+Z goes back over `/clear`, and says so
+        await type_line(pilot, "hello there")
         await press(pilot, "enter")
         await shows(pilot, app, "first")
         before = (await h.view()).at
@@ -58,28 +65,7 @@ async def test_ctrl_z_goes_back_over_clear_and_says_so(tmp_path: Path) -> None:
         await until(pilot, lambda: "undo: undid /clear" in app.toasts)
         assert (await h.view()).at == before
         assert app.draft == ""
-    await h.close()
-
-
-@scenario
-async def test_ctrl_z_with_nothing_to_undo_says_so(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([]), extensions=[shipped("undo")])
-    async with running(h, tmp_path) as (app, pilot):
-        await until(pilot, lambda: any(f.name == "undo" for f in app.session.commands))
-        await press(pilot, "ctrl+z")
-        await until(pilot, lambda: "nothing to undo on this branch" in app.toasts)
-    await h.close()
-
-
-@scenario
-async def test_a_typed_undo_puts_back_what_was_typed_as_ctrl_z_does(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path, provider=FakeProvider([say("first")]), extensions=[shipped("undo")]
-    )
-    async with running(h, tmp_path) as (app, pilot):
-        await type_line(pilot, "hello there")
-        await press(pilot, "enter")
-        await shows(pilot, app, "first")
+        # a typed `/undo` puts back what was typed, as Ctrl+Z does
         await type_line(pilot, "/undo")
         await press(pilot, "enter")
         await until(pilot, lambda: app.draft == "hello there")

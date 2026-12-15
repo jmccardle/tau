@@ -5,10 +5,10 @@ again, `@file` in a message attaches the file, files you write become commands (
 and skills), what the session has used and spent is shown, a long conversation can be shortened
 (`/compact`, `/prune`), the model can hand a job to a sub-agent, `/undo` takes back the last
 change, `/clear`, `/branch`, `/tree` and `/export` work on the session, and the model can read a
-web page (`fetch`). Six more wait for you to ask: rules that ask before a tool runs (permissions),
-which are on but do nothing until you write one, and five that are off until you turn them on: the
-bash guard, the router, tools from MCP servers, web search and shell commands at hook points
-(hooks). Each can be switched off, and each is a few lines to use. The
+web page (`fetch`). Seven more wait for you to ask: rules that ask before a tool runs (permissions),
+which are on but do nothing until you write one, and six that are off until you turn them on: the
+bash guard, the router, tools from MCP servers, web search, shell commands at hook points
+(hooks) and code mode. Each can be switched off, and each is a few lines to use. The
 examples run with the mock model, which needs no server and no key.
 
 ```json file=$TAU_HOME/config.json
@@ -596,15 +596,19 @@ There is no `/new`: starting a new session is your client's to do (Ctrl+N in the
 `tau ext disable session` removes all four:
 
 ```bash
-tau ext list | grep -A1 -E '^(session|undo) '
+tau ext list | grep -A5 '^session '
+tau ext list | grep -A1 '^undo '
 ```
 
 ```text expect
 session       on         built-in
-              commands: /clear, /branch, /tree, /export; tools: none
---
+              /clear   Start this conversation again, keeping the system prompt and this branch's settings (/undo goes back).
+              /branch  Open a new cursor on the node this one is on, to try something else from here.
+              /tree    Draw the session's tree as text, with each open cursor where it is.
+              /export  Write this conversation as Markdown, as `tau export` does without its header.
+              tools: none
 undo          on         built-in
-              commands: /undo; tools: none
+              /undo  Go back over the last change on this branch: /compact, /prune, /clear, or else your last message, which is given back to edit.
 ```
 
 ## Ask before a tool runs
@@ -766,7 +770,9 @@ working`, and `to=""` is an error, not a new agent. A final reply with no text i
 empty reply`.
 
 An agent has every tool except `agent`, or exactly the `tools` you list (a call to any other tool
-fails with `tool not offered`), so they do not nest, and the step limit bounds each one.
+fails with `tool not offered`), so they do not nest, and the step limit bounds each one. A hook
+an agent installs or a job it starts reaches no more than the agent, so they do
+not nest through those either.
 Its replies are counted by `/usage`, and Esc on the main cursor aborts the agents it started.
 Permission rules apply to an agent's calls as to any other. If an agent fails, the call fails with
 `agent:0:1 failed:` and the reason. The settings:
@@ -827,10 +833,15 @@ that matches decides.
 }
 ```
 
-A switch writes a `Config` node and a `Custom` node of kind `route` saying why (`prefix`, or the
-regex), both before your message, and tells every client `now on local:coder (/```/)`, under the
-router's name: a model switch on a branch concerns everyone watching it. Nothing is written when the branch is on that model already. `once` puts the branch back on
-the model it was on before the router first switched it, after the turn's last reply. `/route off`
+A switch tells every client `now on local:coder (/```/)`, under the router's name, and writes
+where the model is decided. On a cursor that follows its line's model, it writes a `Config` node and
+a `Custom` node of kind `route` before your message: the switch belongs to that line, for every
+cursor on it. On a cursor with a model of its own (`/cursor_model`), it changes that cursor's own
+model instead, as `/cursor_model` would, and writes the `route` node beside it: the switch goes with
+that cursor wherever it is moved. The `route` node says why (`prefix`, or the regex) and what model
+it replaced. Nothing is written when the model in force is already the one chosen. `once`, after
+the turn's last reply, puts back the model the switch replaced, where it was; if something else
+(`/model`, `/cursor_model`) has changed the model since, it leaves it alone. `/route off`
 (or `/config router enabled=false`) stops the table and leaves the prefix. A `!name` that is not a
 configured model is not a prefix: it goes to the model as typed.
 
@@ -1153,7 +1164,7 @@ tau ext list | grep -A1 '^hooks'
 ```text expect
 set load.hooks = true in <*>
 hooks         on         built-in
-              commands: /hooks; tools: none
+              /hooks  List the shell commands the `hooks` extension runs, by event.
 ```
 
 The commands are in `hooks.json` in your `$TAU_HOME`, and in `.tau/hooks.json` of a project you
@@ -1199,6 +1210,8 @@ prompt:
 ```bash
 cat > secrets.sh <<'SCRIPT'
 #!/bin/sh
+# Without jq the test below would read as "no password": fail, and tau reports the hook.
+command -v jq > /dev/null || { echo "secrets.sh needs jq" >&2; exit 1; }
 # The event is JSON on standard input: jq reads it from there.
 if jq -e '.prompt | test("password"; "i")' > /dev/null; then
   echo "no passwords in prompts" >&2
@@ -1405,3 +1418,279 @@ commands are not given `session_id`, `transcript_path`, `permission_mode`, `effo
 **Windows.** `hooks` is not available there: it runs commands through a POSIX shell, which τ does
 not have on Windows (the `bash` tool is unavailable for the same reason). Turning it on stops the
 start with that said.
+
+## Search the session by keyword
+
+`recall` is off until you turn it on (`tau ext enable recall`). It gives the model one tool,
+`recall(query, scope, limit)`, which finds earlier messages, replies and tool results by their
+words and answers the best matches, one per line:
+
+```text
+node 41 (results): …the build failed in link step: undefined symbol tide_table…
+node 12 (user): why does the tide table build fail on arm?
+```
+
+- `scope` is `history` (the default: this conversation, and what it was compacted or pruned
+  from) or `session` (every branch, sub-agents' included).
+- A word is a run of letters and digits; case does not matter, and there is no stemming:
+  `build` does not find `builds`. The ranking is BM25.
+- Only what was said or answered is searched. Text kept with `store`, and what a script's own
+  calls answered, are read by their node id, not found by their words.
+
+The first search of a session reads all of it (a few milliseconds for a session of hundreds of
+nodes); later ones read only what is new. Nothing is written to disk.
+
+Two options tune the ranking, for a use that is sensitive to it:
+
+```json
+{"extensions": {"recall": {"k1": 1.2, "b": 0.75}}}
+```
+
+`k1` is how much a repeated word adds (0: a node holds the word or it does not). `b` is how much
+a long text is marked down, from 0 (not at all) to 1. A `k1` below 0 (or not finite) or a `b`
+outside 0 to 1 is refused with an error that names it.
+
+An extension or a frontend searches with `session.tree.search(query, at, limit=5)`, which
+returns node ids: with `at`, in that node's history; without, in the whole session. It raises
+`ValueError` for a `k1`, `b` or `limit` out of range; a query with no words finds nothing.
+
+## Let the model write a script over its tools
+
+Code mode is off until you turn it on (`tau ext enable code`). It gives the model two tools.
+
+- `store` keeps text outside the conversation and answers the id of the node that holds it. The
+  text is never sent back to the model; it is read by id.
+- `code` runs a Python script. In it every other tool the model has is a function with the same
+  name and arguments, so one tool's answer can go to another without passing through the model:
+
+```text
+listing = store(bash("ls -la"))          # the id of the node that logs that call
+preamble = slots[listing]                # read a node's text by id
+found = recall("context window")         # with `recall` on: ids of the nodes that mention it
+[agent(task=preamble + t) for t in ("review a.py", "review b.py")]
+```
+
+`walk()` is the conversation so far as a list of nodes, oldest first, each a dict with `id`,
+`kind` (`user`, `assistant`, `results`, ...), `by` (who wrote it, such as `frontend:tui` or
+`extension:jobs`), `text` and `calls`. `walk(id)` is the walk to any node of the session:
+
+```text
+asked = [n["text"] for n in walk() if n["kind"] == "user"]     # what was said to this cursor
+```
+
+A tool that answers an error raises `ToolError`. `help(bash)` prints a tool's description. The
+call answers what the script printed, then the value of its last line.
+
+**What a script calls is guarded as the model's calls are.** Every call goes through the same
+hooks, so a [permissions](#ask-before-a-tool-runs) rule that asks before `bash` asks before a
+script's `bash` too, and a tool the model was not offered is not there to call. A script cannot
+call `code`.
+
+**Variables stay.** What a script defines or assigns is there for the next one: numbers, lists,
+functions, classes and their instances. It is saved in the session after each call that changes it, so it is
+still there after a restart, and each branch has its own: go back to an earlier message and the
+variables are the ones from then. Several `code` calls in one reply run one after another, in the
+order the reply lists them, like a notebook's cells: each starts from what the one before it left.
+What cannot be saved (a generator, a lambda, an open
+connection) is dropped, and the call says which name. `/config code` has two options: `seconds`
+(how long a script may run, not counting its tool calls; 30) and `state_bytes` (the most bytes of
+variables kept; 1,000,000).
+
+**What is logged.** Each call a script makes, each text it stores and what it left are written
+beside the reply that called `code`: in the session, shown by a frontend as it happens, and never
+sent to the model.
+
+**It is not a sandbox.** A script has a reduced set of Python's builtins (no `open`, no `eval`)
+and can import only `collections`, `functools`, `itertools`, `json`, `math`, `re` and `textwrap`,
+so that its work goes through the tools. A tool function takes its arguments by name, or by
+position with the tool's required parameters first: `read("x.txt")` is `read(path="x.txt")`. Python has ways around that, and the script runs inside
+τ itself. Turn code mode on where running the model's code is acceptable, such as a container.
+An abort stops a script at its next line; one long call into C cannot be stopped.
+
+## Run a tool in the background
+
+Background jobs are off until you turn them on (`tau ext enable jobs`). Every tool then has one
+more argument, `background`. A call made with it true answers at once:
+
+```text
+job:0:1 started on cursor 1. Its result will be sent to you when it finishes; go on with other work. ...
+```
+
+The call runs on a cursor of its own, labelled `job:0:1` (the first job of cursor 0), which a
+frontend shows like a sub-agent's. No model is asked for it. When the call finishes, what it
+answered is sent to the cursor that started it as a message, `[job:0:1] bash finished:` and the
+text. A model in the middle of other work reads it after its current tools; one that had finished
+its turn wakes and answers.
+
+The job's cursor stands beside the reply that asked for it: its line is the conversation up to the
+message that prompted the call, then the job. So a cursor you put on the job's line, and ask
+something, is answered by the model of the session, and sees what led to the job; a script that
+runs as a job and reads `walk()` sees it too (D36 section 3).
+
+Four more tools come with it:
+
+- `jobs` lists the jobs that have not finished, and what each runs.
+- `cancel` ends one. Esc on your own cursor does not end the jobs it started; `cancel` does, or
+  Esc on the job's cursor.
+- `sleep` waits a number of seconds.
+- `send` sends a message to another cursor, which wakes it. With no `to` it goes to the sender's
+  parent, the cursor that started it: a job's, or a sub-agent's. On a cursor nothing started it
+  must name one, and the error lists the open cursors.
+
+**The guards apply.** A job's call goes through the same hooks as any call, on the job's cursor:
+a [permissions](#ask-before-a-tool-runs) rule that refuses it refuses it there, and one that asks
+is asked on the calling cursor first and then on the job's.
+
+**A job reaches what its starter was offered.** When something
+narrowed what the model that started it was offered (plan mode, an agent's `tools`), a background
+script can call only the tools offered then, kept with the job, so a restart that steps it again
+changes nothing. When nothing did, it can call every tool, one that connects later too. A tool outside them is not a function in the
+script (a `NameError` that says `tool not offered: bash`). A job a hook or another job starts
+reaches what that script reaches. So a model offered only `code` and `read` starts a script
+that can read and nothing more. Jobs from sessions written before this reach every tool, as
+they did.
+
+**A script in the background** needs [code mode](#let-the-model-write-a-script-over-its-tools)
+on as well. `code` is a tool, so it takes the argument too, and the script then runs for as long
+as it needs with no model call at all: a monitor.
+
+```text
+last = bash("wc -l < build.log")
+while True:
+    now = bash("wc -l < build.log")
+    if now != last:
+        send("build.log is now " + now.strip() + " lines")
+        last = now
+    sleep(60)
+```
+
+In a script every tool's function takes the argument as a keyword, so
+`[bash(c, background=True) for c in commands]` starts them all at once. A background script
+starts with the variables your scripts had when it was started: a `code(..., background=true)`
+call takes its turn among the reply's `code` calls to start, so it has what the calls listed
+before it left and not what later ones do, and a restart that steps it again starts it from the
+same variables. It hands back text, not variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
+its tool calls.
+
+**A job can start jobs.** What it starts reports to the cursor that started *it*, since a job
+cannot read a message; a script that can says `job_can_read = True` first (below).
+
+**What it does not do.** A job cut off by a restart is not started again: it stays in the session, and `jobs` shows it as unfinished. Nothing limits how
+many jobs run or for how long.
+
+### Let a script answer in place of the model
+
+With `code` on, a script can install one of its functions as a **hook**: from then on, when
+messages arrive on that cursor, the function runs in place of the model.
+
+```text
+def greet(messages):
+    if "ping" in messages[-1]["text"]:
+        return "pong"            # the reply; no model is asked
+
+pre_sample(greet)                # unhook(greet) removes it
+```
+
+`messages` is what arrived, each a dict as `walk()` gives it; one another cursor sent has
+`sender` (`job:2:1`, `agent:0:1`). The function runs as a `code` call, and the guards judge its
+calls. When something narrowed what the model that installed it was offered (plan mode, an
+agent's `tools`), it has the tools offered then, whatever that cursor
+is offered later: install it again to give it what is offered now. When nothing did, it has
+every tool, one that connects later too. One it installs from inside a firing has the same. Hooks from sessions written
+before this have every tool, as they did. What it returns is the reply. Returning nothing lets the model
+answer, on a cursor that has one. `@pre_sample` on the `def` does the same.
+
+A hook runs with the variables its script left when it ended, and keeps what it changes for its
+next run, wherever its cursor is moved, across a restart too. They are its own: later scripts on
+that line do not see them, and the hook does not see theirs. The hooks one script installs share
+them; hooks installed by another script have that script's. A script that fails installs nothing.
+
+**A bot** is a background script that stays after it ends, takes what is sent to it, and may
+start background calls of its own, whose results come to it. The plain way to make one is
+`Bot(...)`, with functions the script defines at the top level:
+
+```text
+inbox = []
+
+def scan(m):                          # once for each message, with that one message
+    if "error" in m["text"]:
+        inbox.append(m["text"])
+
+def send_update():                    # no arguments: reads what scan kept
+    if inbox:
+        send(f"{len(inbox)} errors:\n" + "\n".join(inbox))
+        inbox.clear()
+
+Bot(on_message=scan, every=send_update, rate=30)
+```
+
+Three shapes cover most bots: `Bot(on_message=scan, every=send_update, rate=30)` collects and
+reports, `Bot(on_message=report)` answers each message as it comes (a secretary: what it starts,
+such as `agent(task=..., background=True)`, answers it as a message whose `sender` is that job),
+and `Bot(every=check, rate=30)` watches. `on_message(m)` gets one message (`text`, `sender`,
+`by`); `every()` runs at most once per tick of a timer the bot starts, a job of its own that
+sends it `tick` every `rate` seconds. Ticks that wait while the bot is busy are one call. The
+script's top-level variables are kept from one call to the next, across a restart too: a
+function sets one with `global`, or changes a list or dict in place, as `scan` does. An
+attribute set on a function is not kept (a def is kept as its source and made again). A restart
+starts a new timer. `jobs` lists the timer as `(timer of the bot job:0:1: cancel the bot, not
+this)`, and `cancel` refuses it: `cancel` of the bot's job ends it, and its timer within `rate`
+seconds; a timer that ends any other way is replaced, and you are told. A function that raises is reported to you (`a hook failed; the bot is still running:`,
+with the function and its line); a third failing call in a row ends the bot, so a function does not
+need to catch its errors, and catching them only hides them.
+
+A result of what the bot started comes to `on_message` with `m["sender"]` its job's label, and
+`m["text"]` the notice without that label: `agent finished:`, `agent:P:K answered:`, then the
+answer. `agent(..., background=True)` answers a sentence that starts with the label, not the label
+alone. So a secretary keys what it collects on the sender:
+
+```text
+answers = {}
+
+def report(m):
+    answers[m["sender"]] = m["text"].split("answered:\n", 1)[-1]
+    if len(answers) == len(tasks):
+        send("\n\n".join(answers.values()))
+
+Bot(on_message=report)
+for t in tasks:
+    agent(task=t, background=True)
+```
+
+A bot with no `on_message` hears nothing: what its `every` starts reports to you.
+
+`Bot` is made of the pieces below, which stay for anything it does not fit. A bot made with
+`pre_sample` is over when it removes its last hook; what that call returns is sent to whoever
+started it.
+
+```text
+def triage(messages):
+    for m in messages:
+        if m["sender"] in waiting and "finished" in m["text"]:
+            waiting.remove(m["sender"])
+            reports.append(m["text"])
+    if not waiting:
+        unhook(triage)
+        return "\n\n".join(reports)          # one message to the cursor that started the bot
+
+pre_sample(triage)
+reports = []
+waiting = [agent(task=t, background=True).split()[0] for t in tasks]
+```
+
+A script that keeps running hears with `receive()`, which returns what was sent to it since
+it last looked. `job_can_read = True` makes what the script starts report to it; installing a
+hook sets it. Without it, what a background script starts reports to whoever started the script.
+
+```text
+job_can_read = True
+waiting = {agent(task=t, background=True).split()[0] for t in tasks}
+while waiting:
+    for m in receive():
+        waiting.discard(m["sender"])
+    sleep(5)
+```
+
+Run with `code(source, background=true)`, that is three sub-agents and one model call for the
+agent that asked. `jobs` lists a bot as `waiting for messages (triage)`; `cancel` ends it. A
+hook that messages its own cursor loops until it is cancelled.

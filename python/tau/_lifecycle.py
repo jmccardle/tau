@@ -21,6 +21,7 @@ from typing import Any, Final, cast
 from tau._events import Notice
 from tau._extensions import ExtensionLoadError, ExtensionSource
 from tau._handles import TreeHandle
+from tau._hub import Hub
 from tau._protocols import Extension
 
 START_TIMEOUT: Final = 30.0
@@ -45,7 +46,7 @@ class StartFailed(ExtensionLoadError):
         self.extension = extension
 
 
-def _why(error: BaseException, seconds: float) -> str:
+def why(error: BaseException, seconds: float) -> str:
     """`"Type: msg"` of a failed `start` or `stop`; a timeout says how long it was given."""
     if isinstance(error, TimeoutError):
         return f"TimeoutError: it did not return within {seconds:g} s"
@@ -141,9 +142,29 @@ class Lifecycle:
                     self._started.append((ext, handle))  # its tasks and handle go with the rest
                     begun.append(ext)
                     await self.stop(begun, skip_stop=ext)
-                    raise StartFailed(ext.name, _why(e, seconds)) from e
+                    raise StartFailed(ext.name, why(e, seconds)) from e
             self._started.append((ext, handle))
             begun.append(ext)
+
+    async def session_new(
+        self, extensions: Sequence[Extension], handle: Callable[[str], TreeHandle]
+    ) -> None:
+        """Each extension's `session_new` (D32 section 4), in load order, run as a
+        `start` is (within the start timeout; its handle's `tell` to everyone stands, its `rest`
+        and `close_cursor` are refused), with a tree handle from `handle` retired when it
+        returns. One that fails raises `StartFailed` naming it, and the rest do not run."""
+        for ext in extensions:
+            hook = cast("_Start | None", getattr(ext, "session_new", None))
+            if hook is None:
+                continue
+            seconds = self._timeouts(ext.name)[0] or START_TIMEOUT
+            tree = handle(ext.name)
+            try:
+                await self._run_start(hook, tree, seconds)
+            except Exception as e:
+                raise StartFailed(ext.name, f"session_new: {why(e, seconds)}") from e
+            finally:
+                tree.retire()
 
     async def _run_start(self, start: "_Start", handle: TreeHandle, seconds: float) -> None:
         """`start(handle)` as its own task (what `starting` knows it by), within `seconds`."""
@@ -180,17 +201,19 @@ class Lifecycle:
                     if stop is not None:
                         await stop()
             except Exception as e:
-                self._report(ext.name, e, seconds)
+                self.report(ext.name, "did not stop cleanly", e, seconds)
             finally:
                 if handle is not None:
                     handle.retire()
                 self._started = [(x, h) for x, h in self._started if x is not ext]
 
-    def _report(self, extension: str, error: BaseException, seconds: float) -> None:
-        print(f"tau: extension {extension!r} did not stop cleanly:", file=sys.stderr)
+    def report(self, extension: str, what: str, error: BaseException, seconds: float) -> None:
+        """A `stop` (or a lifecycle hook) of `extension` failed, as `what` says: its traceback on
+        stderr, and `what: Type: msg` told to every client as an `error` `Notice`."""
+        print(f"tau: extension {extension!r} {what}:", file=sys.stderr)
         traceback.print_exception(error, file=sys.stderr)
-        why = _why(error, seconds)
-        self._notify(Notice(f"did not stop cleanly: {why}", None, extension, "error"))
+        said = why(error, seconds)
+        self._notify(Notice(f"{what}: {said}", None, extension, "error"))
 
 
 def configured_timeouts(timeouts: Mapping[str, tuple[float | None, float | None]]) -> Timeouts:
@@ -216,3 +239,23 @@ def start_failure(
     lines = [f'extension "{found.key}" failed to start; tau did not start.']
     lines += [f"  source: {found.origin}", f"  {why}", f"  {tell}"]
     return ExtensionLoadError("\n".join(lines), [found])
+
+
+def tell_all(hub: Hub, notice: Notice) -> None:
+    """A notice to every client, after what is pending is published."""
+    hub.sync()
+    hub.notify(None, notice)
+
+
+def told(life: Lifecycle, hub: Hub, client: str | None, notice: Notice) -> None:
+    """A handle's notice: one to everyone told by an extension's `start` stands (the hub sends it
+    to each client that connects later too); any other goes to who is there."""
+    if client is None and life.starting():
+        hub.stand(notice)
+    else:
+        hub.notify(client, notice)
+
+
+def names_not_in(extensions: Sequence[Extension], kept: Sequence[Extension]) -> set[str]:
+    """The names of `extensions` that are not (the same objects as) any of `kept`."""
+    return {e.name for e in extensions if not any(e is k for k in kept)}

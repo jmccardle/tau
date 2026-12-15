@@ -124,7 +124,19 @@ when the provider had nothing to report, or the reply was interrupted. The
 driver refuses a `Finish` whose `meta` is not a JSON object. D26 T2 adds `sent` (the stamp of
 the request, see *Rendered*), `timings` and `server` (llama.cpp, see *drift marker*), and what a
 bill says besides counts (Anthropic's `service_tier`, `speed`, `inference_geo` and
-`server_tool_use`; OpenAI's `prediction`).
+`server_tool_use`; OpenAI's `prediction`). D35 §1 (amended 2026-12-13) adds
+**`offered`**, written by τ rather than the provider: see *meta.offered*.
+
+### meta.offered
+`tau._reach` (`OFFERED`, `offered_in`, `with_offered`) · D35 §1 · new
+
+The names of the tools a reply was offered, in the driver's order, in its `meta`: the driver
+writes them in each reply a sample made whose offer a `pre_sample` hook chose (a sample offered
+every tool records none, which reads the same and leaves most replies as they were), and `Jobs` in the reply it drafts for a job's call (the job's *reach*).
+A batch is checked against what its reply records (*tool not offered*), whether the driver that
+sampled it is still running or not, and its tools' `ToolCaller`s reach no more. A reply with no
+`offered` (one written before the key existed, or one a hook drafted without it, such as a
+firing) is not checked: every tool, as before.
 
 ### call
 *spike* `Part::Call` · retires toolCall block, `BlockedCall`
@@ -264,7 +276,10 @@ a view · retires session header, side-completion sessions
 A node with no parent; always a `Config`, because it is made only by
 `append_root`. Any root after the first is **detached**: one-off work outside
 the conversation. Replay refuses a logged root that is not a `Config`
-(`BadRecord`).
+(`BadRecord`). A new session's root is an **unset** `Config` (D39 §2):
+`Session.create(config, system, now)` writes it, then `config` under it when one is given
+(`None`: a session with no model), then the `System`. A session written before that has a root
+`Config` with a value, and loads as it was.
 
 ### side node
 a view · new
@@ -471,12 +486,84 @@ and removed by **label records** `{label, cursor?}`; setting a label already
 on that cursor writes nothing. A label stays on a **closed cursor** as its restart record; it
 can be moved off or removed, but not set onto one (`CursorClosed`).
 
+### reference (a cursor's), reference walk
+`Session::set_reference`, `reference`, `Record::Reference`, `Machine::set_reference`; Python
+`Session.set_reference(cursor, node)`, `Session.reference(cursor)`, `CursorState.reference` ·
+D39 §1 · new
+
+A second node id a cursor may hold beside `at`, or none; none is every cursor's default.
+Setting it moves nothing, and moving the cursor leaves it. Set or cleared (`node` `None`) by a
+**reference record** `{cursor, node?}`; setting the value it has writes nothing, and the record
+needs store version 4. `open` gives a new cursor none, a fork copies none, and a **closed
+cursor** keeps its own (readable, as its labels are), but one cannot be set on it
+(`CursorClosed`); `NoSuchNode` for a node that is not one, `NoSuchCursor` for a cursor never
+opened. A replayed record naming a closed or unopened cursor, or a missing node, is a
+`BadRecord`. The **reference walk** is the walk of the reference: what the cursor is (its
+program, hooks, tools, config) for an extension that reads it, never sent to a model. Its nodes
+above the unset `Config` nearest the reference are events (a `job` node is one); its nodes below
+are the cursor's values, its *configuration branch*. Core stores the reference and reads nothing
+from it yet.
+
+### configuration branch
+`tau._parents.configuration_branch`, `values_of` · D39 §1 · new
+
+The part of a cursor's reference walk below the unset `Config` nearest its reference: the
+cursor's values (its hooks, its tools, its own settings, whether its script reads), which are
+read from it alone. The nodes above that unset `Config` are events. The session's root, an unset
+`Config` with no parent, starts none, so a reference on a plain line node, or any reference in a
+session written before the root was unset, has none, and the cursor has no values. A cursor
+without one that is given a value first gets an unset `Config` at its *place of creation*, and
+the value under it (`tau._code_hooks.definition_end`); nothing appends an unset `Config` inside
+one. Cursors whose references meet on a node of one branch share that configuration; one that
+changes it branches it.
+
+### place of creation
+`tau._code_hooks.opened_at`, `first_place` · D39 §1 · new
+
+Where a cursor began: the node of the move that opened it, where the client, tool or agent that
+opened it stood (a job's: its `job` node; an agent's: the calling batch's node); for a cursor no
+move opened, the root of its line. A cursor's configuration branch starts there when it has
+none.
+
+### value node
+`tau._value_nodes` (`value_child`, `stand_on_value`, `equal_child`, `stand_on_settings`, `same_value`) · D39 §1, §3 · new
+
+A node that holds a setting, not an event: a `Config` (an unset one too) or a `Custom` node an
+extension says is a value. Writing one under a node that already has an **equal** child writes
+nothing and gives that child. Equal: the same kind of body; for a `Config`, the same settings as
+parsed JSON (key order and whitespace do not matter), and an unset `Config` equals only an unset
+one; for a `Custom`, the same `kind` and data equal as parsed JSON when both parse, else as text.
+A message, a `job` node and a reply are events and are never values. Private to τ: an extension
+gets the operation through a command that uses it (`/cursor_model`, `/model`, `/config`) or
+through `Cursor.set_model` and `Cursor.set_options`. **`stand_on_settings`** is D39's rule for a
+`Config` a cursor writes on its line (D39 §3): nothing where the
+settings in force there already say it, else the cursor moves onto an equal `Config` child, else
+onto a new one, written canonically. `set_model`, `set_options`, `/model`, `/config`, `router`
+and the placing of a cursor's own config all go through it; compaction's summarizer `Config` and
+an agent's model `Config` are `value_child`, and a line rewrite reuses its leading settings with
+`equal_child` (see *line*). So no node has two equal `Config` children.
+
+### cursor's own config, `/cursor_model`
+`tau._builtin` (`place_config`, `cursor_model`, `Tau.pre_sample`) · D39 §3 · new
+
+The settings of the `Config` nodes on a cursor's configuration branch, merged. Before each sample a hook of the built-in `tau` extension (order -200, ahead of every
+guard) puts them on the cursor's line: nothing if adding a node that holds them would leave the
+settings in force at `at` as they are (compared kind by kind: `1` is not `true`), else the cursor
+moves to an equal `Config` child of its node, else appends one there. The node holds only the
+cursor's settings, so the rest of the line's settings still apply. A hook that has already answered the sample
+with a draft gets no config.
+`/cursor_model MODEL` sets it: a value node `Config` under the cursor's reference (under an unset
+`Config` at its place of creation, if it has no configuration branch), and the reference moves
+there; the same model again writes nothing. `/cursor_model none` clears its model alone: a value
+node `{"model":null}` under the reference, which moves there (nothing where its settings name no
+model). `/model` follows the same steps for the line (it is `Cursor.set_model`).
+
 ### machine
 *spike* `machine::Machine` · new
 
 The session plus every cursor's step: the frontend calls (`input`, `send`,
 `step`, `go_to`, `set_auto`, `abort`, `close`, which is refused with `Busy` unless the cursor is at rest (D17)), the extension calls (`open`,
-`add_item`, `remove_item`, `append`, `set_label`, `remove_label`), a hook's
+`add_item`, `remove_item`, `append`, `set_label`, `remove_label`, `set_reference`), a hook's
 own-cursor calls (`hook_move`, `hook_write`, `hook_set_auto`), and
 `next_job`/`answer` per cursor. Each extension call takes `hook: Option<CursorId>`,
 the cursor whose hook makes it: it syncs on return unless a cursor hook job
@@ -517,7 +604,8 @@ Python `tau.CursorState` (`Session.cursor(c)`) · new
 
 A frozen snapshot of one cursor, all read under one lock: `at`, `auto`,
 `busy`, `command` (the running step is a command's, D16 §2; false at rest;
-`Machine::in_command`), `next`, `items`, `labels`, `moves`, `moves_since_step`. Later changes
+`Machine::in_command`), `next`, `items`, `labels`, `reference` (D39; `None` until one is set),
+`moves`, `moves_since_step`. Later changes
 do not reach it, so `busy` and `at` cannot disagree. It replaces the separate
 per-cursor reads (`at`, `auto`, `busy`, `next`, `items`, `labels_of`,
 `moves_of`, `moves_since_step`). The lists are Python objects only when read.
@@ -525,8 +613,8 @@ A snapshot copies the cursor's items and labels, not its moves: `moves` and
 `moves_since_step` are read from the session when asked (a move list is
 append-only, so the snapshot keeps where it ended), which raises `Closed` once
 the session is closed, and a move made after the snapshot is not in them.
-Its `repr` shows the cursor, `at`, `auto`, `busy`, `next`, and the item and
-label counts, never the session behind it. Not the hook's `Cursor` handle,
+Its `repr` shows the cursor, `at`, `auto`, `busy`, `next`, the item and
+label counts and the reference, never the session behind it. Not the hook's `Cursor` handle,
 which acts; this only reads.
 
 ### close, Closed (the session's)
@@ -593,7 +681,8 @@ mean something else.
 ### reopen
 `Client.reopen(cursor)`, `TreeHandle.reopen(cursor)` -> the new cursor id · D17 · new
 
-`open(at=` the closed cursor's last node `)` plus moving each of its labels onto the new cursor.
+`open(at=` the closed cursor's last node `)` plus moving each of its labels onto the new cursor, and
+giving it the closed cursor's reference, if it had one (D39).
 Composed in the driver, not core. `ValueError` ("cursor 3 is open") if the cursor is open, `NoSuchCursor` if it was never
 opened. The new cursor is opened by the client, or by the handle's extension.
 
@@ -847,15 +936,44 @@ entry, `CONFIG_KEYS`, `Settings`, model entry
 How a step runs. Its data is a JSON object with at most two keys: `"model"`, a qualified
 name, and `"extensions"`, `{"<extension>": {"<option>": value}}` (D16 §4). It names a model
 and holds nothing resolved from the config files (no URL, no key variable, no settings;
-D13). A node holds just what it changes: `Cursor.set_model(model)`, `Cursor.set_options(**changes)`
-and `model_config(model=None, extensions=None)` (`tau._config`, the one builder) build it, and `config_fields(config)` reads it back, raising `ConfigError` for any other shape (a
-key other than those two, a `model` that is not a non-empty string, `extensions` that are not
-an object of objects). `config_at(n)` is the nearest `Config` on `walk(n)` (D5), recorded per
+D13). A node holds just what it changes: `Cursor.set_model(model)` and `Cursor.set_options(**changes)`
+write it as a value (see *value node*: nothing where the settings in force say it already, an
+equal `Config` child stood on, else a new one in canonical text), and
+`model_config(model=None, extensions=None)` (`tau._config`) builds it with the default separators, and `config_fields(config)` reads it back, raising `ConfigError` for any other shape (a
+key other than those two, a `model` that is neither `null` nor a non-empty string, `extensions`
+that are not an object of objects). **`"model": null` clears the model** (`ConfigFields.clears_model`;
+D39 §3): from that node down no model is named until a later node names one, and the
+options are as they were; a sample there fails with `Unconfigured(node, cleared=True)`. `config_at(n)` is the nearest `Config` on `walk(n)` (D5), recorded per
 node when it is added (`Session::configs`), so it costs the same at any depth; core reads
 nothing in it. The driver therefore **folds the walk** itself: the model is the last one
 named on it (`ExtensionOptions.model(node)`; `ConfigError`, so a failed sample, if none names one), and
 an option is the last one set on it (`ExtensionOptions`), each node adding to those before
-it. The model resolves in the `ModelCatalog` at each sample.
+it. The model resolves in the `ModelCatalog` at each sample. An **unset** `Config` (below)
+starts the fold again.
+
+### unset (a config), Unconfigured, configured
+core `Config { data: None }`, `Config::unset`, `Config::is_unset`; Python `Config(None)`,
+`Config.data` `None`; `tau.Unconfigured` (module `tau._config`), `configured` (`tau._config`,
+private) · D39 §2 · new
+
+A `Config` node that holds no config: still a `Config` (the search for the nearest `Config` is
+unchanged), and its `data` is `None` (`null` in a record and on the wire). On the walk of a
+cursor's `at` it means nothing is configured from there down: the fold of the walk (the model, each extension's
+options from the branch) starts again at the nearest unset `Config`, and the config files' layers
+still apply. A new session's root is one (see *root*). A log that holds an unset `Config` is
+store version 5 (`VERSION`; a `Reference` alone is `REFERENCE`, 4), written only once a log holds
+one, so a session from before keeps its version. `config_fields` refuses an unset config
+(`ConfigError`: it sets nothing); a fold checks for it first. **`Unconfigured(node)`** (a
+`ConfigError`, so a `ValueError`) is what `ExtensionOptions.model` and so `handle.model()` raise
+where no `Config` below the nearest unset one names a model; `node` is that unset node. A sample
+there fails as any sample that cannot be made does: core writes a `sample_error`, the step ends
+`Failed`, auto-step goes off, and the error says `/model sets one` (the driver adds that; core
+has no commands). A walk with no unset `Config` and no model (a session from before D13) is a
+plain `ConfigError`, as before. **`configured(read)`** calls a model reader (`cursor.model`) and
+gives `None` for `Unconfigured`: for a reader with something to do where none is configured (the
+budget, the router, an agent's prefix, compaction's and `token_calls`' `pre_sample`, which then
+do nothing, so the sample's own failure is what the client sees). `CursorView.model` is `None`
+there; clients show it, and an unset node, as `unset`.
 
 ### ModelConfig, ConfigError
 `tau.ModelConfig`, `tau.ConfigError` (module `tau._config`) · new
@@ -1244,7 +1362,8 @@ module `tau._startup` (`Ask` is a callable from a question to a `bool`); `termin
 
 `select_model(catalog, requested=None, *, pick)` returns one qualified name:
 `requested` (`--model`), else `catalog.default_model`, else a `ConfigError` that
-says to pass `--model` or set `default_model`. A name with `:` is exact; a bare
+says to pass `--model` or set `default_model`. `start_session` calls it only when one of those
+is given: without either a new session starts with no model (D39). A name with `:` is exact; a bare
 name with one match is that match; with several, `pick` (a **`Pick`**: a callable
 from the qualified names to one of them) chooses, and with no `pick` the
 `ConfigError` lists them; with none, the `ConfigError` suggests close names
@@ -1414,7 +1533,8 @@ yield, so a template cannot take `/model` or `/name`.
 D24 section 1 · new (8E-1)
 
 The root `Config` and the `System` nodes before the first other message, with any `Config` between
-them (a model chosen before the first message); it ends at the last of those `System` nodes. It
+them (a model chosen before the first message; a new session's own config, under its unset root,
+D39); it ends at the last of those `System` nodes. It
 holds the system prompt, the context files and the skills list, so it is also the prompt-cache
 prefix every cursor of a session shares. `/compact`, `/prune` and `/clear` hang their new line
 under its last node (`prefix_length`).
@@ -1425,6 +1545,10 @@ under its last node (`prefix_length`).
 What prune and compaction share. A **line** is a walk. To shorten one they write a new line beside
 the old: under the last node of the prefix, a chain of `Planned` nodes (a body, and `copied_from`
 or `derived_from`), appended without moving any cursor; then the cursor moves onto its last node.
+The new line's leading run of `Config` nodes is not copied where it is already there (D39 §3):
+one node at a time down the chain, an equal `Config` child of the node
+above (`equal_child`) is the line's node as it stands, with whatever provenance it has and no
+copy mark. `/clear` writes its line the same way.
 Nothing is awaited between the first append and the move. The old line stays in the tree, shown by
 the tree screen as a folded stub. `characters(body)` is the one count of what a node adds to a
 request (text, thinking, call arguments, outcomes; `Config` and `Custom` add none); characters
@@ -1440,7 +1564,8 @@ transcript**: `<pruned>`, then per turn `User: text`, `[pruned: M messages, K to
 turn N-1, all in one derived `User` node. Turn N-1 keeps its replies and calls with outcomes
 reduced to `ok` or `error` and no reasoning; turn N keeps its calls and results, without
 reasoning; in both, a string argument over 200 characters becomes `[pruned: N chars]`. `Config`
-and `Custom` nodes are copied. A conversation with nothing to prune writes nothing. `auto` must
+and `Custom` nodes are copied, except that the line's leading `Config` nodes reuse an equal one
+already there (see *line*). A conversation with nothing to prune writes nothing. `auto` must
 be `false` (automatic pruning is not built). The pruned line ends in an undo marker (D33: `/prune`, returning to where
 the cursor was).
 
@@ -1460,8 +1585,10 @@ allowance must fit under the limit that called; after the summary, the tail is c
 fits beside it, and a summary no shorter than what it replaces is not written. The summary is
 written by a **summarizer cursor**, labelled `compaction:N`: opened at the branch's node, sent the
 summary prompt (and the focus), waited for with `rest`, and closed. It is offered the branch's
-tools but refused any call, and compaction's own `pre_sample` skips it. The new line is the head's
-`Config` copies, the summary as a `User` node by `Extension("compaction")` with `derived_from` the
+tools but refused any call, and compaction's own `pre_sample` skips it. With a `model` option it is
+opened on a `Config` naming it, a value under the branch's node (a retried `/compact` stands on the
+same one). The new line is the head's `Config` copies (those it starts with reuse an equal `Config`
+already under the prefix's end; see *line*), the summary as a `User` node by `Extension("compaction")` with `derived_from` the
 summarizer's reply (whose reported `output` is the summary's count), a copy of the user message the turn in progress began with if the head held
 it, then a copy of every tail node, then an undo marker (D33: `/compact`, or `automatic
 compaction (soft limit)` / `(hard limit)`, returning to where the cursor was). Every figure is a
@@ -1478,6 +1605,259 @@ A shape τ's built-ins keep stable over what the wire and the extension API alre
 `Custom` node, a command's answer), promised to clients and extensions without a protocol change.
 A client that does not know one still works: it shows a `Custom` node by its kind, an answer as
 text. The first is the undo marker.
+
+### tool_arguments (an extension's)
+an extension's attribute `tool_arguments` (name to JSON Schema); `tau._tools.assemble_tools`,
+`FunctionTool.add_arguments`, `with_arguments` · D36 §1 · new
+
+Arguments an extension adds to every tool but its own: each is shown to the model as one more
+optional property of the tool's schema. A call that names one reaches the extension's `pre_tool`
+hook with it in `args_raw`, and the hook takes it out before the tool checks its arguments. A
+tool that has the name already, or two extensions adding it, is a `DefinitionError`.
+
+### programmed cursor
+D36 §2 · new · no type
+
+A cursor whose every sample an extension answers in `pre_sample` (a reply, or a tool batch), so
+no model is asked. Not a kind of cursor: the extension knows its own by its label, and reads its
+program from the cursor's reference walk (D39 §4), never from where it stands.
+
+### Jobs (extension), job, background
+`tau.Jobs` (`_jobs.py`), key `jobs`, tools `jobs`, `cancel`, `sleep`, `send`; the tool argument
+`background`; `tau._jobs.Job`; labels `job:P:N` · D36 · new · off by default
+
+The built-in extension that runs a call in the **background**: a call made with `background`
+true answers at once with a **job**'s label, and runs on a programmed cursor of its own, whose
+one-step program is that call. The job is the cursor that carries the label, and what it runs is
+read from its reference walk (D36 §3, D39 §4): another cursor on its line is an ordinary
+cursor, and the job's cursor moved elsewhere goes on working. What it answered is sent to the cursor that asked as a message
+(`[job:P:N] tool finished:` and the text). A job whose call is `code` is a script running with
+no model call; `sleep` waits in it and `send` messages its parent while it goes on.
+
+### parent (of a cursor), `parent` (in a script)
+`tau._parents.parent`, `name` · D36 §5 · new
+
+The cursor that started a cursor, read from its label `kind:P:N` (`agent:0:1`, `job:0:1`): `P`.
+Nothing else records it. `send` with no `to` sends there, and a `code` script has it as the
+variable `parent` (`None` where no label names one). It may be closed. Not a node's parent.
+
+### job, job_called, job_done (nodes)
+`Custom` kinds `job` (`tau._jobs.JOB`), `job_called` (`JOB_CALLED`) and `job_done` (`JOB_DONE`) ·
+D36 §3, D39 §4 · new
+
+A **`job`** node holds a JSON object with `tool`, `args_raw`, `by` (the cursor that asked),
+`label`, `state` (the id of the `code_state` node the job's line's scripts start from, fixed
+when the call took its turn to start; `null`, or absent in a node written before, for none: they
+start empty; D35 §4) and `reach` (the job's *reach*, the `CallDraft.reach` of the call
+that started it; absent in a node written before, or when that call's offer was not narrowed:
+every tool, one registered later too; D36 §3); it hangs under the parent of the reply that made the call, beside
+that reply (D36 §3), `derived_from` the batch that asked. It records the job, an event
+on the job's reference walk: the job's cursor is opened on it and refers to an unset `Config`
+hung under it, off the job's line, where its configuration branch starts (D39 §1 and
+§4: the line stays configured), and `Jobs` reads it, by the label, from the reference walk of
+the cursor that carries the label; standing on it makes no cursor a job. Not a value: one per
+job. A **`job_called`** node (its data, the label; not a value) is appended under the job's
+reference when `Jobs` answers its first sample with the call, and the reference moves to it: a
+mark of one event, kept in the job's configuration branch because that is the part of the
+reference walk that is the job's own, and read by no reader of values. A job whose reference
+walk has one after its `job` node has made its call, wherever its cursor stands. A
+**`job_done`** node, hung beside the `job` node, holds the message that reported the job, or who
+cancelled it: a job is over when its `job` node has one.
+
+### ToolCaller, a call within
+`tau.ToolCaller` (`tools`, `__call__(tool, args_raw)`, `within(names)`; `tau._tool_caller`),
+injected by annotation (`INJECT_CALLER`) · D35 §1 · new
+
+What a tool made from a function calls the step's other tools with. A **call within** runs as a
+call of the batch does (the "not offered" check, `pre_tool`, the tool, `pre_result`, the image
+rule) and answers the calling tool; nothing is written for it. `tools` are what it can call: the
+tools the running call's sample was offered, the running tool among them: its *reach*.
+`reach` is the names it may call, or `None` when the running call's offer was not narrowed
+(every tool, one registered after it was made too: a hook it installs or a job it starts
+records none). `within(names)` is a caller of fewer, dying with it, whose calls of the others
+answer `tool not offered: X` (D37 §2: how a firing reaches only its group's reach). Its call id is the running
+call's, `/`, and a count from 1. Aborted with the running call; its progress is shown as the
+running call's. Dead once the tool returns (`NotInHook`). A command refuses one.
+
+### CodeMode (extension), code mode, script
+`tau.CodeMode` (`_code_mode.py`, `_code_run.py`, `_code_names.py`), key `code`, tools `store`, `code`,
+options `seconds`, `state_bytes` · D35 · new · off by default
+
+The built-in extension that lets the model write a **script**: Python source the `code` tool runs
+with `exec` on a worker thread, in which each tool a `ToolCaller` can call is a function: always
+`tools["name"]` (`tools.name` for an identifier), and the bare name too where the script has it free
+(D35; a tool it is not free for is **shadowed**, said once per cursor and on each script that reads
+the name bare) (arguments by keyword, or positionally: the required ones in `required` order, then the others in schema order, `tau._code_run.positional`; a `Result` back; `ToolError` for an error),
+and `store` and `slots` are Python's own (`recall`, where that tool is offered, answers node ids: D38). The builtins are reduced and `import` finds
+`MODULES`; this is not a security boundary. A script that reaches for what it lacks is pointed
+to the tool that does it (`_code_names.files_hint`, `name_hint`; D35): an
+import of `os`, `subprocess`, `pathlib`, `shutil`, `glob` or `io`, or a call of `open`, adds
+`files are tools: read(path=...), bash(command=...)` (those of the two it has), and a `NameError`
+for a tool's name in another case (`Agent`) names the tool. The call answers what was printed,
+then the last expression's value, then a line per thing not kept. Stopped at its next line by an abort or after
+`seconds` of its own time (`tau._code_run.OutOfTime`, whose error says how a script waits, `_code_names.wait_hint`;
+D35): `receive()` does not wait, so a script that calls it is told to call `sleep(seconds)` between
+calls (where it has that tool) or use `Bot(on_message=...)` in a background script, and any other
+is told of `sleep`, whose time, a tool's, is not counted.
+
+### slot, slots, Result
+`Custom` kind `slot` (`tau._recall.SLOT`); `slots[id]` in a script (`tau._code_state.Slots`); `tau._code_state.Result` ·
+D35 §3 · new
+
+A **slot** is a `Custom` node holding text the `store` tool was given, hung beside the reply that
+made the call: never on the walk, never sent, read by its node id from any branch. `slots[id]` in
+a script is the text of node `id`, a slot or any other node of the tree, on any branch;
+`id in slots` is whether that node exists, and `slots` cannot be listed (`walk()` can). A **`Result`** is what a tool
+function returns in a script: the text (a `str`), and `node`, the id of the `code_call` node that
+logs the call; `store` of one returns that id and writes nothing.
+
+### code_call (a node)
+`Custom` kind `code_call` (`tau._recall.CODE_CALL`, `call_log`) · D35 §3 · new
+
+The log of one call a script made: a JSON object with `tool`, `args` (the arguments as the JSON
+text sent) and `ok` (with `images`, a count), `err`, or `interrupted`. The first hangs under the
+`Assistant` node that called `code`, each later one (and each slot the script stores) under the
+last. Never on the walk.
+
+### code_state (a node), State, definitions, variables (a script's)
+`Custom` kind `code_state` (`tau._recall.CODE_STATE`); `tau._code_state.State`, `latest`,
+`latest_node`, `started_from`, `save`, `restore` · D35 §4 · new
+
+What a script left for the next: a JSON object with **`definitions`** (the source of each
+top-level `def` and `class` still bound to what it defined, in order) and **`variables`** (base64
+of one pickle of every other name; what the script defined or was given is saved by name). Hung
+directly under the `Assistant` node that called `code`, only when the call changed it (or
+installs a hook; D35 §4). The next `code` call starts from the
+nearest one in its lineage (`tau._recall.lineage`); a `job` node on the way ends the search with
+the state it recorded. The `code` calls of one reply run one at a time in the order it lists them
+(`CodeMode.pre_tool`, order -1000; a background one takes its turn only to start; D35 §4).
+What does not pickle is not kept and the call says so; reading one
+allows only the classes a script's values are made of.
+
+### search (of a session), Index, Tuning, SearchError, word, text (of a node), history (of a node)
+`tau_core::search` (`Index`, `Tuning`, `SearchError`, `words`, `text`); `Tree.search(query, at, limit, k1, b)` ·
+D38 · new
+
+`Tree.search` returns the ids of the nodes whose text best matches a query's words (BM25), best
+first, the newer of two equals first. The **text** of a node, for a search, is a `System` or
+`User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; a `Config`
+or `Custom` node has none. A **word** is a run of letters and digits, lowercased, longer than
+one character. The **history** of a node is every node reached from it by a parent,
+`derived_from` or `copied_from`, a node that was copied forward once, as the copy; with `at`, a
+search finds only nodes of its history. An **`Index`** is one tree's words and counts, built
+from the tree when a search asks (the nodes added since the last search are read first), kept
+beside an open session and saved nowhere. **`Tuning`** is `k1` (1.2) and `b` (0.75), given per
+search. Counts are over the whole session whatever part is searched.
+
+`SearchError` is a search's refusal: `Tree(NoSuchNode)` for an `at` that is no node, or `Invalid`
+for a number out of range (`k1` finite and at least 0, `b` from 0 to 1, `limit` 1 or more),
+which Python raises as `ValueError` naming the parameter, its value and its range. A query with no
+words is not refused: it finds no node.
+
+### Recall (extension), recall
+`tau.Recall` (`_recall.py`: `Recall`, `Options`, `listed`, `ids`, `snippet`), key `recall`, tool
+`recall`, options `k1`, `b` · D38 · new · off by default
+
+The built-in extension whose `recall(query, scope, limit)` tool searches (`Tree.search`) the
+`history` of the reply that calls it or the whole `session`, and answers one line per node,
+`node ID (kind): excerpt`, without the calling reply. In a script (code mode) `recall(...)`
+makes the same call and answers the ids. `tau._recall` also holds what code mode reads of a
+node: `text_of` (a slot's and a logged call's text too), `seen`, and `lineage` (a node's walk
+and the walks it was made from, nearest first: the order code mode looks for a script's state).
+
+### hook (a script's), `pre_sample(f)`, `unhook(f)`, `messages`, code_hooks (a node), hook group, firing
+`tau._code_hooks` (`CODE_HOOKS`, `HOOK_CALL`, `Group`, `groups_on`, `hooks_body`, `hook_names`,
+`extend`, `definition_end`, `first_place`, `opened_at`, `new_messages`, `hook_source`);
+`CodeMode.pre_sample` · D37, D39 §4 · new
+
+A function a script defined and installed with `pre_sample(f)` (or `@pre_sample` on its `def`):
+when a sample is due on that cursor and input is new, `code` answers the sample with a call of
+`f(messages)`, so no model is asked. The hooks one `code` call installed are a **hook group**
+(`Group`): their names, in the order installed, and the id of the `code_state` node the call
+left when it ended, which they share (D39 §4). A call that fails installs and removes
+nothing. Installing a name again moves it to the new group; `unhook(f)` removes the name
+wherever it is; a group with no name left is dropped. A `code_hooks` node, written as a value
+under the cursor's reference, which moves to it, holds every group: a JSON list of
+`{"hooks": [names], "state": id, "reach": [tool names]}`; `reach`, the group's *reach* (D37 §1),
+is what the installing `code` call could call, absent in a group written before or
+installed where nothing narrowed the offer: every tool, one registered later too. A cursor's hooks are those of the last one on its
+configuration branch, so they go where the cursor goes and only cursors that share that branch
+have them. A **firing** is the `code`
+call `CodeMode.pre_sample` drafts (call id `hook<N>`): it runs each group's hooks, in order, in a
+namespace of its own restored from the group's state, whatever the line where the cursor stands
+defines, calling only that group's reach (a tool outside it is no function there, and a tool it
+calls reaches no more), and answers what they printed and what the last one returned. A hook a
+firing installs joins the firing's group and its reach. A group whose saved state
+changed gets a new `code_state` node, then a `code_hooks` node naming it, both values under the
+reference, which moves there; a firing that changes nothing writes nothing, and a firing writes
+no state on the line. `messages` is the input no reply has answered, as `walk()` gives nodes. Not
+a real hook: it runs as a tool call.
+
+### bot
+D37 §3 · new
+
+A job (D36) whose script installed a hook, with `Bot(...)` or `pre_sample(f)`. `Jobs` keeps its
+cursor open while a hook is installed (on its configuration branch: a bot that is moved keeps
+it): it receives messages, may start jobs, and is over when its last hook is removed. A hook's
+call that fails tells its starter `a hook failed; the bot is still running:` and the error.
+
+### Bot (a script's helper), bot_hook, bot_state, timer (a bot's), tick
+`tau._code_bot` (`Bots`, `BotCall`, `BotFailed`, `BOT_HOOK`, `BOT_STATE`, `TICK`, `TIMER`, `RESTART`,
+`MAX_FAILURES`, `READS`, `bots`, `bot_helper`, `timer_of`); `CodeMode.start`, `_Session.install`, `remove`, `drop`;
+`Jobs` `HOOK_FAILED` · D37 §5 · new
+
+**`Bot(on_message=f, every=g, rate=s)`** in a background script makes its job a bot of plain
+functions, as sugar over hooks and jobs. It installs one hook of its own, **`bot_hook`**, a
+top-level `def` it writes, which shares the script's variables. A firing of it calls `f(m)`
+once for each message that arrived (as `walk()` gives a node: `text`, `sender`, `by`), and
+`g()` once if the bot's **timer** sent one or more **ticks** since the last firing. The timer
+is a second job the bot starts (`code(TIMER, background=True)`): it sleeps `s` seconds, sends the
+bot `tick`, and ends on the first send that fails, when the bot's cursor is not open. The
+variable **`bot_state`** holds `rate`, the labels of the bot's timers (a tick is a message whose
+sender is the newest of them) and the firings in a row that failed. With `on_message` the script
+reads (`job_can_read`), so what the functions start reports to the bot; without it, to the
+starter. A result of what the bot started comes to `f` with `sender` its job's label and
+`text` the notice without its `[job:P:N] ` (`agent finished:`, `agent:P:K answered:`, then the
+answer); `agent(..., background=True)` answers a sentence that starts with the label.
+`CodeMode.start` sends each bot `RESTART`, and `bot_hook` cancels the timer a restart
+cut off and starts another. A job is a bot's timer (`timer_of`) when it runs `TIMER` for the cursor
+it reports to and that cursor is open: `jobs` lists it as `(timer of the bot job:P:N: cancel the
+bot, not this)`, and `cancel` of it from any cursor but the bot's is refused, naming the bot. A
+timer that ends any other way reports to its bot, which starts another and tells the starter. A
+function's state is the script's top-level variables (`global` in it to set one); an attribute
+set on the function is not kept, since a def is kept as its source. A function that raises is
+reported as `BotFailed` (the function, the error, its line); the third firing in a row that fails
+ends the bot (`MAX_FAILURES`).
+
+### reply_to, job_can_read, code_reads (a node), receive(), code_received (a node)
+`tau._parents.reply_to`, `reads`, `CODE_READS`; `tau._code_mode.CAN_READ`, `RECEIVED` · D36 §3,
+D37 §4 · new
+
+**`reply_to`** of a call is the cursor that what the call starts reports to, the `P` of its
+label: the calling cursor if it can read a message (it has a model, or it is a job whose script
+set **`job_can_read`**), else that cursor's parent. Whether the cursor is a job and whether it
+reads are read from its labels and its reference walk (its configuration branch for whether it
+reads; D39 §4). The variable's value is
+recorded when it changes as a `code_reads` node written as a value under the cursor's
+reference, which moves to it. **`receive()`** in a script returns and removes
+the messages pending on its cursor, logging each as a `code_received` node. It returns at once,
+`[]` when none is pending: it never waits.
+
+### sender (of a message), signed
+`tau._parents.signed`, `unsigned`, `name` · D36 §5, D37 §2 · new
+
+A message one cursor sends another begins `[sender] `, the sender's label or `cursor N`. A
+script's `walk()` and `messages` give it as `sender`, with `text` without it; `None` for a node
+no extension wrote.
+
+### walk() (in a script)
+`tau._recall.seen`, `author_of` · D35 §2 · new
+
+A script's read of the tree by structure, where `recall` is by words: `walk()` is the walk of the
+node that called the script, `walk(id)` the walk to any node, as a list of dicts `{id, kind, by,
+text, sender, calls}`. `kind` is `kind_of`, `by` is the author as text (`frontend:NAME`,
+`extension:NAME`, `provider`, `tools`, `core`), `text` the node's text, `calls` an `Assistant`
+node's calls as `(tool, arguments)` pairs. Plain values, so a script can keep them.
 
 ### undo marker, UndoMarker, return_to, reverses, priority (a marker's)
 `tau.UndoMarker` (`label`, `return_to`, `reverses`, `priority`, `extra`; `body()`, `of(body)`),
@@ -1862,7 +2242,10 @@ prefix; a `Config` naming the model first when it differs), labelled by the **ag
 input, waited on with `rest`, and closed when it has answered; the result is `agent:P:N answered:`
 and its final reply text. `to="agent:P:N"` reopens that closed agent and sends it a follow-up. An
 ending other than `Done`, or a reply that asks for tools, is a `ToolError` naming the agent. Its
-cursor is offered the `tools` option's tools, or all but `agent`. Aborting the calling cursor
+cursor is offered the `tools` option's tools, or all but `agent`: the tools are the **`agent` node**
+(D39), a `Custom` node `{"tools": [...]}` that the agent cursor's reference names, read
+from its configuration branch at each sample, so a restart keeps them and a cursor with no such
+node there is not an agent. Aborting the calling cursor
 cancels the call, whose `finally` closes (and so aborts) the agent.
 
 ### Mcp (extension), MCP server, MCP tool name, McpServer, McpConfigError, mcp files
@@ -2030,7 +2413,8 @@ config file: `api_key_env` names the variable.
 ### agent label (`agent:P:N`), sub-agent parentage
 the label of a sub-agent's cursor · CV-04 (D32 section 5, docs/guide/conventions.md) · new (0.18)
 
-`P` is the id of the cursor whose `agent` call opened it and `N` counts that cursor's agents from
+`P` is the id of the cursor it reports to (`reply_to`: the cursor whose `agent` call opened it,
+or, when that is a job that cannot read, that job's parent) and `N` counts that cursor's agents from
 1 (the first `N` no label has, for that `P`). A client groups a cursor under its parent by reading
 the label, `^agent:(\d+):(\d+)$`: the parent is on neither `CursorView` nor the wire as a field
 (PC-06 was rejected for this). Agents do not nest, so `P` is never itself an agent. `to=` continues
@@ -2089,28 +2473,63 @@ built-in `router` (`_router.py`; not exported), options `when`, `use`, `enabled`
 
 The built-in extension that picks the model for a turn at `pre_input`: a `!model ` prefix naming a
 configured model (`cursor.models()`) is stripped from the text and decides; else the first regex
-of `when` that matches picks the model at the same index of `use`. A change writes a `Config`
-node and a `Custom` node of kind `route` (`{"model", "why"}`) before the `User` node, and a
-`Notice` to every client (`now on MODEL (WHY)`); nothing is written when `cursor.model()` is already it. `once` restores
-the model the branch had before the router's first `Config`, after the turn's last reply.
+of `when` that matches picks the model at the same index of `use`. A change sends a `Notice` to every
+client (`now on MODEL (WHY)`). It overrides the model **at the
+level where it is decided** (D39 section 3, "An override records what it replaced"), and writes
+nothing where the model in force there is already the one chosen. For a cursor that follows its line
+it writes a `Config` node and a `Custom` node of kind `route` on the line, before the `User` node:
+the route belongs to the line. For a cursor with a model of its own (`/cursor_model`) it appends the
+model to the cursor's configuration branch under its reference, as `/cursor_model` does, then the
+`route` node, and moves the reference: section 3 places the model on the line before the sample,
+and the route follows the cursor wherever it is moved. There the `route` node is a mark of one event,
+as `job_called` is; no reader of values reads it.
+
+A `route` node's data is `{"model", "why", "was", "on"}`: the model chosen, why (`/REGEX/` or
+`prefix`), what it replaced (`was`: the model in force at that level, `null` for none), and the level
+(`on`: `"line"` or `"cursor"`). `once`, after the turn's last reply, reads the router's newest `route`
+node on the line and on the configuration branch, and puts back `was` at its level (on the line a
+`Config` that clears the model for `null`; on the cursor a model appended under the reference, which
+is not moved back). It puts back only what the router changed: only while the `Config` written with
+that route still decides the model at its level, so after a `/model`, a `/cursor_model` or a putting
+back it writes nothing. A `route` node without `was` (written before 2026-12-12) records nothing to
+put back.
 
 ### tool not offered
 `Err("tool not offered: X")` · D24 section 8, driver · new (8E-4)
 
 A call to a registered tool that the sample which made it was not offered (`subject.tools` after
-`pre_sample`) is not run: its outcome is this error, written before any `pre_tool` hook. A reply the
-driver did not sample (loaded with a batch pending, or gone back to) is not checked.
+`pre_sample`) is not run: its outcome is this error, written before any `pre_tool` hook. The offer
+is read from the reply (*meta.offered*, D35 §1), so a batch loaded pending, or gone back
+to, is checked as it would have been; a reply that records none (written before, or drafted by a
+hook) is not checked. A call within a tool, a firing's or a job's, gets the same error for a tool
+outside its *reach*.
+
+### reach
+`CallDraft.reach`, `ToolCaller.reach`, `ToolCaller.tools`; recorded as a hook group's `reach`, a
+`job` node's `reach`, a reply's `meta.offered` · D35 §1, D36 §3, D37 §1-2 · new
+
+The tools a piece of code may call. A model's reply reaches what its sample was offered. Code
+no sample made reaches what the cursor that made it was offered when it did, captured then and
+kept in the tree: a hook group, what the `code` call that installed it could call; a job, what
+the code that started it could call (a model's call: its sample's offer; a firing's or a job's
+script: that script's reach). Installing in a firing joins the firing's group, so a reach is never
+widened by the code that holds it; reinstalling a hook from a cursor that is offered more now
+captures the wider offer. A call outside it answers `tool not offered: X`, and in a script a tool
+outside it is no function (a `NameError` that says so). Only a narrowed offer (one a
+`pre_sample` hook chose) is captured as a list of names: code made where nothing narrowed the
+offer records none, and reaches every tool, so a tool registered later (an MCP server's that
+connects after the install) is reached too. A record written before reach was kept holds none:
+every tool, as before.
 
 ### off by default (a built-in)
 `OFF_BY_DEFAULT` in `tau._builtins` · D24 M10, D19 · new (8E-4); `agents` left it in 0.18
 
 A built-in that `load` must turn on: its row in `tau ext list` is `off` with `off (default); to turn
 it on: tau ext enable KEY`. `load: {KEY: true}`, `tau ext enable KEY` and `-e KEY` turn it on;
-`--no-extensions` does not. They are `bash_guard`, `mcp`, `router` and `token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
+`--no-extensions` does not. They are `bash_guard`, `code`, `hooks`, `jobs`, `mcp`, `recall`, `router`, `search` and
+`token_calls`. **`FILE_ERRORS`** in `tau._builtins` is what a built-in raises for a user's or project's file it
 cannot use (`SkillFileError`, `McpConfigError`): the start stops with the message alone, as an
 `ExtensionLoadError`.
-
-`--no-extensions` does not. They are `bash_guard`, `router`, `search` and `token_calls`.
 
 ### rest (a handle's) and an abort of the waiter
 `TreeHandle.rest` · D24 M7 · amended (8E-3)
@@ -2132,7 +2551,7 @@ module `tau._extensions` (private; the names below are exported from `tau`) · D
 A **source** is one place extension code comes from; its **key** is the name `load` and `-e` use
 for it, and it obeys the extension-name rule (letters, digits, `_`, `-`). There are five kinds, in
 **load order** (which is no longer hook order: each point sorts by *hook order*, D28): a **built-in** (a class in `tau`, built at each load from the `LoadedConfig`: `agents`, `attachments`,
-`bash_guard` (off by default), `base_tools`, `compaction`, `fetch`, `hooks` (off by default), `mcp` (off by default), `permissions`, `prune`, `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
+`bash_guard` (off by default), `base_tools`, `code` (off by default), `compaction`, `fetch`, `hooks` (off by default), `jobs` (off by default), `mcp` (off by default), `permissions`, `prune`, `recall` (off by default), `router` (off by default), `search` (off by default), `session`, `skills`, `step_limit`, `token_calls` (off by default), `tokens`, `undo` and `usage`, key its name); an installed package's registration in the `tau.extensions` group (key the registration's
 name; it must name a module, not `module:attr`); a user **drop-in** (`$TAU_HOME/extensions/NAME.py`
 or `NAME/`); a project drop-in (`.tau/extensions/NAME.py` or `NAME/`, imported from the bytes trust
 approved); and `-e`. Within a row, sorted by key; names starting with `.` or `_` and anything that
@@ -2175,15 +2594,17 @@ same and returns one **`ExtensionSource`** per source in load order, `tau` and `
 asked, and imported not at all), `kind` (a **`SourceKind`**: `built-in`, `package`, `user`, `project`, `explicit`, or
 `load` for a `load` key no source has), `origin`, `detail` (why not on; for a source that is on, its
 extensions' *warnings*), and for a source that is on the `extensions`, qualified `commands` and
-`tools` it provides. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
+`tools` it provides, and **`summaries`**, each command's summary (the first sentence of its
+description's first paragraph, on one line), in `commands`' order. It is not served over the wire. `tau ext enable KEY` prints that detail, so a
 warning is heard when the source is turned on, not first at the next start.
 
 ### tau ext, -e, --no-extensions
 `tau.cli` · D19 · new
 
 `tau ext list [-e VALUE] [--no-extensions] [--json]` prints a row per `ExtensionSource` (key, state,
-origin) then indented lines: the reason, or `commands: ...; tools: ...` (a command bare where one
-source has it, else `ext:name`); `--json` is one JSON object per source per line (the dataclass's
+origin) then indented lines: the reason, or a line per command (bare where one source has it,
+else `ext:name`) with its summary, then `tools: ...` (`commands: none; tools: ...` for a source
+without commands); `--json` is one JSON object per source per line (the dataclass's
 fields). Exit 1 if any source failed. `tau ext enable KEY` / `tau ext disable KEY` write
 `load.KEY` into the user's file (`UserConfig.save_load`) and say so; a key no source has is a
 `ConfigError` listing the keys and writes nothing; a project layer that sets the key the other way
@@ -2296,7 +2717,9 @@ absolute; (1) `os.chdir` into the session's working directory (a new
 session's is the resolved `cwd`), before anything reads the config or `cwd`, and for an existing
 session take its lease, so `Leased` comes before a trust question or an extension's import; (2) `load_config`,
 `load_extensions` (`-e`, `--no-extensions`), the `session_name` extension (added after the loaded
-ones, for a session with a directory) and `select_model` (a new session only: another records its model in its `Config` node, so `--model` on
+ones, for a session with a directory) and `select_model` (a new session only, and only when
+`--model` or `default_model` names one, else it has none: D39; another records its model, or
+none, in its `Config` nodes, so `--model` on
 it is a `ConfigError` naming `/model`); (3) for a **new**
 session only, `system(cwd, loaded)` (**`SystemText`**) is the text of its `System` node; by
 default `tau.system_prompt` with the prompt flags (see *system prompt*), and a program with its own
@@ -2838,6 +3261,70 @@ both lists is neither stopped nor started. A failed start stops those this reloa
 leaves the kept extensions alone (`ExtensionLoadError`). Best effort for well-behaved extensions:
 restarting is the safer path.
 
+### lifecycle hooks, LIFECYCLE_HOOKS
+`tau.LIFECYCLE_HOOKS` (`_protocols.py`); `LifecycleHooks` (`_lifecycle_hooks.py`, private);
+`Hub`'s `seen` · D32 §4 (amended 2026-12-13) · new (0.19)
+
+An extension's optional methods, besides `start` and `stop`, that tell it what happened to a cursor
+(`on_open`, `on_reopen`, `on_close`, `on_abort`) or to the session (`session_new`,
+`session_reload`, `session_close`). Each is a coroutine function (else `DefinitionError`). They
+are not hook points: core makes no job of them, they never run inside a step, and they never hold
+up the call that caused them. Each is handed a **tree handle** bound to the extension (no
+`Cursor`: no hook job is out for the cursor, so its own `move`, `write` and `set_auto` would be
+refused), retired when it returns; the cursor is an argument. The cursor hooks are queued as the
+driver sees the event and run one at a time on a task of the driver's, each extension's in load
+order; a harness's quiet waits for them (`DriverState.queued`). A cursor hook,
+`session_reload` or `session_close` that raises or outlives the extension's stop timeout is
+reported as a `stop` is (stderr, and an `error` `Notice` `POINT failed: Type: msg`) and the next
+one runs. Opens and closes are seen at one place: where the hub publishes what changed.
+
+### on_open
+`async on_open(tree, cursor)` · D32 §4 · new (0.19)
+
+A cursor was opened, by anyone (a client, a handle, a tool's sub-agent, a command, a reopen): run
+once the hub has published it. Cursors a loaded session already has are not opened.
+
+### on_reopen
+`async on_reopen(tree, cursor, closed)` · D32 §4 · new (0.19)
+
+`cursor` reopens `closed` (a client's or a handle's `reopen`): after its `on_open`, once the closed
+cursor's labels and reference are on it.
+
+### on_close
+`async on_close(tree, cursor)` · D32 §4 · new (0.19)
+
+`cursor` was closed: run **after** the close (it is in `closed()`, not in `cursors()`), so it
+cannot stop or delay it. The abort a close begins with is not an `on_abort`.
+
+### on_abort
+`async on_abort(tree, cursor)` · D32 §4 · new (0.19)
+
+`cursor` was aborted, by a client's `abort` or a handle's: at once for a cursor that was at rest
+(core does nothing then but turn auto-step off), and for a busy one once it is at rest with no
+effect out. A `go_to` is not an abort, nor is a close's. `Jobs` uses it to end a job at rest
+(D36 §3).
+
+### session_new
+`async session_new(tree)` · D32 §4 · new (0.19)
+
+Once every `start` has returned, at `Driver.start`, before the pump runs; for a loaded session
+too (it is new to this driver). Run as a `start` is: within the start timeout, a `tell` to
+everyone stands, `rest` and `close_cursor` are refused, and one that fails fails the start
+(`extension 'X' did not start: session_new: Type: msg`), stopping what started.
+
+### session_reload
+`async session_reload(tree)` · D32 §4 · new (0.19)
+
+After a `Driver.reload` that succeeded: on every extension of the new set (kept and new), once the
+new ones have started and dispatching is released. Not after a reload whose start failed.
+
+### session_close
+`async session_close(tree)` · D32 §4 · new (0.19)
+
+At `Driver.stop`, once every task is cancelled (cursor hooks still due are dropped), in reverse
+load order, before the `stop`s. The driver is stopped: the handle reads and writes the tree, but
+`rest` and `spawn` raise `ConnectionError`.
+
 ### TreeHandle.tell, TreeHandle.spawn, TreeHandle.reassemble, TreeHandle.send(images=)
 Python `TreeHandle` · D32 §2, §4 · new
 
@@ -2885,7 +3372,8 @@ whose batch it is (`id` is the batch's node; `TreeHandle.cursor(c)` already read
 state, so the attribute is not `cursor`). A cursor handle adds `node`, `walk`,
 `options()` (also on a node handle, at its node), `set_model(model)` (the model must be in the
 catalog) and `set_options(**changes)` (the calling extension's own options, which folded with the
-walk's must fit their type; see *config*; nothing is written otherwise),
+walk's must fit their type; see *config*; nothing is written otherwise), each a `Config` written
+as a value (see *value node*) and returning the node the cursor is on,
 `save_options(**changes)` (the same options written into the user's config file for every session
 and read by the running driver at once, no node; also on a node handle, so a tool hook can save;
 see *UserConfig*), `saved_options()` (the fields the user's config file itself sets of the
@@ -2919,7 +3407,8 @@ only caller is `_handles.py`, and nothing public takes a hook: `TreeHandle` (exp
 `hook` parameter and always binds `None`, which syncs, and `_core` is a private module (rule 4
 keeps tests out of it). Not built: updating an item
 in place, and a handle's `sample` of a
-walk and running a tool outside any step (model.md §7).
+walk and running a tool with no step running (model.md §7; a running tool calls others with a
+`ToolCaller`, D35).
 
 ### Poke, Now, Changed
 Python aliases in `_handles.py` · new
@@ -3411,7 +3900,8 @@ hint for, so it is not a function. `Client.commands()` lists a `config` `Form` (
 the extension, a `Literal` of those that have options; absent if none has any) so a frontend
 learns of it, and `Client.configure(cursor, extension, values)` is the call: it checks the values
 against the extension's options folded at the cursor's `at` (`ConfigError`, nothing written), then
-writes a `Config` node as a step of the cursor, like a `Cursor` command (`Busy` unless at rest).
+writes a `Config` node as a step of the cursor, as a value (see *value node*: the same values
+twice write one node), like a `Cursor` command (`Busy` unless at rest).
 With `save=True` it first writes the values into the user's file too (`ExtensionOptions.save`;
 see *UserConfig*), after the same checks, so a refusal writes neither the node nor the file.
 `Client.run(cursor, "config", ...)` is a `ValueError`. A frontend reads the options of an extension
@@ -3779,7 +4269,7 @@ touches `Driver` or `Session`. Async calls that
 act as the client (`input` and `send`, each with optional `images` (D31, see *ImageInput*), `remove_item(cursor, item)` (D23 ruling 4: takes back an
 `Input` item this client added and the cursor has not delivered; `LookupError` once it has,
 `PermissionError` for another's; wakes nothing), `step`, `go_to`, `set_auto`, `abort`, `open`,
-`set_label(cursor, label)`, `remove_label`, `close_cursor`, `reopen`, each with the client's id as `by: Frontend(id)` where
+`set_label(cursor, label)`, `remove_label`, `set_reference(cursor, node | None)` (D39: a cursor's reference, which `CursorView.reference` shows; `NoSuchNode`, `CursorClosed`, `NoSuchCursor`), `close_cursor`, `reopen`, each with the client's id as `by: Frontend(id)` where
 the driver takes one; `go_to`, `abort` and `close_cursor` return nothing), `watch`, `answer`, `commands`, `run`
 (returns the command's result), `options`, `configure`, `complete` (see *command*, *options
 (extension)*, */config*, *complete*), `models` (see *models*), `parse_line` and `complete_line` (the command line, read and
@@ -3826,7 +4316,9 @@ per node; a negative `start` or `limit` is a `ValueError`. `commandline` stays t
 `PROTOCOL` is the wire's version, an integer (1 in 0.16; 2 from 0.17, for `Outcome.Ok`'s images,
 D30 §8; 3 from 0.18, for a user's images: the `User` and `Input` shapes, `images` on `input` and
 `send`, and the call `image`, D31; and D32's completion items, a `Notice`'s `cursor`, `extension`
-and `level`, the event `Commands`, and the call `models`). By D12 a version marks a *released*
+and `level`, the event `Commands`, and the call `models`; 4 from 0.19, for D39: `Config.data`
+may be null, an *unset* config, and a new session's root is one; `CursorView.reference`; the call
+`set_reference`). By D12 a version marks a *released*
 protocol: it goes up by one at a release whose `docs/protocol.schema.json` differs from the last
 tag's, never per commit. `ProtocolError` (a `RuntimeError`, not a `ConnectionError`: connecting
 again would not help) is the other end breaking the protocol: a message that is not JSON-RPC, a
@@ -3997,7 +4489,7 @@ ignores an `Appended` node it has already read). Events are compared by value; a
 holds schemas (dicts), so it is not hashable. What an extension shows (`cursor.show`) rides in the `CursorView`.
 
 ### CursorView
-`tau.CursorView(cursor, at, busy, auto, questions, items, ending, hook_error, model, shown)`
+`tau.CursorView(cursor, at, busy, auto, questions, items, ending, hook_error, model, shown, reference)`
 (`_events.py`) · D16 · new (the event D16 calls `CursorState`; that name is the read type of
 `Session.cursor`)
 
@@ -4011,7 +4503,8 @@ qualified name of the model the cursor's branch is on (the last one a `Config` o
 `at` names: what its next sample uses), read from the options' fold of that walk, so it costs
 nothing per event; `None` if no `Config` on the walk names one or one is unreadable (a sample
 fails with why; the view never raises). `shown` is what each extension shows on the cursor
-(see **show**), as `(extension, text)` pairs in extension-name order.
+(see **show**), as `(extension, text)` pairs in extension-name order. `reference` is the node the
+cursor's reference is set to, `None` if it has none (D39); a change of it is a new view.
 
 ### show
 `Cursor.show(text)`; `CursorView.shown`; `Hub.show` · Phase 5 stage D · new
@@ -4266,7 +4759,7 @@ one of the driver's tools (extensions' included) fails the step as a hook that b
 contract does, `ValueError` naming the unknown names and the tools there are; so does a `str`
 (`TypeError`) or `tools` set at any other point (`ValueError`: nothing else uses it). An offer is
 not a wall: a model may call a tool it was not offered, and the call runs unless a `pre_tool`
-hook refuses it. An extension reads the driver's tool names with `Cursor.tools()`, and offers
+hook refuses it. An extension reads the driver's tool names with `Cursor.tools()` (any handle's `tools()`), and offers
 those of its own choosing that are among them (plan mode's `read`, `grep`, `bash`); naming one the
 driver lacks fails the step. Every `pre_sample` answer replaces the last offer: the next sample
 starts at `None` again, also after a step that was halted, answered by a draft, aborted or closed.
@@ -4274,8 +4767,9 @@ starts at `None` again, also after a step that was halted, answered by a draft, 
 ### CallDraft
 `tau.CallDraft` (`_protocols.py`) · new
 
-The call draft a tool hook receives: `{id, tool, args_raw, outcome?}`. `id` and `tool` are
-read-only (an edit would be ignored, so setting one raises `AttributeError`); `args_raw` and
+The call draft a tool hook receives: `{id, tool, args_raw, outcome?, reach}`. `reach` (D35 §1)
+is the *reach* of the code that made the call, `None` when not known or not narrowed: every tool. `id`, `tool` and
+`reach` are read-only (an edit would be ignored, so setting one raises `AttributeError`); `args_raw` and
 `outcome` may be set. Setting `outcome` in `pre_tool` answers the call (later `pre_tool`
 hooks still run); in `pre_result` it edits the outcome. The hook that changed the outcome is
 its `by`.
@@ -4319,6 +4813,7 @@ move time themselves.
 
 What must be made durable, in order, queued in `Session::outbox`:
 `Write { node, mv }` (a node and its move, one record), `Move`, `Label`,
+`Reference { cursor, node }` (set a cursor's reference; no node clears it; D39, store version 4),
 `Close { cursor }` (a cursor is closed; see **close (a cursor)**; additive, so `VERSION` is unchanged),
 or `Sync { pad }` (a sync point; `pad` is the scratchpad as it stands there,
 if it changed since the last sync, for the store's scratchpad file — never
@@ -4345,12 +4840,14 @@ links it into place; `Store::open(dir)` takes the lease and loads;
 `Store::save(session)` takes the outbox, writing and syncing the log at each
 `Sync`, then the scratchpad file. Its errors (`tau_store::Error`): `Io`,
 `Leased`, `Exists`, `NotASession`, `Version` (a file outside the versions this build reads:
-`VERSION` is 3 since D31 and `BASE` 2 (D30), and 1 is read too. A file is written as `BASE`
-until it holds a record only 3 reads (a `User` node with images; a scratchpad with an input
-that has images): the lease holder rewrites a log's header to `BASE` just before its first
-append and to 3 just before the first such record, and a new session starts at `BASE`, so a
-0.17 build still opens a session that never held a user image; a v1 session opened without a
-write, or one that fails to load, stays v1), `MissingImage` (an image a record names that is neither carried nor in the
+`VERSION` is 4 since D39, `USER_IMAGES` 3 (D31) and `BASE` 2 (D30), and 1 is read too. A file
+is written as the oldest version that reads every record it holds: `BASE` until it holds a
+record only 3 reads (a `User` node with images; a scratchpad with an input that has images),
+then 3, and 4 once the log holds a `Reference` record (a scratchpad is never past 3): the lease
+holder rewrites a log's header to `BASE` just before its first append and to the newer version
+just before the first such record, and a new session starts at `BASE`, so a 0.17 build still
+opens a session that never held a user image, and an older 0.18 one a session that never held
+a reference; a v1 session opened without a write, or one that fails to load, stays v1), `MissingImage` (an image a record names that is neither carried nor in the
 image directory), `Corrupt` (a damaged
 scratchpad file), `Undecodable` (an intact log record that does not decode),
 `Core` (the log does not replay), `TooLarge` (a record of 4 GiB or more, refused

@@ -63,7 +63,8 @@ The second command shows each resolved value and the file it came from.
 
 `tau -p` sends one message, waits for the model to finish, prints the answer on standard output
 and exits. `-m` picks the model of a new session (the config's `default_model` is used without
-it), `-n` names the session, and the session is kept, so `tau sessions` lists it.
+it; with neither, the session has no model, and the run fails saying none is configured and that
+`/model` sets one), `-n` names the session, and the session is kept, so `tau sessions` lists it.
 
 ```bash
 tau -p -m mock:echo -n quickstart "hello from a script"

@@ -11,7 +11,7 @@ This file holds only the phases and where we are. The original hand-off plan,
 with its model sketch (§1) and decisions table (§4), is in git history
 (`b07efb9` and earlier).
 
-## Status (2026-11-20)
+## Status (2026-12-14)
 
 | phase | state |
 |---|---|
@@ -434,6 +434,12 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
 - **0.18.2 (released 2026-12-05).** Signing in to an MCP server with OAuth (D24 §13, PR #3),
   with each server's authorization one `Authorization`; the meter keeps what each report settles
   (PR #4), so a long session's count no longer freezes the loop.
+- **0.19.0 (accepted 2026-12-14; branch `release/0.19.0`): code mode (D35), background jobs
+  (D36), script hooks and bots (D37), search by words (D38), a cursor's reference and an unset
+  config (D39), lifecycle hooks (D32 §4 amendment), and the reach rule (a hook, job or bot calls
+  only what its maker was offered); `PROTOCOL` 4, session log version 5.** `code`, `jobs`,
+  `recall` and the router are off by default; the reference, unset config, `/cursor_model` and
+  `Tree.search` are built in. A new session starts with no model until one is chosen.
 - **The HTTP edge (D29), tau-code's Phase T.** `tau serve` also listens over HTTP (SSE
   and POST, a bearer token in the serve record), both transports by default; `RemoteClient`
   dials it; the behavior suite runs a third wired mode, `http`. Merged as `ea0a3dcd`. Windows' HTTP-only serve is T2 (D29 Open 1).
@@ -450,9 +456,9 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
   important, but no rush). Tectum needs the same protocol over stdio, for
   programs that run `tau` as a subprocess (0.15's `--mode rpc`), and its
   `--no-tools` contract.
-- **Later, each extension-shaped or tooling:** image input, constrained
+- **Later, each extension-shaped or tooling:** constrained
   decoding, a models.dev catalog generator (`tau config` subcommand),
-  background tools, code mode, the NATS bus, HTML export, the llama.cpp
+  the NATS bus, HTML export, the llama.cpp
   telemetry strip, `serve --tail`, the Docker image, and a TUI screenshot
   harness.
 - **Dropped:** the REPL (the TUI and `examples/chat.py` cover it), `ls`

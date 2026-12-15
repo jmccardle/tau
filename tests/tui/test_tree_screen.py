@@ -6,6 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fakes import FakeProvider, Gate, Reply
 from harness import Harness, scenario
 from rich.text import Text
@@ -17,7 +18,7 @@ from tuikit import SIZE, key_event, press, rest, running, say, shows, type_line,
 from tau import Part, Progress
 from tau.tui import TauApp
 
-SYS = 1  # the system node: a new session is Config 0, System 1
+SYS = 2  # the system node: the unset root 0, the Config 1, the System 2 (D39)
 
 
 def rows(app: App[None]) -> list[str]:
@@ -73,59 +74,67 @@ async def open_tree(pilot: Pilot[None], app: TauApp) -> None:
 
 
 @scenario
-async def test_a_reply_moves_the_highlight_while_the_tree_follows(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
+async def test_the_highlight_follows_replies_until_moved_by_hand_and_f_resumes(
+    tmp_path: Path,
+) -> None:
+    replies = [say("first"), say("second"), say("third")]
+    h = await Harness.create(tmp_path, provider=FakeProvider(replies))
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "first")
         await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
+        await until(pilot, lambda: highlighted(app).node.id == 4)
         assert title(app).endswith("following")
+        # a reply moves the highlight while the tree follows
         await h.client.send(h.cursor, "two")
-        await until(pilot, lambda: highlighted(app).node.id == 5)
+        await until(pilot, lambda: highlighted(app).node.id == 6)
         assert rows(app)[-1].startswith("assistant: second  ◂ [0]")
-    await h.close()
-
-
-@scenario
-async def test_moving_by_hand_pauses_following_and_f_resumes(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "one", "first")
-        await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
+        # moving by hand pauses following
         await press(pilot, "up")
-        await until(pilot, lambda: highlighted(app).node.id == 2)
-        assert "paused" in title(app)
-        await h.client.send(h.cursor, "two")
-        await until(pilot, lambda: any(r.startswith("assistant: second") for r in rows(app)))
-        assert highlighted(app).node.id == 2, "the highlight stayed where the person put it"
-        await press(pilot, "f")
         await until(pilot, lambda: highlighted(app).node.id == 5)
+        assert "paused" in title(app)
+        await h.client.send(h.cursor, "three")
+        await until(pilot, lambda: any(r.startswith("assistant: third") for r in rows(app)))
+        assert highlighted(app).node.id == 5, "the highlight stayed where the person put it"
+        # and F resumes it
+        await press(pilot, "f")
+        await until(pilot, lambda: highlighted(app).node.id == 8)
         assert title(app).endswith("following")
     await h.close()
 
 
 @scenario
-async def test_a_second_clients_branch_is_a_stub_with_its_cursor(tmp_path: Path) -> None:
+async def test_a_second_clients_branch_is_a_stub_with_its_cursor_and_brackets_jump_to_it(
+    tmp_path: Path,
+) -> None:
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "first")
         scout = await h.client.open(SYS)
         await h.client.set_label(scout, "scout")
         await h.client.send(scout, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
+        await until(pilot, lambda: len(h.nodes()) == 7)
         await open_tree(pilot, app)
         await until(pilot, lambda: any("scout" in r for r in rows(app)))
+        # a second client's branch is a stub with its cursor
         listed = rows(app)
-        assert listed[2] == "├┄ 2 nodes, 1 turn  ◂ 1 scout", "hung off the system node"
-        assert listed[3].startswith("user: one")
+        assert listed[3] == "├┄ 2 nodes, 1 turn  ◂ 1 scout", "hung off the system node"
+        assert listed[4].startswith("user: one")
         assert listed[-1].startswith("assistant: first")
         assert "second" not in "".join(listed), "a folded stub builds none of its rows"
-        await press(pilot, "up", "up")
-        await until(pilot, lambda: highlighted(app).kind == "stub")
-        await press(pilot, "right")
-        await until(pilot, lambda: any(r.startswith("assistant: second") for r in rows(app)))
+        # brackets jump between cursor marks and unfold what hides them
+        await until(pilot, lambda: highlighted(app).node.id == 4)
+        await press(pilot, "right_square_bracket")
+        await until(pilot, lambda: highlighted(app).node.id == 6)
+        assert any(r.startswith("assistant: second") for r in rows(app)), "its stub unfolded"
+        assert "paused" in title(app)
         assert [r for r in rows(app) if r.startswith("user")] == ["user: side  +1", "user: one  +1"]
+        await press(pilot, "left_square_bracket")
+        await until(pilot, lambda: highlighted(app).node.id == 4)
+        # a key typed as the highlight is placed moves it from the place
+        for key in ("right_square_bracket", "up"):  # in one burst: `]` places the highlight late
+            app.post_message(key_event(key))
+        await rest(pilot)
+        assert highlighted(app).node.id == 5, "up from node 6, where `]` put the highlight"
     await h.close()
 
 
@@ -138,7 +147,7 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await send(pilot, app, "one", "first")
         scout = await h.client.open(SYS)
         await h.client.send(scout, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
+        await until(pilot, lambda: len(h.nodes()) == 7)
         await open_tree(pilot, app)
         await until(pilot, lambda: any(r.startswith("├┄") for r in rows(app)))
         await press(pilot, "v")
@@ -151,55 +160,15 @@ async def test_v_views_the_cursor_under_the_highlight_and_redraws_its_line_as_th
         await until(pilot, lambda: rows(app)[-1].startswith("assistant: second"))
         await until(pilot, lambda: under_highlight(app).startswith("assistant: second"))
         listed = rows(app)
-        assert listed[2].startswith("├┄ 2 nodes, 1 turn  ◂ 0"), "cursor 0's branch is the stub now"
+        assert listed[3].startswith("├┄ 2 nodes, 1 turn  ◂ 0"), "cursor 0's branch is the stub now"
         assert listed[-1] == "assistant: second  ◂ [1]"
         assert title(app).endswith("following")
         before = (await h.view()).at
         await press(pilot, "up", "enter")  # the choice is made on the cursor now viewed
         await until(pilot, lambda: not app.screen.query(Tree))
-        await until(pilot, lambda: app.session.views[scout].at != 5)  # the go, after the dismiss
-        assert app.session.views[scout].at == 4, "the node above the one the highlight was on"
+        await until(pilot, lambda: app.session.views[scout].at != 6)  # the go, after the dismiss
+        assert app.session.views[scout].at == 5, "the node above the one the highlight was on"
         assert (await h.view()).at == before
-    await h.close()
-
-
-@scenario
-async def test_brackets_jump_between_cursor_marks_and_unfold_what_hides_them(
-    tmp_path: Path,
-) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "one", "first")
-        scout = await h.client.open(SYS)
-        await h.client.send(scout, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
-        await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
-        await press(pilot, "right_square_bracket")
-        await until(pilot, lambda: highlighted(app).node.id == 5)
-        assert any(r.startswith("assistant: second") for r in rows(app)), "its stub unfolded"
-        assert "paused" in title(app)
-        await press(pilot, "left_square_bracket")
-        await until(pilot, lambda: highlighted(app).node.id == 3)
-    await h.close()
-
-
-@scenario
-async def test_a_key_typed_as_the_highlight_is_placed_moves_it_from_the_place(
-    tmp_path: Path,
-) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
-    async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "one", "first")
-        scout = await h.client.open(SYS)
-        await h.client.send(scout, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
-        await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
-        for key in ("right_square_bracket", "up"):  # in one burst: `]` places the highlight late
-            app.post_message(key_event(key))
-        await rest(pilot)
-        assert highlighted(app).node.id == 4, "up from node 5, where `]` put the highlight"
     await h.close()
 
 
@@ -226,14 +195,24 @@ async def test_enter_on_a_busy_cursor_asks_before_aborting_its_step(tmp_path: Pa
 
 
 @scenario
-async def test_a_closed_cursor_stays_in_the_tree_dimmed(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("first")]))
+async def test_the_detail_pane_says_how_long_the_walk_is_and_a_closed_cursor_stays_dimmed(
+    tmp_path: Path,
+) -> None:
+    h = await Harness.create(tmp_path, provider=FakeProvider([say("x" * 400)]))
     async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "one", "first")
+        await send(pilot, app, "one", "xxxx")
         scout = await h.client.open(SYS)
         await h.client.set_label(scout, "compaction:1")
         await h.client.close_cursor(scout)
         await open_tree(pilot, app)
+        # the detail pane says how long the viewed walk is
+        await until(pilot, lambda: highlighted(app).node.id == 4)
+        detail = app.screen.query_one("#tree-detail-text", Static)
+        await until(pilot, lambda: "a walk of 5 nodes" in str(detail.render()))
+        assert "≤454 tokens" in str(detail.render()), (
+            "no reply has reported, so the bytes: 19 + 19 + 416, each with its 16 for the node"
+        )
+        # a closed cursor stays in the tree, dimmed
         await until(pilot, lambda: any("○ 1 compaction:1" in r for r in rows(app)))
         tree = app.screen.query_one(Tree)
         node = next(n for n in tree.root.children if "○" in str(n.label))
@@ -248,20 +227,6 @@ async def test_a_closed_cursor_stays_in_the_tree_dimmed(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_the_detail_pane_says_how_long_the_viewed_walk_is(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, provider=FakeProvider([say("x" * 400)]))
-    async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "one", "xxxx")
-        await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
-        detail = app.screen.query_one("#tree-detail-text", Static)
-        await until(pilot, lambda: "a walk of 4 nodes" in str(detail.render()))
-        assert "≤454 tokens" in str(detail.render()), (
-            "no reply has reported, so the bytes: 19 + 19 + 416, each with its 16 for the node"
-        )
-
-
-@scenario
 async def test_a_branch_made_by_editing_is_a_stub_and_older_turns_stay_folded(
     tmp_path: Path,
 ) -> None:
@@ -273,7 +238,7 @@ async def test_a_branch_made_by_editing_is_a_stub_and_older_turns_stay_folded(
         await until(pilot, lambda: app.draft == "two")
         await send(pilot, app, "three", "c")
         await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 7)
+        await until(pilot, lambda: highlighted(app).node.id == 8)
         listed = rows(app)
         assert "├┄ 2 nodes, 1 turn" in listed, "the turn that was edited away hangs as a stub"
         assert "user: one  +1" in listed
@@ -287,12 +252,14 @@ async def test_a_folded_turn_lists_the_cursors_inside_it_and_v_works_on_it(tmp_p
     h = await Harness.create(tmp_path, provider=FakeProvider([say("first"), say("second")]))
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "first")
-        scout = await h.client.open(3)  # at the answer, inside the first turn
+        scout = await h.client.open(4)  # at the answer, inside the first turn
         await send(pilot, app, "two", "second")
         await open_tree(pilot, app)
         await until(pilot, lambda: any("assistant: first  ◂ 1" in r for r in rows(app)))
         assert "user: one  +1" in rows(app), "an open turn shows only what is at its own node"
-        await press(pilot, "home", "down", "down", "left")  # onto the first turn, and fold it
+        await press(
+            pilot, "home", "down", "down", "down", "left"
+        )  # onto the first turn, and fold it
         await until(pilot, lambda: "user: one  +1  ◂ 1" in rows(app))
         await press(pilot, "v")
         await until(pilot, lambda: app.cursor == scout)
@@ -304,18 +271,18 @@ async def test_the_line_of_a_stub_goes_through_a_cursor_else_the_longest(tmp_pat
     replies = [say(f"r{i}") for i in range(1, 6)]
     h = await Harness.create(tmp_path, provider=FakeProvider(replies))
     async with running(h, tmp_path) as (app, pilot):
-        await send(pilot, app, "main", "r1")  # cursor 0: nodes 2 and 3
+        await send(pilot, app, "main", "r1")  # cursor 0: nodes 3 and 4
         short = await h.client.open(SYS)  # a branch of the system node: x, then y or z
         await h.client.send(short, "x")
-        await until(pilot, lambda: len(h.nodes()) == 6)
-        longer = await h.client.open(5)  # where x was answered: z, w, a longer line
+        await until(pilot, lambda: len(h.nodes()) == 7)
+        longer = await h.client.open(6)  # where x was answered: z, w, a longer line
         await h.client.send(longer, "z")
-        await until(pilot, lambda: len(h.nodes()) == 8)
+        await until(pilot, lambda: len(h.nodes()) == 9)
         await h.client.send(longer, "w")
-        await until(pilot, lambda: len(h.nodes()) == 10)
-        await h.client.go_to(short, 5)
+        await until(pilot, lambda: len(h.nodes()) == 11)
+        await h.client.go_to(short, 6)
         await h.client.send(short, "y")  # r5: the shorter line, with cursor `short` on it
-        await until(pilot, lambda: len(h.nodes()) == 12)
+        await until(pilot, lambda: len(h.nodes()) == 13)
         await open_tree(pilot, app)
         await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
@@ -349,7 +316,7 @@ async def test_the_highlight_stays_on_an_unfolded_stub_and_a_jump_survives_a_red
         await send(pilot, app, "one", "a")
         scout = await h.client.open(SYS)
         await h.client.send(scout, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
+        await until(pilot, lambda: len(h.nodes()) == 7)
         await open_tree(pilot, app)
         await press(pilot, "up", "up")
         await until(pilot, lambda: highlighted(app).kind == "stub")
@@ -380,12 +347,12 @@ async def test_when_the_viewed_cursor_closes_the_tree_follows_the_apps(tmp_path:
         await until(pilot, lambda: highlighted(app).node.id == SYS)
         await h.client.close_cursor(scout)
         await until(pilot, lambda: app.cursor == h.cursor)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
+        await until(pilot, lambda: highlighted(app).node.id == 4)
         assert title(app).endswith("following")
         await press(pilot, "up", "enter")  # goes to the user message, on cursor 0
         await until(pilot, lambda: not app.screen.query(Tree))
-        await until(pilot, lambda: app.session.views[h.cursor].at == 2)  # the go, after the dismiss
-        assert (await h.view()).at == 2
+        await until(pilot, lambda: app.session.views[h.cursor].at == 3)  # the go, after the dismiss
+        assert (await h.view()).at == 3
     await h.close()
 
 
@@ -404,6 +371,7 @@ class Floody:
     commands = (flood,)
 
 
+@pytest.mark.wire
 @scenario
 async def test_after_a_reconnect_the_tree_reads_the_new_session_view(tmp_path: Path) -> None:
     h = await Harness.create(
@@ -422,13 +390,13 @@ async def test_after_a_reconnect_the_tree_reads_the_new_session_view(tmp_path: P
         await shows(pilot, app, "idle")
         await send(pilot, app, "one", "first")
         await open_tree(pilot, app)
-        await until(pilot, lambda: highlighted(app).node.id == 3)
+        await until(pilot, lambda: highlighted(app).node.id == 4)
         with suppress(ConnectionError):  # the flood is the app's own client's, and cuts it off
             await app.client.run(h.cursor, "flood", {})
         await until(pilot, lambda: app.client is not slow)
         await h.client.send(h.cursor, "two")
         await until(pilot, lambda: any(r.startswith("assistant: second") for r in rows(app)))
-        await until(pilot, lambda: highlighted(app).node.id == 5)
+        await until(pilot, lambda: highlighted(app).node.id == 6)
     await h.close()
 
 
@@ -438,8 +406,8 @@ async def test_an_only_child_below_the_viewed_node_is_a_stub(tmp_path: Path) -> 
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "a")
         await send(pilot, app, "two", "b")
-        await h.client.go_to(h.cursor, 3)
-        await until(pilot, lambda: app.session.views[h.cursor].at == 3)
+        await h.client.go_to(h.cursor, 4)
+        await until(pilot, lambda: app.session.views[h.cursor].at == 4)
         await open_tree(pilot, app)
         assert any(row.startswith("├┄") for row in rows(app)), rows(app)
     await h.close()
@@ -452,10 +420,10 @@ async def test_another_clients_branch_from_the_viewed_node_shows_and_is_reached(
     h = await Harness.create(tmp_path, provider=FakeProvider([say("a"), say("b")]))
     async with running(h, tmp_path) as (app, pilot):
         await send(pilot, app, "one", "a")
-        other = await h.client.open(3)
+        other = await h.client.open(4)
         await h.client.set_label(other, "scout")
         await h.client.send(other, "side")
-        await until(pilot, lambda: len(h.nodes()) == 6)
+        await until(pilot, lambda: len(h.nodes()) == 7)
         await open_tree(pilot, app)
         assert any("scout" in row for row in rows(app)), rows(app)
         await press(pilot, "]")

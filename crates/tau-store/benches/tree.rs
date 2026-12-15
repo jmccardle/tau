@@ -89,7 +89,7 @@ fn body_bytes(b: &Body) -> usize {
                 Outcome::Interrupted => 0,
             })
             .sum(),
-        Body::Config(c) => c.data.len(),
+        Body::Config(c) => c.data.as_ref().map_or(0, String::len),
         Body::Custom { data, .. } => data.len(),
     }
 }
@@ -253,7 +253,7 @@ impl Agent {
 
 impl Rig {
     fn new(shape: Shape, read: Read) -> (Self, CursorId) {
-        let (session, cursor) = Session::create("{}", "You are a bench.", 0);
+        let (session, cursor) = Session::create(None, "You are a bench.", 0);
         let rig = Self {
             m: Machine::new(session),
             store: None,
@@ -856,6 +856,7 @@ fn load() {
         ("Label", 0, 0),
         ("Sync", 0, 0),
         ("Close", 0, 0),
+        ("Reference", 0, 0),
     ];
     let mut bodies = 0;
     for (r, e) in records.iter().zip(&encoded) {
@@ -868,6 +869,7 @@ fn load() {
             Record::Label { .. } => 2,
             Record::Sync { .. } => 3,
             Record::Close { .. } => 4,
+            Record::Reference { .. } => 5,
         };
         kinds[k].1 += 1;
         kinds[k].2 += e.len();

@@ -179,7 +179,7 @@ async def test_config_save_changes_the_branch_and_the_file(tmp_path: Path) -> No
     await h.settle()
     node = h.session.tree.node(h.session.cursor(h.cursor).at)
     assert isinstance(node.body, Body.Config)
-    assert node.body.config.data == '{"extensions": {"tuner": {"size": 7}}}'
+    assert node.body.config.data == '{"extensions":{"tuner":{"size":7}}}'
     assert saved(tmp_path) == {"extensions": {"tuner": {"size": 7}}}
 
 

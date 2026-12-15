@@ -105,7 +105,7 @@ async def test_whereami_says_where_the_cursor_is_and_what_the_harness_offers(
     await h.settle()
     answer = told(h)
     batch = h.session.cursor(h.cursor).at - 2
-    assert f"cursor [0] at node {batch}, depth 3, labels ['main'], model fake" in answer
+    assert f"cursor [0] at node {batch}, depth 4, labels ['main'], model fake" in answer
     assert "extension plan_mode (" in answer
     assert "plan_mode.py): {'tools': [], 'commands': ['plan']}, hooks ['pre_step'" in answer
     assert "extension harness_sense (" in answer
@@ -120,7 +120,7 @@ async def test_tree_shows_the_branch_you_are_on_and_the_one_you_left(tmp_path: P
     h, _ = await sensed(tmp_path, [say("first"), say("second"), use("tree", depth=2), say("ok")])
     await h.send("one")
     await h.settle()
-    await h.go_to(2)  # the first User node: branch from here
+    await h.go_to(3)  # the first User node: branch from here
     await h.send("two")
     await h.settle()
     await h.send("three")
@@ -156,7 +156,7 @@ async def test_context_budget_reports_usage_the_biggest_nodes_and_cut_outputs(
     answer = told(h)
     assert "reported 1500 prompt tokens (1200 cached) at node " in answer
     assert "window 3000: " in answer
-    assert f"cut: node 5 call c: {CUT}" in answer, "where the whole output is"
+    assert f"cut: node 6 call c: {CUT}" in answer, "where the whole output is"
     assert "biggest: " in answer
     await h.close()
 
@@ -201,7 +201,7 @@ async def test_hook_errors_remembers_what_the_next_step_erases_from_the_view(
     await h.settle()
     assert (await h.view()).hook_error is None, "the view forgot when the new step began"
     # one asked step: the reply, then its tools; with auto-step off the model is not sampled again
-    assert told(h, -1) == "node 2: failed: RuntimeError: boom (pre_step of flaky)"
+    assert told(h, -1) == "node 3: failed: RuntimeError: boom (pre_step of flaky)"
     await h.close()
 
 
@@ -229,7 +229,7 @@ async def test_a_note_is_a_side_node_that_whereami_shows_on_that_branch_only(
     await h.send("two")
     await h.settle()
     assert "note: fixtures live in conftest" in told(h), "a later turn, same branch"
-    await h.go_to(2)
+    await h.go_to(3)
     await h.send("three")
     await h.settle()
     assert "note:" not in told(h), "another branch from before the note does not have it"
@@ -246,7 +246,7 @@ async def test_probe_gets_the_models_answer_on_a_scratch_branch(tmp_path: Path) 
     # the probe branched from just before the reply that called it, as a different author
     sent = [n for n in h.nodes() if n.body == Body.User("say hi")]
     assert [n.by for n in sent] == [Author.Frontend("harness_sense:probe")]
-    assert sent[0].parent == 2, "the User node of 'go'"
+    assert sent[0].parent == 3, "the User node of 'go'"
     assert h.bodies()[-1] == Body.Assistant([Part.Text("it said hi")], Stop.End)
     assert [b.text for b in h.bodies() if isinstance(b, Body.User)] == ["go"], (
         "your branch is clean"

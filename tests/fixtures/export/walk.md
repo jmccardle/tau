@@ -2,7 +2,9 @@
 
 - id: 20261031-142233-7f3a9c
 - cwd: /work/project
-- node: 10
+- node: 11
+
+*Config: unset*
 
 *Config: {"model": "m"}*
 

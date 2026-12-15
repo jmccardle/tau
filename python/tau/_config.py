@@ -4,13 +4,17 @@
 never reads; glossary: config): `{"model": "<qualified name>"}`, and for a branch's
 extensions `{"extensions": {"<name>": {"<option>": value}}}` (D16 section 4). Core's
 `config_at` is the nearest `Config` only, so a node holds just what it changes and a reader
-folds the walk: the model is the last one named, an option the last one set. `ModelConfig`
+folds the walk: the model is the last one named, an option the last one set. `{"model": null}`
+**clears the model** (D39): from that node down no model is set until a later node
+names one, and the options are as they were. An **unset** `Config` (`Config(None)`, D39) sets
+nothing and starts the fold again: nothing above it counts from there down, and a sample where
+nothing below it names a model fails (`Unconfigured`). A new session's root is one. `ModelConfig`
 is the resolved model a provider is handed. `read_models` and `check_config` (in
 `config_layers`) read the layered files: user, project, CLI overrides.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import cast
@@ -24,6 +28,26 @@ class ConfigError(ValueError):
     invalid resolved model, a key that cannot be read, or options that do not fit their
     extension: an extension with none, an unknown option, a wrong type, a missing required
     one, or a refusal by the options type's own `__post_init__`."""
+
+
+class Unconfigured(ConfigError):
+    """No model is configured at a node: the nearest unset `Config` on its walk (`node`, D39) has
+    no `Config` below it that names one, or (`cleared`) the `Config` at `node` clears the model
+    and none below it names one. A sample there fails with it; `/model` sets one."""
+
+    def __init__(self, node: int, *, cleared: bool = False) -> None:
+        why = "clears the model" if cleared else "is unset"
+        super().__init__(f"no model is configured: the Config at node {node} {why}")
+        self.node = node
+
+
+def configured(read: Callable[[], str]) -> str | None:
+    """What `read` gives (a model's name: `cursor.model`, say), or `None` where it raises
+    `Unconfigured`: for a reader that has something to do where no model is configured (D39)."""
+    try:
+        return read()
+    except Unconfigured:
+        return None
 
 
 def _text(value: object, key: str) -> str:
@@ -178,16 +202,21 @@ def model_config(
 
 @dataclass(frozen=True)
 class ConfigFields:
-    """What one `Config` node sets: a `model` (qualified name) and/or `extensions` options."""
+    """What one `Config` node sets: a `model` (qualified name) and/or `extensions` options, and
+    whether it `clears_model` (`"model": null`: no model from here down until one is named)."""
 
     model: str | None
     extensions: Mapping[str, Mapping[str, object]]
+    clears_model: bool = False
 
 
 def config_fields(config: Config) -> ConfigFields:
-    """What `config` sets. `ConfigError` for any other shape: not JSON, not an object, a key
-    other than `model` and `extensions`, a `model` that is not a non-empty string, or
-    `extensions` that are not an object of objects."""
+    """What `config` sets. `"model": null` clears the model (`clears_model`). `ConfigError` for an
+    unset config (it sets nothing: a fold starts again there) and for any other shape: not JSON,
+    not an object, a key other than `model` and `extensions`, a `model` that is neither `null` nor
+    a non-empty string, or `extensions` that are not an object of objects."""
+    if config.data is None:
+        raise ConfigError("an unset Config sets nothing; a fold starts again at it")
     try:
         data: object = json.loads(config.data)
     except ValueError as e:
@@ -201,7 +230,8 @@ def config_fields(config: Config) -> ConfigFields:
             f'config data holds only "model" and "extensions"; unexpected keys {extra}; '
             "a session from before D13 names no model: append a root with model_config(name)"
         )
-    model = _text(fields["model"], "model") if "model" in fields else None
+    clears = "model" in fields and fields["model"] is None
+    model = _text(fields["model"], "model") if "model" in fields and not clears else None
     raw = fields.get("extensions", {})
     if not isinstance(raw, dict):
         raise ConfigError(f"config 'extensions' must be an object, not {type(raw).__name__}")
@@ -212,4 +242,4 @@ def config_fields(config: Config) -> ConfigFields:
                 f"config 'extensions.{name}' must be an object, not {type(options).__name__}"
             )
         extensions[name] = cast("dict[str, object]", options)
-    return ConfigFields(model, extensions)
+    return ConfigFields(model, extensions, clears)

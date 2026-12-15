@@ -87,94 +87,65 @@ async def test_with_no_servers_it_offers_nothing_and_starts_nothing(tmp_path: Pa
 
 
 @scenario
-async def test_its_tools_are_offered_namespaced_and_called(tmp_path: Path) -> None:
+async def test_a_stdio_servers_tools_are_offered_namespaced_and_called(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Offered under their server's name, from every page of the list; called with their
+    arguments and the server's environment; their results carry errors, images and structure;
+    a ping from the server is answered; stderr is not shown. Servers print banners and stray log
+    lines: such a line fails nothing, and when a server exits it is what the exit names (it is
+    usually the reason)."""
     log = tmp_path / "log"
-    h = await run(tmp_path, [stdio(log)], calling("mcp__test__echo", {"text": "hello"}))
+    servers = [
+        stdio(log, PAGE_SIZE="3", TEST_SECRET="s3cret", BANNER="Server v1 listening on stdio"),
+        stdio(tmp_path / "down", "down", STDOUT_EXIT="Error: cannot open the database"),
+    ]
+    h = await run(
+        tmp_path,
+        servers,
+        calling("mcp__test__echo", {"text": "hello"}),
+        calling("mcp__test__fail"),
+        calling("mcp__test__image"),
+        calling("mcp__test__structured"),
+        calling("mcp__test__env"),
+        calling("mcp__test__ping"),
+        calling("mcp__test__garbage"),
+    )
     await h.send("go")
     await h.settle()
     names = h.provider.requests[0].tool_names
     assert "mcp__test__echo" in names
     assert "mcp__test__dotted_name" in names  # a character outside [A-Za-z0-9_-] becomes _
+    assert "mcp__test__tool_4" in names, "a paged list is followed"
     echo = next(t for t in h.provider.requests[0].tools if t.name == "mcp__test__echo")
     assert echo.description == "the echo tool"
     assert echo.parameters["properties"] == {"text": {"type": "string"}}
-    assert outcome_of(h) == Outcome.Ok("hello")
     calls = [e for e in logged(log) if e.get("method") == "tools/call"]
     assert calls[0]["params"] == {"name": "echo", "arguments": {"text": "hello"}}
+    said, failed, image, structured, env, ping, noise = [
+        b.outcomes[0][1] for b in h.bodies() if isinstance(b, Body.Results)
+    ]
+    assert said == Outcome.Ok("hello")
+    assert failed == Outcome.Err("it failed")
+    assert isinstance(image, Outcome.Ok)
+    assert image.value == "before\n[audio content left out: τ tool results are text and images]"
+    assert [(i.mime, i.width) for i in image.images] == [("image/png", 1)]
+    assert structured == Outcome.Ok('{"answer": 42}')
+    assert env == Outcome.Ok("s3cret"), "env reaches the server"
+    assert ping == Outcome.Ok("pinged"), "a ping from the server is answered"
+    assert noise == Outcome.Ok("answered after the noise")
+    down = (
+        "MCP server down exited (status 2): [stdout] Error: cannot open the database; "
+        "τ starts without it"
+    )
+    assert [n.text for n in h.notice_events()] == [down]
     listing = await h.run("mcp")
     assert listing is not None
     assert listing.startswith(
         f"test (stdio: {sys.executable} {SERVER}): running\n  mcp__test__echo"
     )
     await h.close()
-
-
-@scenario
-async def test_a_paged_list_is_followed(tmp_path: Path) -> None:
-    h = await run(tmp_path, [stdio(tmp_path / "log", PAGE_SIZE="3")])
-    await h.send("go")
-    await h.settle()
-    assert "mcp__test__tool_4" in h.provider.requests[0].tool_names
-    await h.close()
-
-
-@scenario
-async def test_results_carry_errors_images_structure_and_say_what_was_left_out(
-    tmp_path: Path,
-) -> None:
-    h = await run(
-        tmp_path,
-        [stdio(tmp_path / "log")],
-        calling("mcp__test__fail"),
-        calling("mcp__test__image"),
-        calling("mcp__test__structured"),
-    )
-    await h.send("go")
-    await h.settle()
-    results = [b.outcomes[0][1] for b in h.bodies() if isinstance(b, Body.Results)]
-    assert results[0] == Outcome.Err("it failed")
-    image = results[1]
-    assert isinstance(image, Outcome.Ok)
-    assert image.value == "before\n[audio content left out: τ tool results are text and images]"
-    assert [(i.mime, i.width) for i in image.images] == [("image/png", 1)]
-    assert results[2] == Outcome.Ok('{"answer": 42}')
-    await h.close()
-
-
-@scenario
-async def test_env_reaches_the_server_and_stderr_is_not_shown(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    h = await run(
-        tmp_path, [stdio(tmp_path / "log", TEST_SECRET="s3cret")], calling("mcp__test__env")
-    )
-    await h.send("go")
-    await h.settle()
-    assert outcome_of(h) == Outcome.Ok("s3cret")
-    await h.close()
     assert "test server: starting up" not in capfd.readouterr().err
-
-
-@scenario
-async def test_stdout_that_is_not_json_is_skipped_and_kept_for_the_exit(tmp_path: Path) -> None:
-    """Servers print banners and stray log lines: such a line fails nothing, and when a server
-    exits it is what the exit names (it is usually the reason)."""
-    servers = [
-        stdio(tmp_path / "log", BANNER="Server v1 listening on stdio"),
-        stdio(tmp_path / "down", "down", STDOUT_EXIT="Error: cannot open the database"),
-    ]
-    noise, echo = calling("mcp__test__garbage"), calling("mcp__test__echo", {"text": "ok"})
-    h = await run(tmp_path, servers, noise, echo)
-    await h.send("go")
-    await h.settle()
-    results = [b.outcomes[0][1] for b in h.bodies() if isinstance(b, Body.Results)]
-    assert results == [Outcome.Ok("answered after the noise"), Outcome.Ok("ok")]
-    down = (
-        "MCP server down exited (status 2): [stdout] Error: cannot open the database; "
-        "τ starts without it"
-    )
-    assert [n.text for n in h.notice_events()] == [down]
-    await h.close()
 
 
 @scenario
@@ -324,16 +295,6 @@ async def test_an_abort_cancels_the_call_at_the_server(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_a_ping_from_the_server_is_answered(tmp_path: Path) -> None:
-    log = tmp_path / "log"
-    h = await run(tmp_path, [stdio(log)], calling("mcp__test__ping"))
-    await h.send("go")
-    await h.settle()
-    assert outcome_of(h) == Outcome.Ok("pinged")
-    await h.close()
-
-
-@scenario
 async def test_stop_ends_each_server_and_what_it_started(tmp_path: Path) -> None:
     log = tmp_path / "log"
     h = await run(tmp_path, [stdio(log, SPAWN_CHILD="1")])
@@ -380,6 +341,7 @@ async def test_a_start_cancelled_while_the_server_is_being_started_ends_what_it_
             kill(child)
 
 
+@pytest.mark.release  # real signals to a stubborn server, a cancellation at every turn
 @scenario
 async def test_a_start_cancelled_while_a_slow_server_is_being_stopped_stops_every_server(
     tmp_path: Path,
@@ -488,16 +450,16 @@ async def test_an_http_server_that_refuses_is_reported(tmp_path: Path) -> None:
 async def test_a_slow_server_is_cut_before_the_start_timeout_and_named(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    catalog = dataclasses.replace(fake_catalog(), timeouts={"mcp": (3.0, None)})
+    catalog = dataclasses.replace(fake_catalog(), timeouts={"mcp": (1.0, None)})
     hung = stdio(tmp_path / "log", "hung", HANG_START="1")
     h = await Harness.create(
         tmp_path,
         provider=FakeProvider([]),
         catalog=catalog,
-        extensions=[Mcp([hung], tmp_path, start_timeout=3.0)],
+        extensions=[Mcp([hung], tmp_path, start_timeout=1.0)],
     )
     err = capfd.readouterr().err
-    assert f"MCP server hung did not start within 1.5 s ({sys.executable} {SERVER}; a first" in err
+    assert f"MCP server hung did not start within 0.5 s ({sys.executable} {SERVER}; a first" in err
     assert "raise extensions.mcp.start_timeout" in err
     while {"stdin": "closed"} not in logged(
         tmp_path / "log"

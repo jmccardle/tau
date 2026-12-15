@@ -15,10 +15,11 @@ from tau._base_tools import (
 )
 from tau._client import Client, LocalClient
 from tau._clock import SystemClock
+from tau._code_mode import CodeMode
 from tau._command_hooks import CommandHooks
 from tau._commands import CommandFailed
 from tau._compaction import Compaction
-from tau._config import ConfigError, ModelConfig, model_config
+from tau._config import ConfigError, ModelConfig, Unconfigured, model_config
 from tau._config_layers import (
     Layer,
     LayerText,
@@ -136,6 +137,7 @@ from tau._extensions import (
 from tau._handles import Cursor, NodeHandle, Subject, TreeHandle
 from tau._http_edge import HttpEdge
 from tau._images import MAX_INPUT_BYTES, MAX_INPUT_IMAGES, ImageInput, ImageLimits
+from tau._jobs import Jobs
 from tau._lifecycle import START_TIMEOUT, STOP_TIMEOUT
 from tau._markdown import to_markdown
 from tau._markers import UndoMarker
@@ -147,6 +149,7 @@ from tau._project_read import TrustError
 from tau._protocol import PROTOCOL, ProtocolError, ProtocolMismatch, Welcome
 from tau._protocols import (
     CURSOR_POINTS,
+    LIFECYCLE_HOOKS,
     TOOL_POINTS,
     CallDraft,
     Clock,
@@ -167,6 +170,7 @@ from tau._providers.anthropic import AnthropicProvider
 from tau._providers.gemini import GeminiProvider
 from tau._providers.openai import OpenAIProvider
 from tau._prune import Prune
+from tau._recall import Recall
 from tau._remote import RemoteClient
 from tau._retry import RetryProvider
 from tau._serve import Server
@@ -194,6 +198,7 @@ from tau._startup import (
 )
 from tau._step_limit import StepLimit
 from tau._tokens import TokenCalls, Tokenizers, Tokens
+from tau._tool_caller import ToolCaller
 from tau._tools import ToolError
 from tau._trust import Trusted, UntrustedProject
 from tau._user_config import UserConfig
@@ -204,6 +209,7 @@ __version__ = version("ffwf-tau")
 
 __all__ = [
     "CURSOR_POINTS",
+    "LIFECYCLE_HOOKS",
     "MAX_INPUT_BYTES",
     "MAX_INPUT_IMAGES",
     "PROTOCOL",
@@ -234,6 +240,7 @@ __all__ = [
     "Client",
     "Clock",
     "Closed",
+    "CodeMode",
     "CommandFailed",
     "CommandHooks",
     "Commands",
@@ -286,6 +293,7 @@ __all__ = [
     "Item",
     "ItemData",
     "Job",
+    "Jobs",
     "Json",
     "LabelName",
     "Labels",
@@ -342,6 +350,7 @@ __all__ = [
     "Prune",
     "ReadTool",
     "Reading",
+    "Recall",
     "RemoteClient",
     "Rendered",
     "Replay",
@@ -376,6 +385,7 @@ __all__ = [
     "Tokens",
     "TooLarge",
     "Tool",
+    "ToolCaller",
     "ToolError",
     "ToolHook",
     "ToolProgress",
@@ -384,6 +394,7 @@ __all__ = [
     "TreeHandle",
     "TrustError",
     "Trusted",
+    "Unconfigured",
     "Undecodable",
     "UndoMarker",
     "UnknownCommand",

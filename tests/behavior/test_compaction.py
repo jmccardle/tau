@@ -22,6 +22,7 @@ from tau import (
     Body,
     CommandFailed,
     Compaction,
+    Config,
     Ending,
     ModelCatalog,
     Next,
@@ -131,10 +132,10 @@ async def test_a_branch_that_would_not_fit_is_summarized_before_the_sample(tmp_p
     before = walk(h)
     await say(h, BIG)
     new = walk(h)
-    assert texts(new[2:]) == ["U:" + WRAPPED, "U:" + BIG, "Custom", "A:four"]
-    assert new[:2] == before[:2], "the prefix is shared, not copied"
-    assert new[2].parent == 1
-    summary, kept_user, marker, answer = new[2:]
+    assert texts(new[3:]) == ["U:" + WRAPPED, "U:" + BIG, "Custom", "A:four"]
+    assert new[:3] == before[:3], "the prefix is shared, not copied"
+    assert new[3].parent == 2
+    summary, kept_user, marker, answer = new[3:]
     assert UndoMarker.of(marker.body) == UndoMarker(
         "automatic compaction (hard limit)", kept_user.copied_from or 0, "compact"
     ), "the line ends in an undo marker back to where the cursor was, and the turn goes on"
@@ -150,7 +151,7 @@ async def test_the_summary_derives_from_the_summarizers_reply(tmp_path: Path) ->
     h = await talk_to_the_edge(tmp_path)
     before = walk(h)
     await say(h, BIG)
-    summary = walk(h)[2]
+    summary = walk(h)[3]
     assert texts([before[-1]]) == ["A:three"]
     reply = h.session.tree.node(summary.derived_from or 0)
     assert texts([reply]) == ["A:" + SUMMARY], "the summarizer's reply, which the summary wraps"
@@ -172,7 +173,7 @@ async def test_the_cursor_shows_compacting_and_the_clients_are_told(tmp_path: Pa
     assert "compaction" not in dict((await h.view()).shown)
     (told,) = [n for n in h.notices() if n.startswith("compacted")]
     assert told.startswith("compacted ≤39.0k → ≤"), "the request had a new input to count by bytes"
-    assert told.endswith("(nodes 2–7 summarized as node 11; reported counts only)")  # noqa: RUF001
+    assert told.endswith("(nodes 3–8 summarized as node 12; reported counts only)")  # noqa: RUF001
     await h.close()
 
 
@@ -343,9 +344,9 @@ async def test_a_remote_client_reads_the_fields(tmp_path: Path) -> None:
     await say(h, BIG)
     seen = await h.client.walk(h.session.cursor(h.cursor).at)
     assert seen == walk(h)
-    assert [n.copied_from is not None for n in seen[2:]] == [False, True, False, False]
-    assert h.session.tree.node(seen[2].derived_from or 0).by.__class__ is not None
-    assert seen[2].derived_from == 10, "the summarizer's reply"
+    assert [n.copied_from is not None for n in seen[3:]] == [False, True, False, False]
+    assert h.session.tree.node(seen[3].derived_from or 0).by.__class__ is not None
+    assert seen[3].derived_from == 11, "the summarizer's reply"
     await h.close()
 
 
@@ -396,7 +397,7 @@ async def test_a_call_the_summarizer_makes_is_refused(tmp_path: Path) -> None:
         and n.body.outcomes[0][1] == Outcome.Err("summarizing: no tools")
     ]
     assert len(refused) == 1
-    assert [n.copied_from is not None for n in walk(h)[2:]] == [False, True, False, False]
+    assert [n.copied_from is not None for n in walk(h)[3:]] == [False, True, False, False]
     await h.close()
 
 
@@ -411,10 +412,10 @@ async def test_the_config_nodes_of_the_head_are_copied_so_the_branch_keeps_its_o
         await say(h, text)
     new = walk(h)
     configs = [n for n in new if isinstance(n.body, Body.Config)]
-    assert len(configs) == 2, "the root and the copy of the head's"
-    assert configs[1].copied_from is not None
-    assert h.session.tree.node(configs[1].copied_from).body == configs[1].body
-    assert new[2] == configs[1], "ahead of the summary, under the prefix"
+    assert len(configs) == 3, "the unset root, the model's and the copy of the head's"
+    assert configs[2].copied_from is not None
+    assert h.session.tree.node(configs[2].copied_from).body == configs[2].body
+    assert new[3] == configs[2], "ahead of the summary, under the prefix"
     await h.close()
 
 
@@ -671,7 +672,7 @@ async def test_a_turn_that_crosses_the_soft_limit_runs_to_its_end_then_compacts_
     await say(h, "next")
     assert len(summaries(h)) == 1, "the next message does not compact again"
     sent = h.provider.requests[3].walk
-    assert [h.session.tree.node(i).copied_from is not None for i in sent[2:-1]] == [
+    assert [h.session.tree.node(i).copied_from is not None for i in sent[3:-1]] == [
         False,
         True,
         False,
@@ -924,4 +925,28 @@ async def test_a_first_message_too_big_by_its_bytes_says_why_and_how_to_send_it(
     )
     await say(h, "word " * 50_000)
     assert (await h.view()).hook_error is None, "with automatic compaction off it is sent"
+    await h.close()
+
+
+@scenario
+async def test_compact_on_a_branch_that_cleared_the_model_refuses_naming_the_clear(
+    tmp_path: Path,
+) -> None:
+    """D39 section 3: `{"model": null}` clears the model from that node down. Compaction counts
+    the line for its model, so it refuses and writes nothing; the `Config` nodes it passes are
+    copied (`test_the_config_nodes_of_the_head_are_copied_so_the_branch_keeps_its_options`), so
+    no line it writes loses a clear."""
+    h = await talk_to_the_edge(tmp_path, model="b")
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    cleared = h.session.append(at, Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.settle()
+    nodes = len(h.session.tree)
+    with pytest.raises(
+        CommandFailed, match=rf"no model is configured: the Config at node {cleared} clears"
+    ):
+        await h.run("compact")
+    assert len(h.session.tree) == nodes
+    assert h.session.cursor(h.cursor).at == cleared
     await h.close()

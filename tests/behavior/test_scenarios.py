@@ -36,7 +36,9 @@ from tau import (
     read_models,
 )
 
-SYSTEM = [Body.Config(FAKE_CONFIG), Body.System("sys")]
+# the unset root 0, the Config 1, the System 2 (D39)
+SYSTEM = [Body.Config(Config(None)), Body.Config(FAKE_CONFIG), Body.System("sys")]
+SYS = 2
 
 
 def text(t: str, stop: Stop = Stop.End) -> Reply:
@@ -56,7 +58,7 @@ async def test_a_plain_turn(tmp_path: Path) -> None:
     await h.settle()
     assert h.bodies() == [*SYSTEM, Body.User("hi"), Body.Assistant([Part.Text("hello")], Stop.End)]
     assert h.session.cursor(h.cursor).items == []
-    assert provider.requests[0].walk == (0, 1, 2)
+    assert provider.requests[0].walk == (0, 1, 2, 3)
     assert provider.requests[0].model.model == FAKE_MODEL
     assert not h.session.cursor(h.cursor).busy
 
@@ -82,7 +84,7 @@ async def test_a_batch_answers_in_call_order_then_samples_again(tmp_path: Path) 
     )
     assert reply == Body.Assistant([Part.Text("done")], Stop.End)
     assert len(provider.requests) == 2
-    assert provider.requests[1].walk[-1] == 4, "the second sample's walk ends at Results"
+    assert provider.requests[1].walk[-1] == 5, "the second sample's walk ends at Results"
 
 
 @scenario
@@ -113,9 +115,9 @@ async def test_an_http_error_leaves_a_side_node_and_the_cursor_where_it_was(
     await h.send("hi")
     await h.settle()
     snap = h.snapshot()
-    assert snap.cursors[h.cursor].at == 2
+    assert snap.cursors[h.cursor].at == 3
     assert snap.cursors[h.cursor].walk[-1] == Body.User("hi")
-    assert snap.tree[3][1:] == (2, Author.Core(), Body.Custom("sample_error", "HTTP 500"))
+    assert snap.tree[4][1:] == (3, Author.Core(), Body.Custom("sample_error", "HTTP 500"))
     assert not snap.cursors[h.cursor].auto
     assert not snap.cursors[h.cursor].busy
     assert recorder.endings == [Ending.Failed("HTTP 500")]
@@ -222,7 +224,7 @@ async def test_after_a_crash_mid_batch_input_goes_under_the_unanswered_batch(
     assert user == Body.User("the power went out, check the files")
     assert reply == Body.Assistant([Part.Text("checking")], Stop.End)
     assert (len(ta.calls), len(tb.calls)) == (1, 1), "input first: nothing reruns"
-    assert provider.requests[1].walk[-2:] == (3, 4)
+    assert provider.requests[1].walk[-2:] == (4, 5)
 
 
 @scenario
@@ -251,9 +253,9 @@ async def test_a_go_to_on_a_busy_cursor_aborts_then_moves(tmp_path: Path) -> Non
     await h.send("hi")
     await h.settle()
     assert gate.held == 1
-    await h.go_to(1)
+    await h.go_to(SYS)
     await h.settle()
-    assert h.session.cursor(h.cursor).at == 1, "moved after post_step"
+    assert h.session.cursor(h.cursor).at == SYS, "moved after post_step"
     assert recorder.endings == [
         Ending.Aborted(),
         Ending.Done(),
@@ -268,7 +270,7 @@ async def test_a_go_to_on_a_busy_cursor_aborts_then_moves(tmp_path: Path) -> Non
     ]
     assert not h.session.cursor(h.cursor).auto
     assert not h.session.cursor(h.cursor).busy
-    assert len(h.nodes()) == 3, "the input is committed; the reply never was"
+    assert len(h.nodes()) == 4, "the input is committed; the reply never was"
 
 
 @scenario
@@ -507,7 +509,7 @@ async def test_a_question_holds_its_step_until_it_is_responded_to(tmp_path: Path
     await h.respond(None)
     await h.settle()
     assert asker.responses == ["yes", None]
-    assert h.bodies()[2:] == [
+    assert h.bodies()[3:] == [
         Body.User("hi"),
         Body.Assistant([Part.Text("ok")], Stop.End),
         Body.User("more"),
@@ -562,7 +564,7 @@ async def test_a_branch_across_a_config_node_samples_with_each_branchs_own_confi
     await h.settle()
     first_reply = h.session.cursor(h.cursor).at
     config = h.session.append(
-        1, Body.Config(model_config("alt")), Author.Frontend("test"), h.clock.now()
+        SYS, Body.Config(model_config("alt")), Author.Frontend("test"), h.clock.now()
     )
     await h.go_to(config)
     await h.send("b")

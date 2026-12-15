@@ -5,7 +5,10 @@
   last node of the cursor's prefix (`prefix_length`, where `/compact` and `/prune` hang theirs), so
   the prompt the model is sent starts with the same bytes and its cache stays warm. If the
   branch's settings (the model, and the extension options its `Config` nodes set, folded along the
-  walk) differ from those the prefix folds to, one `Config` carrying them comes first; then an
+  walk by the fold every reader of settings uses: an unset `Config` starts it again, and
+  `{"model": null}` clears the model, D39) differ from those the prefix folds to, one `Config`
+  carrying them comes first (after an unset one, if the branch passed one, or after one that
+  clears the model, if the branch cleared the prefix's); then an
   undo marker that returns to where the cursor was. The cursor moves onto the marker and rests
   there. There is still one root.
 - `/branch [label]` opens a new cursor on the node this one is on (a branch of the conversation
@@ -30,29 +33,14 @@ from typing import Annotated
 
 from tau._commands import CommandFailed
 from tau._complete import node_summary
-from tau._config import config_fields, model_config
-from tau._core import Body, Node, NoSuchLabel, Tree
+from tau._core import Body, Config, Node, NoSuchLabel, Tree
 from tau._handles import Cursor, TreeHandle
 from tau._lines import Planned, prefix_length, write_line
 from tau._markdown import to_markdown
 from tau._markers import UndoMarker
+from tau._options import fold_nodes
+from tau._value_nodes import canonical_config, cleared_model, same_json
 from tau._values import NodeId
-
-Settings = tuple[str | None, Mapping[str, Mapping[str, object]]]
-"""A branch's model and extension options, folded along a walk's `Config` nodes."""
-
-
-def folded(walk: list[Node]) -> Settings:
-    """The settings the `Config` nodes of `walk` add up to, each a delta over the ones before."""
-    model: str | None = None
-    extensions: dict[str, dict[str, object]] = {}
-    for node in walk:
-        if isinstance(node.body, Body.Config):
-            fields = config_fields(node.body.config)
-            model = fields.model if fields.model is not None else model
-            for name, options in fields.extensions.items():
-                extensions[name] = {**extensions.get(name, {}), **options}
-    return model, extensions
 
 
 def tree_lines(tree: Tree, root: int, at: Mapping[int, str]) -> Iterator[str]:
@@ -96,9 +84,15 @@ class SessionCommands:
             return "nothing to clear"
         here = walk[-1].id
         planned: list[Planned] = []
-        model, extensions = folded(walk)
-        if (model, extensions) != folded(walk[:prefix]):
-            planned.append(Planned(Body.Config(model_config(model, extensions or None))))
+        line, start = fold_nodes(walk), fold_nodes(walk[:prefix])
+        if line.model != start.model or not same_json(line.extensions, start.extensions):
+            unset = line.unset is not None and line.unset != start.unset
+            if unset:
+                planned.append(Planned(Body.Config(Config(None))))
+            if line.model is None and start.model is not None and not unset:
+                planned.append(Planned(cleared_model()))  # D39 section 3: the branch cleared it
+            if line.model is not None or line.extensions:
+                planned.append(Planned(canonical_config(line.model, line.extensions)))
         planned.append(Planned(UndoMarker("/clear", here, "clear").body()))
         ids = write_line(cursor, walk[prefix - 1].id, planned)
         cursor.move(ids[-1])

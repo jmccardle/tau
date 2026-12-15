@@ -81,7 +81,12 @@ async def test_after_a_reload_the_commands_options_tools_and_hooks_are_the_new_o
         tools=[FakeTool("kept", "k")],
         extensions=[old],
     )
-    assert {f.name for f in await h.client.commands()} == {"model", "old_command", "config"}
+    assert {f.name for f in await h.client.commands()} == {
+        "model",
+        "cursor_model",
+        "old_command",
+        "config",
+    }
     await h.send("one")
     await h.settle()
     assert h.provider.requests[0].tool_names == ["kept", "old_tool"]
@@ -91,6 +96,7 @@ async def test_after_a_reload_the_commands_options_tools_and_hooks_are_the_new_o
     await h.driver.reload([new])
     assert {f.name for f in await h.client.commands()} == {
         "model",
+        "cursor_model",
         "new_command",
         "read_size",
         "config",
@@ -183,7 +189,12 @@ async def test_a_refused_reload_changes_nothing(tmp_path: Path) -> None:
 
     with pytest.raises(DefinitionError, match="two commands are named 'old_command'"):
         await h.driver.reload([New(), Twice()])
-    assert {f.name for f in await h.client.commands()} == {"model", "old_command", "config"}
+    assert {f.name for f in await h.client.commands()} == {
+        "model",
+        "cursor_model",
+        "old_command",
+        "config",
+    }
     await h.send("one")
     await h.settle()
     assert h.provider.requests[0].tool_names == ["old_tool"]
@@ -204,7 +215,7 @@ async def test_a_config_node_an_extension_can_no_longer_read_fails_when_read(
     assert len(h.session.tree) == nodes, "the tree is not rewritten"
     config = h.session.tree.node(h.session.cursor(h.cursor).at).body
     assert isinstance(config, Body.Config)
-    assert json.loads(config.config.data) == {"extensions": {"thing": {"size": 7}}}
+    assert json.loads(config.config.data or "") == {"extensions": {"thing": {"size": 7}}}
     with pytest.raises(ConfigError, match="has no options"):
         await h.client.options(h.cursor, "thing")
 

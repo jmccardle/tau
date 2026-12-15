@@ -24,11 +24,14 @@ REDRAW = 0.1  # seconds the median redraw may take, from the event to the highli
 WHO = Author.Frontend("t")
 
 
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="Windows: on the CI runner this does not end within faulthandler's 120 s (seen in "
-    "Textual's rendering; slow or stuck is not known yet); held on Linux and macOS",
-)
+pytestmark = [
+    pytest.mark.release,  # a minute of building and redrawing 30,000 nodes: before a tag
+    pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows: on the CI runner this does not end within faulthandler's 120 s (seen in "
+        "Textual's rendering; slow or stuck is not known yet); held on Linux and macOS",
+    ),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +49,7 @@ def seeded(tmp_path: Path) -> tuple[int, int]:
 def seed(tmp_path: Path) -> tuple[int, int]:
     """A session of `TURNS` turns in `tmp_path`, its cursor at the end; the middle node."""
     session = Session.create(FAKE_CONFIG, "sys", 0, tmp_path / "session")
-    at = 1
+    at = 2  # the system node (D39: the unset root 0, the Config 1)
     middle = 0
     for turn in range(TURNS):
         user = session.append(at, Body.User(f"question {turn}"), WHO, 0)
@@ -66,22 +69,22 @@ async def test_a_redraw_with_thirty_thousand_nodes_changes_rows_in_place(
 ) -> None:
     tip, middle = seeded
     h = await Harness.load(tmp_path, provider=FakeProvider([say(f"more {i}") for i in range(8)]))
-    assert len(h.nodes()) == 2 * TURNS + 2
+    assert len(h.nodes()) == 2 * TURNS + 3
     async with running(h, tmp_path) as (app, pilot):
         await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query(Tree)))
         tree = app.screen.query_one(Tree)
         await until(pilot, lambda: at_node(tree, tip))
-        assert len(tree.root.children) == TURNS + 2, "a row per turn, not per node"
+        assert len(tree.root.children) == TURNS + 3, "a row per turn, not per node"
         assert sum(1 for n in tree.root.children if n.children) == 1, "only the open turn is built"
         side = await h.client.open(middle)  # a second cursor, in a turn far from the end
         await h.client.send(side, "from the middle")
-        await until(pilot, lambda: len(h.nodes()) == 2 * TURNS + 4)
+        await until(pilot, lambda: len(h.nodes()) == 2 * TURNS + 5)
         side_at = (await h.view(side)).at
         spent: list[float] = []
         for i in range(6):
             await h.client.send(h.cursor, f"later {i}")
-            end = 2 * TURNS + 4 + 2 * (i + 1) - 1
+            end = 2 * TURNS + 5 + 2 * (i + 1) - 1
             await until(pilot, lambda: at_node(tree, end))  # noqa: B023
             spent.append(app.screen.redraw_seconds)  # pyright: ignore[reportAttributeAccessIssue]
         print(f"tree redraw at {2 * TURNS} nodes: median {median(spent):.3f} s", file=sys.stderr)

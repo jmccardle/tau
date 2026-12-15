@@ -137,8 +137,11 @@ def _labels(session: Session) -> list[Completion]:
     return found
 
 
-def _config(data: str) -> str:
-    """What a `Config` node sets, on one line: `model anthropic:sonnet; step_limit limit=5`."""
+def _config(data: str | None) -> str:
+    """What a `Config` node sets, on one line: `model anthropic:sonnet; step_limit limit=5`, or
+    `unset` for an unset one (D39)."""
+    if data is None:
+        return "unset"
     fields = json.loads(data)
     said: list[str] = []
     if "model" in fields:

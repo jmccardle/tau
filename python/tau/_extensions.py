@@ -28,7 +28,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Literal, cast
 
-from tau._builtin import SESSION_NAME, Tau
+from tau._builtin import SESSION_NAME, SessionName, Tau
 from tau._builtins import BUILTINS, FILE_ERRORS, OFF_BY_DEFAULT
 from tau._commands import assemble_commands
 from tau._config import ConfigError
@@ -95,7 +95,8 @@ class ExtensionSource:
     that no source has), `origin` (where it is) and `detail` (why it is off, shadowed, untrusted
     or failed; for one that is on, its extensions' `warnings`, such as a key that is not set).
     `extensions` are the names of the extensions it provides, `commands` their commands' qualified
-    names and `tools` their tools' names; all empty unless it is on."""
+    names, `summaries` each command's summary (the first sentence of its description, in
+    `commands`' order) and `tools` their tools' names; all empty unless it is on."""
 
     key: str
     state: SourceState
@@ -105,6 +106,7 @@ class ExtensionSource:
     extensions: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
+    summaries: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -178,8 +180,23 @@ def _exports(module: object, where: str) -> list[object]:
 class _Provides:
     extensions: list[Extension]
     commands: list[str]  # qualified names
+    summaries: list[str]  # each command's, in `commands`' order
     tools: list[str]
     counter: bool  # whether one of them offers the counter
+
+
+def _summary(description: str) -> str:
+    """The first sentence of a description's first paragraph, on one line (a docstring wraps)."""
+    paragraph = " ".join(description.split("\n\n", 1)[0].split())
+    end = paragraph.find(". ")
+    return paragraph if end < 0 else paragraph[: end + 1]
+
+
+def _summaries(extensions: Sequence[object]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The qualified names of `extensions`' commands, and each one's summary (a command always
+    has a description: `describe` refuses a function without a docstring)."""
+    commands = assemble_commands(extensions)
+    return tuple(commands), tuple(_summary(c.described.description) for c in commands.values())
 
 
 def _checked(provided: list[object]) -> _Provides:
@@ -189,7 +206,7 @@ def _checked(provided: list[object]) -> _Provides:
     checked = check_extensions(provided, whole=False)  # a counter may come from another source
     listed, _ = assemble_tools((), checked)
     tools, _ = check_tools(listed)
-    commands = assemble_commands(checked)
+    commands, summaries = _summaries(checked)
     for extension in checked:
         declared_order(extension)
         model_options_type(extension)
@@ -197,7 +214,7 @@ def _checked(provided: list[object]) -> _Provides:
         if options is not None:
             option_fields(extension.name, options)
     offered = any(getattr(e, "counter", None) is not None for e in checked)
-    return _Provides(list(checked), list(commands), list(tools), offered)
+    return _Provides(list(checked), list(commands), list(summaries), list(tools), offered)
 
 
 # -- importing
@@ -574,6 +591,7 @@ class _Run:
                 names,
                 tuple(provided.commands),
                 tuple(provided.tools),
+                tuple(provided.summaries),
             )
         )
 
@@ -672,17 +690,14 @@ def _inspect(inputs: _Inputs, explicit: Sequence[str], discover: bool) -> Inspec
     _settle(candidates, inputs, discover, run, named)
     _load_keys(candidates, inputs, run)
     run.errors += counter_needed(run.extensions, run.counter)
+    commands, summaries = _summaries([tau])
     first = ExtensionSource(
-        tau.name, "always", "built-in", "built-in", None, (tau.name,), ("tau:model",)
+        tau.name, "always", "built-in", "built-in", None, (tau.name,), commands, (), summaries
     )
+    commands, summaries = _summaries([SessionName(inputs.home)])  # only described, never run
+    startup = "built-in (added by the startup)"
     added = ExtensionSource(
-        SESSION_NAME,
-        "always",
-        "built-in",
-        "built-in (added by the startup)",
-        None,
-        (SESSION_NAME,),
-        (f"{SESSION_NAME}:name",),
+        SESSION_NAME, "always", "built-in", startup, None, (SESSION_NAME,), commands, (), summaries
     )
     return Inspection(
         (first, added, *run.sources), tuple(run.extensions), tuple(run.errors), tuple(run.causes)

@@ -89,7 +89,7 @@ async def test_a_reload_to_other_forms_sends_one_commands_after_labels_before_it
     assert kinds == ["Commands", "Notice"]
     (sent,) = commands_heard(after)
     assert sent.forms == await h.client.commands()
-    assert {f.name for f in sent.forms} == {"model", "bye"}
+    assert {f.name for f in sent.forms} == {"model", "cursor_model", "bye"}
     assert after[-1] == Notice("new commands", None, "announcer", "info")
     await h.close()
 
@@ -147,7 +147,7 @@ async def test_a_slow_client_holds_one_commands_however_many_changes_and_is_neve
     await h.driver.stop()  # the stream ends after all it holds: everything it was sent is read
     heard: list[Event] = [e async for e in slow]
     (sent,) = commands_heard(heard)  # the snapshot's, replaced in its slot by the latest
-    assert {f.name for f in sent.forms} == {"model", "bye"}
+    assert {f.name for f in sent.forms} == {"model", "cursor_model", "bye"}
     assert heard.index(sent) == 0, "first, where the snapshot put it"
     await slow.close()
     await h.close()

@@ -619,16 +619,23 @@ async def test_an_effect_cancelled_before_it_starts_leaves_no_coroutine_never_aw
 ) -> None:
     """The driver stops `turns` loop turns after a send, at each point of the pump's hand-off of
     the step's work to a task; no point leaves the work's coroutine unawaited."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        h = await Harness.create(tmp_path, provider=FakeProvider([Reply([Part.Text("ok")])]))
-        await h.client.send(h.cursor, "hello")
-        for _ in range(turns):
-            await asyncio.sleep(0)
-        await h.driver.stop()
-        h.session.close()
-        del h  # the work's coroutine is finalized with the driver that held it
-        for _ in range(3):
-            await asyncio.sleep(0)
-            gc.collect()
+    # Everything older than this test is frozen out of the collections below: a full collection
+    # of the worker's whole heap took most of the test's time, and what it looks for (the
+    # driver's work, and any cycle holding it) is all made after this line.
+    gc.freeze()
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            h = await Harness.create(tmp_path, provider=FakeProvider([Reply([Part.Text("ok")])]))
+            await h.client.send(h.cursor, "hello")
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            await h.driver.stop()
+            h.session.close()
+            del h  # the work's coroutine is finalized with the driver that held it
+            for _ in range(3):
+                await asyncio.sleep(0)
+                gc.collect()
+    finally:
+        gc.unfreeze()
     assert [str(w.message) for w in caught if "never awaited" in str(w.message)] == []

@@ -174,9 +174,9 @@ asyncio.run(main())
 ```
 
 ```text expect
-[node 2: User by Frontend]
+[node 3: User by Frontend]
 mock: What is 2 + 2?
-[node 3: Assistant by Provider]
+[node 4: Assistant by Provider]
 ```
 
 An event stream can end three ways, and a frontend has one rule for all: catch
@@ -210,7 +210,8 @@ All calls are `async` and act for the client's id. In groups:
   `image(sha256)` answers an image's bytes as base64, to draw a node's `Image`.
 - **Moving**: `go_to(cursor, node)` moves the cursor, aborting a busy step, and turns auto-step
   off. Going to an earlier node and sending is how you branch. `open(node)` makes a new cursor
-  there; `close_cursor` and `reopen`; `set_label` and `remove_label`.
+  there; `close_cursor` and `reopen`; `set_label` and `remove_label`;
+  `set_reference(cursor, node)`, a cursor's reference (`None` clears it), shown in its `CursorView`.
 - **Reading**: `node(id)`, `walk(id)` (root to the node), `children(id)`, and `nodes(start,
   limit)` for reading the whole tree in ranges. Node ids are dense and a node never changes, so
   cache them.
@@ -408,7 +409,7 @@ asyncio.run(main())
 ```
 
 ```text expect
-Welcome(protocol=3, version='<*>', session='<*>', cwd='<*>', pid=<*>)
+Welcome(protocol=4, version='<*>', session='<*>', cwd='<*>', pid=<*>)
 mock: hello over the wire
 ```
 

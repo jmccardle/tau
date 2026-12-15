@@ -77,7 +77,7 @@ async def test_a_function_that_is_a_tool_and_a_command_tells_the_client(tmp_path
     await h.settle()
     assert h.notices() == [], "the result comes back from the call, not as a notice"
     assert h.session.cursor(h.cursor).busy is False
-    assert len(h.nodes()) == 2, "a command that touches nothing writes nothing"
+    assert len(h.nodes()) == 3, "a command that touches nothing writes nothing"
 
 
 @scenario
@@ -93,7 +93,7 @@ async def test_the_client_is_told_each_command_and_its_schema(tmp_path: Path) ->
     h = await Harness.create(tmp_path, extensions=[Words(), Navigation()])
     infos = await h.client.commands()
     by_name = {c.name: c for c in infos}
-    assert list(by_name) == ["model", "word_count", "branch_from", "hand_off"]
+    assert list(by_name) == ["model", "cursor_model", "word_count", "branch_from", "hand_off"]
     assert by_name["word_count"].description == "Count the words in a file."
     assert by_name["word_count"].schema["properties"] == {
         "path": {"type": "string", "format": "path"}
@@ -618,7 +618,7 @@ async def test_model_writes_a_config_node_and_the_next_sample_uses_it(tmp_path: 
     await h.settle()
     config = h.session.tree.node(h.session.cursor(h.cursor).at)
     assert isinstance(config.body, Body.Config)
-    assert config.body.config.data == '{"model": "alt"}'
+    assert config.body.config.data == '{"model":"alt"}'
     assert config.by.__class__.__name__ == "Extension"
     await h.send("two")
     await h.settle()

@@ -3,8 +3,8 @@ the difference of the two bills, `TreeHandle.spans`, and what the meter makes of
 here is scripted (`FakeProvider`): what a provider must put in a reply's `meta` for each proof is
 `tests/providers/test_usage_facts.py` and `test_sent_stamp.py`.
 
-Node ids in these sessions: 0 the config, 1 the system text, 2 the first message, 3 its reply, 4
-the second message, 5 its reply, 6 the third message, 7 its reply."""
+Node ids in these sessions: 0 the unset root config, 1 the config, 2 the system text, 3 the first
+message, 4 its reply, 5 the second message, 6 its reply, 7 the third message, 8 its reply."""
 
 import json
 from pathlib import Path
@@ -84,7 +84,7 @@ async def test_a_cache_read_of_the_whole_previous_request_proves_a_span(tmp_path
         reply({"input": 5000, "output": 1000, "cached": 3000}),
     ]
     h, probe = await run(tmp_path, replies)
-    assert shape(probe.spans) == [((3, 4), 2000, "cache"), ((5, 6), 2000, "cache")]
+    assert shape(probe.spans) == [((4, 5), 2000, "cache"), ((6, 7), 2000, "cache")]
     await h.close()
 
 
@@ -102,7 +102,7 @@ async def test_a_cache_read_of_everything_the_previous_request_cached_proves_a_s
         reply({"input": 5010, "output": 1000, "cached": 1000, "written": 4000}),
     ]
     h, probe = await run(tmp_path, replies)
-    assert shape(probe.spans) == [((3, 4), 2000, "cache")]
+    assert shape(probe.spans) == [((4, 5), 2000, "cache")]
     await h.close()
 
 
@@ -125,12 +125,12 @@ async def test_llama_cpps_slot_proves_a_span_when_it_held_at_least_the_whole_req
         ),
     ]
     h, probe = await run(tmp_path, replies)
-    assert shape(probe.spans) == [((3, 4), 2000, "slot")]
+    assert shape(probe.spans) == [((4, 5), 2000, "slot")]
     (counted,) = probe.counted
-    assert counted.nodes[3] == Count(2000, Basis.REPORTED)
-    assert 4 not in counted.nodes, "inside the lump"
-    assert counted.nodes[5] == Count(1000, Basis.REPORTED), "unproved: the reply's own output"
-    assert counted.nodes[6].basis is Basis.CEILING, "and the message after it by its bytes"
+    assert counted.nodes[4] == Count(2000, Basis.REPORTED)
+    assert 5 not in counted.nodes, "inside the lump"
+    assert counted.nodes[6] == Count(1000, Basis.REPORTED), "unproved: the reply's own output"
+    assert counted.nodes[7].basis is Basis.CEILING, "and the message after it by its bytes"
     await h.close()
 
 
@@ -140,14 +140,14 @@ async def test_a_request_stamped_as_extending_the_previous_reply_proves_a_span(
 ) -> None:
     replies = [
         reply({"input": 1000, "output": 1000}, sent={"messages": 2}),
-        reply({"input": 3000, "output": 1000, "cached": 512}, sent={"messages": 4, "extends": 3}),
-        reply({"input": 5000, "output": 1000}, sent={"messages": 6, "extends": 5}),
+        reply({"input": 3000, "output": 1000, "cached": 512}, sent={"messages": 4, "extends": 4}),
+        reply({"input": 5000, "output": 1000}, sent={"messages": 6, "extends": 6}),
     ]
     h, probe = await run(tmp_path, replies)
-    assert shape(probe.spans) == [((3, 4), 2000, "prefix"), ((5, 6), 2000, "prefix")]
+    assert shape(probe.spans) == [((4, 5), 2000, "prefix"), ((6, 7), 2000, "prefix")]
     (counted,) = probe.counted
     assert counted.total == Count(6000, Basis.REPORTED)
-    assert counted.nodes[5] == Count(2000, Basis.REPORTED)
+    assert counted.nodes[6] == Count(2000, Basis.REPORTED)
     await h.close()
 
 
@@ -156,12 +156,12 @@ async def test_a_stamp_that_names_another_reply_proves_nothing(tmp_path: Path) -
     replies = [
         reply({"input": 1000, "output": 1000}, sent={"messages": 2}),
         reply({"input": 3000, "output": 1000}, sent={"messages": 4}),  # extends nothing
-        reply({"input": 5000, "output": 1000}, sent={"messages": 6, "extends": 3}),  # not 5
+        reply({"input": 5000, "output": 1000}, sent={"messages": 6, "extends": 4}),  # not 6
     ]
     h, probe = await run(tmp_path, replies)
     assert probe.spans == []
     (counted,) = probe.counted
-    assert counted.nodes[4].basis is Basis.CEILING
+    assert counted.nodes[5].basis is Basis.CEILING
     await h.close()
 
 
@@ -169,7 +169,7 @@ async def test_a_stamp_that_names_another_reply_proves_nothing(tmp_path: Path) -
 async def test_a_second_bill_smaller_than_the_first_is_no_span(tmp_path: Path) -> None:
     replies = [
         reply({"input": 3000, "output": 1000}, sent={"messages": 2}),
-        reply({"input": 2000, "output": 1000}, sent={"messages": 4, "extends": 3}),
+        reply({"input": 2000, "output": 1000}, sent={"messages": 4, "extends": 4}),
     ]
     h, probe = await run(tmp_path, replies)
     assert probe.spans == []

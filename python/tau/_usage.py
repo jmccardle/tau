@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, ClassVar, Literal, cast
 
-from tau._config import ConfigError, ModelConfig
+from tau._config import ConfigError, ModelConfig, configured
 from tau._core import Body, Node, Stop
 from tau._counts import Reading, counted, reading, tokens
 from tau._handles import Cursor, Subject, TreeHandle
@@ -301,17 +301,18 @@ class Usage:
         return await self._budget(cursor)
 
     async def _budget(self, cursor: Cursor) -> str | None:
-        """Why no more may be spent, or `None`: under the budget, or none is set."""
+        """Why no more may be spent, or `None`: under the budget, or none is set. Where no model
+        is configured (D39) only what was spent counts: no sample can be made there."""
         limit = cursor.options().max_usd
         if limit is None:
             return None
         cap = Decimal(repr(limit))
         rows = await self._rows(cursor)
-        here = cursor.model()
+        here = configured(cursor.model)
         unpriced = [
             m for m, r in rows.items() if (r.samples or r.silent or r.aborted) and not r.priced
         ]
-        if here not in unpriced and not _priced(cursor, here):
+        if here is not None and here not in unpriced and not _priced(cursor, here):
             unpriced.append(here)
         if unpriced:
             named = ", ".join(unpriced)

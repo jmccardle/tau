@@ -5,7 +5,10 @@
 //! Images (D30) are kept once each in `images/<sha256>`, written before the
 //! first record (or scratchpad, D31) that names them; the log holds only their reference.
 //!
-//! Both files start with an 8-byte magic and a little-endian `u32` version.
+//! Both files start with an 8-byte magic and a little-endian `u32` version: the oldest that
+//! reads every record the file holds (`BASE`; `USER_IMAGES` once a user image is held, D31;
+//! `REFERENCE` once a cursor's reference is set, D39 §1; `VERSION` once a `Config` is unset,
+//! D39 §2). Old files stay as they are until a newer record is appended.
 //! A record on disk is its payload's length (`u32` LE), a CRC-32 of the
 //! length and the payload (`u32` LE), then the payload: the `Record` (or, in
 //! the scratchpad file, the `Scratchpad`) as JSON.
@@ -29,10 +32,17 @@ const PAD: &str = "scratchpad";
 const IMAGES: &str = "images";
 const LOG_MAGIC: [u8; 8] = *b"tau-log\0";
 const PAD_MAGIC: [u8; 8] = *b"tau-pad\0";
-/// The newest file version this build writes. 3 (D31): a `User` node, or a scratchpad's input,
-/// may carry images. A file is written as 3 only once it holds such a record; until then it is
-/// `BASE`, so an older build still opens a session that never held a user image.
-pub const VERSION: u32 = 3;
+/// The newest file version this build writes. 5 (D39 §2): a `Config` node may be unset (its
+/// `data` is `null`), as every new session's root is. A file is written as the oldest version
+/// that reads every record it holds: `BASE` until it holds a record only a newer version reads,
+/// then that version, so an older build still opens a session that never held what it cannot
+/// read, and refuses one that did by name.
+pub const VERSION: u32 = 5;
+/// 4 (D39 §1): the log may hold a `Reference` record (a cursor's reference).
+pub const REFERENCE: u32 = 4;
+/// 3 (D31): a `User` node, or a scratchpad's input, may carry images. A scratchpad file is never
+/// newer than this: it holds no record.
+pub const USER_IMAGES: u32 = 3;
 /// The version of a file that holds no record newer: 2 (D30), where a `Results` outcome may
 /// carry images.
 pub const BASE: u32 = 2;
@@ -139,7 +149,7 @@ pub struct Store {
     pub dropped: u64,
     /// The log header's version. An older one is rewritten just before this store first appends
     /// to the log (to `BASE`, D30), or first appends a record only a newer version holds (to
-    /// `VERSION`, D31); never on open alone.
+    /// `USER_IMAGES`, D31, `REFERENCE` or `VERSION`, D39); never on open alone.
     version: u32,
 }
 
@@ -369,7 +379,7 @@ impl Store {
 
     /// Before an append that needs `version` (at least `BASE`): from there the log may hold what
     /// an older build cannot decode, so its header says so first and that build refuses it by
-    /// name (D30, D31).
+    /// name (D30, D31, D39).
     fn mark_version(&mut self, version: u32) -> Result<(), Error> {
         if self.version < version {
             upgrade_header(&self.log, &self.dir.join(LOG), version)?;
@@ -422,7 +432,7 @@ impl Store {
         let _span = tracing::info_span!("store.write_pad").entered();
         let tmp = self.dir.join(format!("{PAD}.new"));
         let newer = pad.items.iter().any(|i| !i.data.images().is_empty());
-        let mut bytes = header(PAD_MAGIC, if newer { VERSION } else { BASE });
+        let mut bytes = header(PAD_MAGIC, if newer { USER_IMAGES } else { BASE });
         encode(pad, &mut bytes)?;
         let mut f = File::create(&tmp)?;
         f.write_all(&bytes)?;
@@ -588,11 +598,16 @@ fn header(magic: [u8; 8], version: u32) -> Vec<u8> {
     h
 }
 
-/// The file version a record needs: `VERSION` for a `User` node with images (D31), else `BASE`.
+/// The file version a record needs: `VERSION` for an unset `Config` node (D39 §2), `REFERENCE`
+/// for a `Reference` (D39 §1), `USER_IMAGES` for a `User` node with images (D31), else `BASE`.
 fn needs(record: &Record) -> u32 {
     match record {
-        Record::Write { node, .. } if matches!(&node.body, Body::User { images, .. } if !images.is_empty()) => {
+        Record::Write { node, .. } if matches!(&node.body, Body::Config(c) if c.is_unset()) => {
             VERSION
+        }
+        Record::Reference { .. } => REFERENCE,
+        Record::Write { node, .. } if matches!(&node.body, Body::User { images, .. } if !images.is_empty()) => {
+            USER_IMAGES
         }
         _ => BASE,
     }

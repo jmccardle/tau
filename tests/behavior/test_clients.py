@@ -34,7 +34,7 @@ from tau import (
     ThinkingDelta,
 )
 
-SYS = 1  # the system node's id: a new session is Config 0, System 1
+SYS = 2  # the system node's id: the unset root 0, the Config 1, the System 2 (D39)
 
 
 async def _read_all(client: Client) -> list[Event]:
@@ -66,7 +66,7 @@ async def test_a_client_connecting_mid_sample_is_told_where_everything_stands(
     assert [v.cursor for v in views if isinstance(v, CursorView)] == [h.cursor, other]
     mine = views[0]
     assert isinstance(mine, CursorView)
-    assert (mine.busy, mine.auto, mine.at) == (True, True, 2)
+    assert (mine.busy, mine.auto, mine.at) == (True, True, SYS + 1)  # at the input
     assert mine.items == (), "the input was taken by the step"
     await late.close()
     gate.release()

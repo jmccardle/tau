@@ -343,6 +343,9 @@ class RemoteClient(_RemoteTreeReads, Client):
     async def remove_label(self, label: str) -> None:
         await self.call("remove_label", label=label)
 
+    async def set_reference(self, cursor: int, node: int | None) -> None:
+        await self.call("set_reference", cursor=cursor, node=node)
+
     async def watch(self, cursors: Collection[int]) -> None:
         # The server's catch-up arrives before its answer: be listening for these cursors by then.
         before = self._feed.watching

@@ -25,6 +25,11 @@ if ! command -v curl >/dev/null; then
     apt-get update -qq
     apt-get install -y --no-install-recommends curl ca-certificates build-essential
 fi
+# The guides' hook examples read their event with jq (scripts/guide_examples.py runs them).
+if ! command -v jq >/dev/null; then
+    apt-get update -qq
+    apt-get install -y --no-install-recommends jq
+fi
 
 curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
 curl -LsSf "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-installer.sh" | sh

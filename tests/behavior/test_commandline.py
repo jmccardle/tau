@@ -242,6 +242,7 @@ async def test_command_names_complete_after_a_slash(tmp_path: Path) -> None:
     h = await Harness.create(tmp_path, extensions=[Lines()])
     assert await complete(h, "/") == [
         "/model",
+        "/cursor_model",
         "/configure",
         "/tag",
         "/load",
@@ -279,8 +280,8 @@ async def test_named_types_complete_through_the_client(tmp_path: Path) -> None:
     assert await complete(h, "/tag k") == ["keep"]
     assert await complete(h, "/tag keep ") == [str(h.cursor), str(other), "new"]
     assert await complete(h, "/tag keep n") == ["new"]
-    assert await complete(h, "/tag keep new ") == ["3", "2", "1", "0"]
-    assert await complete(h, "/tag keep new 4,") == ["4,3", "4,2", "4,1", "4,0"]
+    assert await complete(h, "/tag keep new ") == ["4", "3", "2", "1", "0"]
+    assert await complete(h, "/tag keep new 4,") == ["4,4", "4,3", "4,2", "4,1", "4,0"]
     assert await complete(h, "/tag keep new 4,3") == ["4,3"]
     assert await complete(h, "/model ") == ["fake"]
     assert await complete(h, "/model f") == ["fake"]
@@ -428,7 +429,7 @@ async def test_completion_offers_bare_names_of_unique_commands_and_qualified_sha
     tmp_path: Path,
 ) -> None:
     h = await Harness.create(tmp_path, extensions=[A(), B()])
-    assert await complete(h, "/") == ["/model", "/a:note", "/only_a", "/b:note"]
+    assert await complete(h, "/") == ["/model", "/cursor_model", "/a:note", "/only_a", "/b:note"]
     assert await complete(h, "/on") == ["/only_a"]
     assert await complete(h, "/a") == ["/a:note"]
     assert await complete(h, "/b:") == ["/b:note"]
@@ -510,8 +511,9 @@ async def test_a_node_is_detailed_with_its_kind_and_first_line(tmp_path: Path) -
         "User · fix the parser",
         "System",
         "Config · model fake",
+        "Config · unset",  # the unset root (D39)
     ]
-    assert [c.value for c in found] == ["3", "2", "1", "0"]
+    assert [c.value for c in found] == ["4", "3", "2", "1", "0"]
     assert {c.label for c in found} == {None}
     await h.close()
 
@@ -522,7 +524,7 @@ async def test_an_undo_marker_is_detailed_with_its_label(tmp_path: Path) -> None
     read is named by its kind alone."""
     h = await Harness.create(tmp_path, provider=FakeProvider([]))
     by = h.session.tree.node(0).by
-    marker = h.session.append(1, UndoMarker("/clear", 1, "clear").body(), by, 0)
+    marker = h.session.append(2, UndoMarker("/clear", 2, "clear").body(), by, 0)
     h.session.append(marker, Body.Custom("undo", "not json"), by, 0)
     await h.go_to(marker + 1)
     await h.settle()
@@ -549,6 +551,7 @@ async def test_a_list_item_is_labelled_alone_and_its_value_is_the_whole_text(
     await h.settle()
     found = await items(h, "/tag keep new 4,")
     assert [(c.value, c.label) for c in found] == [
+        ("4,4", "4"),
         ("4,3", "3"),
         ("4,2", "2"),
         ("4,1", "1"),
@@ -588,3 +591,20 @@ async def test_usage_json_is_typed_as_a_word_or_as_format_json(tmp_path: Path) -
     assert parse("/usage format=text", infos).args == {"format": "text"}
     with pytest.raises(ValueError, match="format"):
         parse("/usage yaml", infos)
+
+
+@scenario
+async def test_the_word_none_is_null_for_a_nullable_parameter_that_is_not_plain_text(
+    tmp_path: Path,
+) -> None:
+    """`/cursor_model none`: a `Model | None` takes `none` as `None`; a `str | None` keeps it as
+    the text, and any other word is read as before."""
+    h = await Harness.create(tmp_path, extensions=[Lines()])
+    forms = {form.name: form for form in await commands(h)}
+    model_form = next(f for f in await commands(h) if f.name == "cursor_model")
+    model_schema = model_form.schema["properties"]["model"]  # type: ignore[index]
+    assert value("none", model_schema) is None
+    assert value("fake", model_schema) == "fake"
+    note_schema = forms["load"].schema["properties"]["note"]  # type: ignore[index]
+    assert value("none", note_schema) == "none"
+    await h.close()

@@ -260,7 +260,9 @@ class Hub:
     the options were assembled again, or the catalog replaced, and only then are `forms` read and
     compared (D32 sections 3 and 8). A step's ending, a hook's failure and the text an extension
     shows are told to the hub (`began`, `ended`, `hook_failed`, `show`) because core keeps none
-    of them."""
+    of them. `seen(opened, closed)` is told, at each publish, the cursors opened and closed since
+    the last: the one place every open and close passes, whoever made it (the lifecycle hooks,
+    D32 section 4); a cursor opened and closed in between is in both."""
 
     def __init__(  # noqa: PLR0913, PLR0917 - what the hub publishes, each read from the driver
         self,
@@ -270,8 +272,10 @@ class Hub:
         model: Callable[[int], str | None],
         generation: Callable[[], object],
         forms: Forms,
+        seen: Callable[[Sequence[int], Sequence[int]], None],
     ) -> None:
         self._session = session
+        self._seen_cursors = seen
         self._generation = generation
         self._read_forms = forms
         self._seen: object = None  # the generation whose forms were last compared
@@ -406,18 +410,27 @@ class Hub:
             nodes = tuple(session.tree.node(i) for i in range(self._nodes, count))
             self._nodes = count
             self._send(Appended(nodes))
+        opened: list[int] = []
+        closed: list[int] = []
         for cursor in session.cursors():
             view = self._view(cursor)
+            if cursor not in self._views:
+                opened.append(cursor)
             if self._views.get(cursor) != view:
                 self._views[cursor] = view
                 self._send(view)
         for cursor, at in session.closed():
             if cursor not in self._gone:  # the driver's memory of the cursor goes with its view
+                if cursor not in self._views:
+                    opened.append(cursor)  # opened and closed since the last publish
+                closed.append(cursor)
                 self._gone[cursor] = gone = CursorGone(cursor, at)
                 self._views.pop(cursor, None)  # a cursor closed before any sync has none
                 self._shown.pop(cursor, None)
                 self._steps.pop(cursor, None)
                 self._send(gone)
+        if opened or closed:
+            self._seen_cursors(opened, closed)
         labels = tuple(session.labels())
         if labels != self._labels:
             self._labels = labels
@@ -486,4 +499,5 @@ class Hub:
             hook_error,
             self._model(state.at),
             tuple(sorted(self._shown.get(cursor, {}).items())),
+            state.reference,
         )

@@ -28,6 +28,7 @@ from tau import (
 from tau.commandline import completions, parse
 
 DEFAULT_MODEL = Model(FAKE_MODEL)
+OTHER_MODEL = "other"
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ async def test_config_changes_options_for_this_branch_only(tmp_path: Path) -> No
     await h.settle()
     node = h.session.tree.node(h.session.cursor(h.cursor).at)
     assert isinstance(node.body, Body.Config)
-    assert node.body.config.data == '{"extensions": {"tuner": {"size": 5}}}', "just the fields"
+    assert node.body.config.data == '{"extensions":{"tuner":{"size":5}}}', "just the fields"
     await h.step()
     await h.step(cursor=other)
     await h.settle()
@@ -143,7 +144,7 @@ async def test_the_config_form_names_only_the_extensions_that_have_options(tmp_p
     with pytest.raises(ValueError, match="configure"):
         await h.run("config", {"extension": "tuner"})
     plain = await Harness.create(tmp_path / "plain")
-    assert [c.name for c in await plain.client.commands()] == ["model"]
+    assert [c.name for c in await plain.client.commands()] == ["model", "cursor_model"]
 
 
 @scenario
@@ -422,7 +423,7 @@ async def test_set_options_writes_the_extensions_own_options_folded_with_the_wal
     await h.settle()
     node = h.session.tree.node(h.session.cursor(h.cursor).at)
     assert isinstance(node.body, Body.Config)
-    assert node.body.config.data == '{"extensions": {"tuner": {"size": 4}}}'
+    assert node.body.config.data == '{"extensions":{"tuner":{"size":4}}}'
     assert node.by.__class__.__name__ == "Extension"
     assert (await h.client.options(h.cursor, "tuner")).schema["properties"]["size"]["default"] == 4  # type: ignore[index]
 
@@ -471,13 +472,16 @@ async def test_set_options_checks_before_it_writes(tmp_path: Path) -> None:
 
 @scenario
 async def test_set_model_checks_the_model_against_the_catalog(tmp_path: Path) -> None:
-    h = await Harness.create(tmp_path, extensions=[Picker()])
+    models = {n: {"model": n, "provider": "fake"} for n in (FAKE_MODEL, OTHER_MODEL)}
+    h = await Harness.create(
+        tmp_path, extensions=[Picker()], catalog=read_models(cli={"models": models})
+    )
     before = len(h.nodes())
     with pytest.raises(CommandFailed, match="ConfigError: model 'nope' is not in your config"):
         await h.run("pick", {"name": "nope"})
     assert len(h.nodes()) == before
     await h.settle()
-    await h.run("pick", {"name": FAKE_MODEL})
+    await h.run("pick", {"name": OTHER_MODEL})
     await h.settle()
     assert len(h.nodes()) == before + 1
 

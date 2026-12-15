@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use tau_core::machine::Machine;
+use tau_core::search::{SearchError, Tuning};
 use tau_core::tree;
 
 use crate::error::Failure;
@@ -110,11 +111,41 @@ impl Tree {
             })
     }
 
-    /// The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent.
+    /// The `Config` in force at `node`: the nearest one on its walk, which may be unset (its
+    /// `data` `None`, D39). `NoSuchNode` if absent.
     fn config_at(&self, py: Python<'_>, node: u64) -> PyResult<Config> {
         self.shared
             .read(py, tracing::info_span!("py.tree.config_at"), |i| {
                 Ok(i.machine.session.tree.config_at(node)?.clone().into())
+            })
+    }
+
+    /// The `limit` nodes whose text best matches `query`'s words (BM25, D38), best first;
+    /// between equals, the newer node. With `at`, only nodes of its history: every node reached
+    /// from it by a parent, `derived_from` or `copied_from`, a node that was copied forward once,
+    /// as the copy. Without, every node of the session. The text of a node is a `System` or
+    /// `User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; no
+    /// other node is found. A word is a run of letters and digits, longer than one, lowercased.
+    /// `k1` is how much a repeated word adds and `b` how much a long text is marked down. The
+    /// first search reads every node; a later one reads the nodes added since. `ValueError`,
+    /// naming the parameter, its value and its range, if `k1` is not finite and at least 0, `b`
+    /// is not from 0 to 1 or `limit` is not 1 or more; `NoSuchNode` if `at` is not a node.
+    #[pyo3(signature = (query, at = None, *, limit = 5, k1 = 1.2, b = 0.75))]
+    fn search(
+        &self,
+        py: Python<'_>,
+        query: &str,
+        at: Option<u64>,
+        limit: i64,
+        k1: f64,
+        b: f64,
+    ) -> PyResult<Vec<u64>> {
+        self.shared
+            .read(py, tracing::info_span!("py.tree.search"), |i| {
+                let mut index = i.index.lock().map_err(|_| Failure::Poisoned)?;
+                let tree = &i.machine.session.tree;
+                let limit = usize::try_from(limit).map_err(|_| SearchError::limit(limit))?;
+                Ok(index.search(tree, query, at, limit, Tuning { k1, b })?)
             })
     }
 
@@ -167,6 +198,9 @@ pub struct CursorState {
     next: Next,
     items: Vec<tree::Item>,
     labels: Vec<String>,
+    /// Its reference (D39): a node id, or `None` until one is set.
+    #[pyo3(get)]
+    reference: Option<u64>,
     /// `Session::moves` held this many records when the snapshot was taken.
     moves_end: usize,
     /// ... and the running step began at this index.
@@ -217,6 +251,7 @@ impl std::fmt::Debug for CursorState {
             .field("next", &self.next)
             .field("items", &self.items.len())
             .field("labels", &self.labels.len())
+            .field("reference", &self.reference)
             .finish_non_exhaustive()
     }
 }
@@ -239,6 +274,7 @@ impl CursorState {
             next: s.next(cursor).into(),
             items: s.items(cursor).cloned().collect(),
             labels: s.labels_of(cursor).map(String::from).collect(),
+            reference: s.reference(cursor)?,
             moves_end: s.moves.len(),
             step_start: machine.step_start(cursor),
         })

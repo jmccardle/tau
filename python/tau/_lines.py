@@ -1,10 +1,14 @@
 """Building a new line (D24 sections 2 and 9): what compaction and prune share.
 
-A **line** is a walk. Compaction and prune each write a shorter one beside the old: under the end
-of the prefix they append copies of the nodes they keep (`copied_from`), and any node they
+A **line** is a walk. Compaction, prune and `/clear` each write a shorter one beside the old: under
+the end of the prefix they append copies of the nodes they keep (`copied_from`), and any node they
 compute (a summary, a pruned transcript, a reply with its reasoning dropped) carries
-`derived_from`. The cursor then moves onto the new line, and the old one stays in the tree.
-Nothing here decides what to keep; that is the extension's.
+`derived_from`. A `Config` is a value (D39 section 1), so the settings the new line starts with
+(its leading run of `Config` nodes) are not copied where they are already there: one node at a
+time down the chain, an equal `Config` child of the node above is the new line's node, as it
+stands (with whatever provenance it has, and no copy mark). The cursor then moves onto the new
+line, and the old one stays in the tree. Nothing here decides what to keep; that is the
+extension's.
 """
 
 from collections.abc import Sequence
@@ -12,6 +16,7 @@ from dataclasses import dataclass
 
 from tau._core import Body, Node
 from tau._handles import Cursor
+from tau._value_nodes import equal_child
 
 
 @dataclass(frozen=True)
@@ -43,13 +48,22 @@ def prefix_length(walk: Sequence[Node]) -> int:
 
 
 def write_line(cursor: Cursor, parent: int, planned: Sequence[Planned]) -> list[int]:
-    """Append `planned` as a chain under `parent`, one node under the last, and return the new
-    ids in order. Nothing moves a cursor; the caller does that."""
+    """Append `planned` as a chain under `parent`, one node under the last, and return the ids of
+    the line in order. While `planned` is still in its leading run of `Config` nodes, an equal
+    `Config` child of the node above (`equal_child`) is used as it is, instead of a node
+    appended. Nothing moves a cursor; the caller does that."""
     ids: list[int] = []
     last = parent
+    leading = True
     for node in planned:
-        last = cursor.append(
-            last, node.body, copied_from=node.copied_from, derived_from=node.derived_from
+        leading = leading and isinstance(node.body, Body.Config)
+        found = equal_child(cursor.tree, last, node.body) if leading else None
+        last = (
+            found
+            if found is not None
+            else cursor.append(
+                last, node.body, copied_from=node.copied_from, derived_from=node.derived_from
+            )
         )
         ids.append(last)
     return ids

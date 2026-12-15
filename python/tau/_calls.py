@@ -16,11 +16,11 @@ from tau._commands import CommandTable
 from tau._config_layers import ModelCatalog
 from tau._core import Author, Busy, CursorClosed, Image, ItemData, Node, NoSuchItem, Session
 from tau._events import LiveDelta
-from tau._handles import reopened
 from tau._hub import Feed, Hub
 from tau._images import MAX_INPUT_IMAGES, ImageInput, count
 from tau._protocols import Clock
 from tau._questions import Questions
+from tau._reopen import reopened
 from tau._values import Context
 
 
@@ -60,6 +60,8 @@ class Calls:
         rest: Callable[[int], Awaitable[None]],
         left: Callable[[int], None],
         image_gate: Callable[[int, Sequence[Image]], str | None],
+        aborted: Callable[[int, bool], None],
+        reopened: Callable[[int, int], None],
     ) -> None:
         self.session = session
         self._clock = clock
@@ -74,6 +76,8 @@ class Calls:
         self._rest = rest
         self._image_gate = image_gate  # the image rule at a node (D30 section 6)
         self._leave = left  # a cursor's step was aborted or left: end the waits it has out
+        self._aborted = aborted  # an abort, and whether the cursor was busy: `on_abort` is due
+        self._reopened = reopened  # a reopen is done: `on_reopen` is due
 
     def connect(self, client: str, buffer: int) -> Feed:
         return self._hub.connect(client, buffer)
@@ -130,6 +134,14 @@ class Calls:
             self._left(cursor, cancel=cancel)
 
     def abort(self, cursor: int) -> None:
+        """Also makes `on_abort` due (D32 section 4): at once for a cursor at rest, once it rests
+        for a busy one. A close's abort is not one (`_abort_step`)."""
+        with self._changing():
+            busy = self.session.cursor(cursor).busy
+            self._left(cursor, cancel=self.session.abort(cursor))
+        self._aborted(cursor, busy)
+
+    def _abort_step(self, cursor: int) -> None:
         with self._changing():
             self._left(cursor, cancel=self.session.abort(cursor))
 
@@ -164,7 +176,7 @@ class Calls:
         for a rest, so this never spins. Raises `CursorClosed` if the cursor is already closed
         (the abort refuses it)."""
         while True:
-            self.abort(cursor)
+            self._abort_step(cursor)
             try:
                 await self._rest(cursor)
             except CursorClosed:  # another closer got there first: it is closed, as asked
@@ -183,7 +195,13 @@ class Calls:
             cursor,
             lambda at: self.open(at, client),
             lambda label, new: self.set_label(new, label),
+            self.set_reference,
+            self._reopened,
         )
+
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        with self._changing():
+            self.session.set_reference(cursor, node)
 
     def set_auto(self, cursor: int, on: bool) -> None:
         with self._changing():

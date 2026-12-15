@@ -27,7 +27,7 @@ from tau import (
 
 
 def new(directory: Path | None = None) -> tuple[Session, int]:
-    session = Session.create(Config("{}"), "sys", 0, directory)
+    session = Session.create(None, "sys", 0, directory)
     return session, session.cursors()[0]
 
 
@@ -45,18 +45,30 @@ def state(session: Session) -> dict[str, object]:
 # Create
 
 
-def test_create_in_memory_has_a_config_root_a_system_node_and_one_cursor() -> None:
+def test_create_in_memory_has_an_unset_config_root_a_system_node_and_one_cursor() -> None:
+    """D39: the root is an unset `Config`; with no config given the `System` is under it."""
     session, cursor = new()
     assert session.cursors() == [0]
     root, system = session.tree.walk(session.cursor(cursor).at)
     assert root.parent is None
-    assert root.body == Body.Config(Config("{}"))
+    assert root.body == Body.Config(Config(None))
     assert system.parent == root.id
     assert system.body == Body.System("sys")
-    assert session.tree.config_at(system.id) == Config("{}")
+    assert session.tree.config_at(system.id) == Config(None)
+    assert session.tree.config_at(system.id).data is None
     assert session.cursor(cursor).next == Next.Wait
     assert not session.cursor(cursor).auto
     assert not session.cursor(cursor).busy
+
+
+def test_a_config_given_to_create_is_under_the_unset_root_and_over_the_system() -> None:
+    session = Session.create(Config('{"model": "m"}'), "sys", 0)
+    root, config, system = session.tree.walk(session.cursor(0).at)
+    assert root.body == Body.Config(Config(None))
+    assert (config.parent, config.body) == (root.id, Body.Config(Config('{"model": "m"}')))
+    assert (system.parent, system.body) == (config.id, Body.System("sys"))
+    assert session.tree.config_at(system.id) == Config('{"model": "m"}')
+    assert session.tree.config_at(root.id) == Config(None)
 
 
 def test_create_in_a_directory_is_loadable_at_once(tmp_path: Path) -> None:
@@ -336,7 +348,7 @@ def test_a_directory_that_cannot_be_made_names_itself(tmp_path: Path) -> None:
         else (NotADirectoryError, errno.ENOTDIR)
     )
     with pytest.raises(gone) as caught:
-        Session.create(Config("{}"), "sys", 0, tmp_path / "file" / "s")
+        Session.create(None, "sys", 0, tmp_path / "file" / "s")
     assert caught.value.errno == number
     assert caught.value.filename == str(tmp_path / "file" / "s")
 

@@ -105,7 +105,9 @@ Item   { id, to, data }   data = Input { by, text } | Extension { name, data }
   frontend or, by `send`, an extension (`by` says which); every other item belongs to the extensions. No item
   reaches the model (I1).
 - Every root is a `Config` node, so `config_at` is always defined: a root is
-  made only by `append_root`, which takes a `Config` (no refusal to have).
+  made only by `append_root`, which takes a `Config` (no refusal to have). The `Config` found may
+  be **unset** (D39 §2): a new session's root is, and a sample where the
+  nearest `Config` configures no model fails, naming the unset node.
 - Core is pure: the driver passes `time` in; core assigns ids.
 
 ## 2. Batches
@@ -374,8 +376,8 @@ driver writes itself (`Interrupted`, a failed hook's `Err`) skip `pre_result`.
 records; append anywhere; add, update, or remove any item; open cursors; set
 labels; `send` text to a cursor (authored by its extension); `await rest(cursor)` (the ending of a
 cursor's last step, or `None` if not known) and `abort(cursor)`, each refusing the handle's own cursor
-(waiting on itself deadlocks; aborting itself cancels itself); ask and tell (§9); read its branch's `model()` and the catalog's `models()`; `show(text)` (§9). *Not built (Phase 5, not yet):* `sample` a walk
-and run a tool outside any step. On its own cursor, and only while its hook job is out, it may `move`, `write(body, delivers)`, and set
+(waiting on itself deadlocks; aborting itself cancels itself); ask and tell (§9); read its branch's `model()` and the catalog's `models()`; `show(text)` (§9). A running tool may call the step's other tools through their hooks (a `ToolCaller`, D35 §1). An extension that answers every sample of a cursor in `pre_sample` makes it a programmed cursor, which asks no model (D36 §2). *Not built:* `sample` a walk,
+and running a tool with no step running. On its own cursor, and only while its hook job is out, it may `move`, `write(body, delivers)`, and set
 `auto_step`. A node handle (tool hooks) is the same minus anything on the
 cursor. Every handle call goes into Rust at once (§11). An extension reads
 its own cursor's scratchpad in `pre_step` and `post_step`. Writes a hook
@@ -618,7 +620,7 @@ Q19, Q29, Q35, Q36, Q38, Q40, Q41.
 | Q1 | Name of a node's timestamp | `time` |
 | Q3 | Does `Custom` reach the model? | No; nor do items |
 | Q4 | Failure and abort | §8 |
-| Q5 | Roots | every root is `Config`; `Session::create` writes `Config`, `System`, opens a cursor; the text is assembled by `tau.system_prompt`, once (D20) |
+| Q5 | Roots | every root is `Config`; `Session::create` writes `Config` (unset since D39 §2; the given config, if any, under it), `System`, opens a cursor; the text is assembled by `tau.system_prompt`, once (D20) |
 | Q6 | `opened_by` | the opening cursor; empty for a frontend |
 | Q7 | Authors | `Frontend(client)`, `Provider`, `Tools`, `Core`, `Extension(name)`; recorded only |
 | Q8 | Ids | session-local integers |

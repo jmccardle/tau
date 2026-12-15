@@ -352,7 +352,7 @@ async def test_a_tree_handle_reads_models_by_node_and_name(tmp_path: Path) -> No
 
     cat = catalog(a={}, b={"context_window": 4096})
     h = await Harness.create(tmp_path, extensions=[Probe()], catalog=cat, config=model_config("a"))
-    await h.run("probe", {"node": 0})
+    await h.run("probe", {"node": 1})
     assert seen[0] == "a"
     assert seen[1] == 4096
     assert "at=" in str(seen[2])
@@ -417,7 +417,7 @@ async def test_a_usage_the_provider_could_not_read_says_why_on_the_status_line(
     )
     await say(h)
     shown = await line(h)
-    assert shown.startswith("a reported no usage (node 3: the provider could not read the usage")
+    assert shown.startswith("a reported no usage (node 4: the provider could not read the usage")
     assert "'many'" in shown
     await h.close()
 
@@ -438,7 +438,7 @@ async def test_a_bad_count_in_a_past_reply_never_fails_a_later_step(tmp_path: Pa
     table = await h.run("usage")
     assert table is not None
     assert table.splitlines()[1].split()[:2] == ["a", "2"]
-    assert "1 reply reported no usage and not counted (node 3: meta.usage reports more" in table
+    assert "1 reply reported no usage and not counted (node 4: meta.usage reports more" in table
     await h.close()
     again = await Harness.load(
         tmp_path, extensions=[shipped("usage")], catalog=catalog(a={"usage": {"price": PRICE}})
@@ -452,7 +452,7 @@ async def test_a_bad_count_in_a_past_reply_never_fails_a_later_step(tmp_path: Pa
 async def test_a_reply_with_a_bad_count_shows_why_on_its_own_line(tmp_path: Path) -> None:
     h = await session(tmp_path, [reply(10, 1, cached=20)], catalog(a={}))
     await say(h)
-    assert (await line(h)).startswith("a reported no usage (node 3: meta.usage reports more")
+    assert (await line(h)).startswith("a reported no usage (node 4: meta.usage reports more")
     await h.close()
 
 

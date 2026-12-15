@@ -4,7 +4,7 @@
 
 Models, the config files, trust, extension loading, the system prompt.
 
-Names: `Ask`, `ConfigError`, `ConfigProblem`, `ContextFileError`, `DotenvError`, `ExtensionLoadError`, `ExtensionSource`, `Layer`, `LayerText`, `LoadedConfig`, `ModelCatalog`, `ModelConfig`, `Origin`, `Pick`, `PromptSource`, `Prompts`, `ResolvedModel`, `Severity`, `SourceKind`, `SourceState`, `SystemPrompt`, `TrustError`, `Trusted`, `UntrustedProject`, `UserConfig`, `check_config`, `list_extensions`, `load_config`, `load_extensions`, `model_config`, `prompts`, `read_models`, `select_model`, `system_prompt`
+Names: `Ask`, `ConfigError`, `ConfigProblem`, `ContextFileError`, `DotenvError`, `ExtensionLoadError`, `ExtensionSource`, `Layer`, `LayerText`, `LoadedConfig`, `ModelCatalog`, `ModelConfig`, `Origin`, `Pick`, `PromptSource`, `Prompts`, `ResolvedModel`, `Severity`, `SourceKind`, `SourceState`, `SystemPrompt`, `TrustError`, `Trusted`, `Unconfigured`, `UntrustedProject`, `UserConfig`, `check_config`, `list_extensions`, `load_config`, `load_extensions`, `model_config`, `prompts`, `read_models`, `select_model`, `system_prompt`
 
 ## Ask
 
@@ -90,6 +90,7 @@ class ExtensionSource
     extensions: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
+    summaries: tuple[str, ...] = ()
 ```
 
 One row of `tau ext list`: the source's `key`, its `state` (`always`: `tau` and
@@ -98,7 +99,8 @@ One row of `tau ext list`: the source's `key`, its `state` (`always`: `tau` and
 that no source has), `origin` (where it is) and `detail` (why it is off, shadowed, untrusted
 or failed; for one that is on, its extensions' `warnings`, such as a key that is not set).
 `extensions` are the names of the extensions it provides, `commands` their commands' qualified
-names and `tools` their tools' names; all empty unless it is on.
+names, `summaries` each command's summary (the first sentence of its description, in
+`commands`' order) and `tools` their tools' names; all empty unless it is on.
 
 ## Layer
 
@@ -418,6 +420,22 @@ def read_models(
 
 `read_models(user, <the approved project config>, cli)`: the project layer is
 the text that was approved, not whatever the file says now.
+
+## Unconfigured
+
+```python
+class Unconfigured(ConfigError)
+```
+
+No model is configured at a node: the nearest unset `Config` on its walk (`node`, D39) has
+no `Config` below it that names one, or (`cleared`) the `Config` at `node` clears the model
+and none below it names one. A sample there fails with it; `/model` sets one.
+
+### Unconfigured.__init__
+
+```python
+def __init__(self, node: int, *, cleared: bool = False) -> None
+```
 
 ## UntrustedProject
 

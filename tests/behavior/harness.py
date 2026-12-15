@@ -15,6 +15,7 @@ behavior suite passes in all three.
 import asyncio
 import contextlib
 import functools
+import json
 import shutil
 import tempfile
 import time
@@ -62,7 +63,10 @@ CLIENT = "term"
 PASSES = 10_000
 SETTLE_SECONDS = 30.0
 """`settle` gives up after both: passes alone end too soon on a slow machine while a worker
-thread (a token count, a tool) is out, which keeps the driver busy and never parks."""
+thread (a token count, a tool) is out, which keeps the driver busy and never parks. The seconds
+count from the last node the session wrote: a run that keeps writing (two hundred jobs started
+and cancelled, on a starved CI runner) is slow, not stuck; one that writes nothing for this long
+is stuck. `SCENARIO_SECONDS` bounds the whole scenario."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,7 @@ class CursorSeen:
     labels: tuple[str, ...]
     auto: bool
     busy: bool
+    reference: int | None
 
 
 @dataclass(frozen=True)
@@ -208,13 +213,17 @@ class Harness:
         gates: Sequence[Gate] = (),
         user_config: UserConfig | None = None,
         wrap: Callable[[FakeProvider], Provider] | None = None,
+        unconfigured: bool = False,
     ) -> "Harness":
         """A new session in `tmp_path`. `gates` are any beyond the fakes' own that
         extensions wait at; `user_config` is the file the extensions may save options to; `wrap`
-        is what the driver's provider is built from the fake (a `RetryProvider` around it)."""
+        is what the driver's provider is built from the fake (a `RetryProvider` around it).
+        `unconfigured`: the session is created with no config (D39), its `System` under the
+        unset root; else `config` (default `FAKE_CONFIG`) is under the root, then the `System`."""
         clock = clock or FakeClock()
         directory = tmp_path / "session"
-        session = Session.create(config or FAKE_CONFIG, system, clock.now(), directory)
+        given = None if unconfigured else config or FAKE_CONFIG
+        session = Session.create(given, system, clock.now(), directory)
         h = cls(
             directory,
             session,
@@ -364,6 +373,7 @@ class Harness:
         the clock. Re-raises what an effect or the pump died of.
         """
         quiet = passes = 0
+        written = len(self.session.tree)
         deadline = time.monotonic() + SETTLE_SECONDS
         while passes < PASSES or time.monotonic() < deadline:
             self.check()
@@ -372,8 +382,13 @@ class Harness:
                 await self._flush()
                 return
             passes += 1
+            if len(self.session.tree) != written:  # still writing: slow, not stuck
+                written = len(self.session.tree)
+                deadline = time.monotonic() + SETTLE_SECONDS
             await asyncio.sleep(0)
-        raise AssertionError(f"settle: not quiet after {passes} passes and {SETTLE_SECONDS} s")
+        raise AssertionError(
+            f"settle: not quiet after {passes} passes, nothing written for {SETTLE_SECONDS} s"
+        )
 
     async def _flush(self) -> None:
         """Remote clients have heard what the driver published: a response arrives after the
@@ -429,6 +444,23 @@ class Harness:
     def nodes(self) -> list[Node]:
         return [self.session.tree.node(i) for i in range(len(self.session.tree))]
 
+    def equal_config_children(self) -> list[list[int]]:
+        """Every set of two or more `Config` children of one node whose settings are equal as
+        parsed JSON (an unset one equals only an unset one): what D39's "no point of the tree gets
+        two equal `Config` children" forbids. `[]` where the rule holds."""
+        tree = self.session.tree
+        found: list[list[int]] = []
+        for parent in range(len(tree)):
+            seen: dict[str, list[int]] = {}
+            for child in tree.children(parent):
+                body = tree.node(child).body
+                if isinstance(body, Body.Config):
+                    data = body.config.data
+                    key = "unset" if data is None else json.dumps(json.loads(data), sort_keys=True)
+                    seen.setdefault(key, []).append(child)
+            found += [ids for ids in seen.values() if len(ids) > 1]
+        return found
+
     def bodies(self, cursor: int | None = None) -> list[Body]:
         c = self._c(cursor)
         return [n.body for n in self.session.tree.walk(self.session.cursor(c).at)]
@@ -450,6 +482,7 @@ class Harness:
             labels=tuple(state.labels),
             auto=state.auto,
             busy=state.busy,
+            reference=state.reference,
         )
 
     def snapshot(self) -> Snapshot:

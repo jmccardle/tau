@@ -60,6 +60,8 @@ enum Op {
     Go(usize, usize),
     Label(usize, usize),
     Unlabel(usize),
+    /// Set a cursor's reference to a node, or clear it with `None`.
+    Refer(usize, Option<usize>),
     Close(usize),
     Input(usize, usize),
     Deliver(usize),
@@ -78,6 +80,7 @@ fn op() -> impl Strategy<Value = Op> {
         (n.clone(), n.clone()).prop_map(|(c, t)| Op::Go(c, t)),
         (0..3usize, n.clone()).prop_map(|(l, c)| Op::Label(l, c)),
         (0..3usize).prop_map(Op::Unlabel),
+        (n.clone(), prop::option::of(n.clone())).prop_map(|(c, t)| Op::Refer(c, t)),
         n.clone().prop_map(Op::Close),
         (n.clone(), 0..4usize).prop_map(|(c, a)| Op::Input(c, a)),
         n.clone().prop_map(Op::Deliver),
@@ -164,6 +167,7 @@ fn apply(s: &mut Session, op: &Op) {
         Op::Go(i, t) => s.move_to(cursor(i), node(t), by, 0).unwrap(),
         Op::Label(l, i) => s.set_label(&format!("l{l}"), cursor(i)).unwrap(),
         Op::Unlabel(l) => drop(s.remove_label(&format!("l{l}"))),
+        Op::Refer(i, t) => s.set_reference(cursor(i), t.map(node)).unwrap(),
         Op::Input(i, a) => {
             let data = ItemData::Input {
                 images: vec![],
@@ -194,7 +198,7 @@ proptest! {
     /// I7: at every sync, a load of what is on disk equals the state then.
     #[test]
     fn reload_at_any_sync_equals_the_state_at_that_sync(ops in prop::collection::vec(op(), 0..80)) {
-        let (mut s, _) = Session::create("{}", "sys", 0);
+        let (mut s, _) = Session::create(None, "sys", 0);
         s.sync();
         let mut synced = vec![as_loaded(&s)];
         for op in &ops {
@@ -214,7 +218,7 @@ proptest! {
     /// delivered twice.
     #[test]
     fn an_older_scratchpad_never_redelivers(ops in prop::collection::vec(op(), 0..80)) {
-        let (mut s, _) = Session::create("{}", "sys", 0);
+        let (mut s, _) = Session::create(None, "sys", 0);
         s.sync();
         let mut pads = vec![Scratchpad::default()];
         for op in &ops {
@@ -240,7 +244,7 @@ proptest! {
 
 #[test]
 fn a_record_out_of_sequence_is_refused_with_its_position() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     s.write(c, Body::user("a"), vec![], Author::Core, 0)
         .unwrap();
     let mut log = s.outbox.clone();
@@ -258,8 +262,42 @@ fn a_record_out_of_sequence_is_refused_with_its_position() {
 }
 
 #[test]
+fn a_reference_record_naming_no_open_cursor_or_no_node_is_refused() {
+    let (mut s, c) = Session::create(None, "sys", 0);
+    let d = s.open(0, Author::Core, 0).unwrap();
+    s.close(d).unwrap();
+    s.sync();
+    let log = s.outbox.clone();
+    let at = log.len();
+    for (cursor, node) in [
+        (c, Some(99)),
+        (7, Some(0)),
+        (7, None),
+        (d, Some(0)),
+        (d, None),
+    ] {
+        let mut bad = log.clone();
+        bad.push(Record::Reference { cursor, node });
+        assert_eq!(
+            tau_core::tree::load(bad, Scratchpad::default()),
+            Err(Error::BadRecord(at)),
+            "cursor {cursor}, node {node:?}"
+        );
+    }
+    let mut good = log;
+    good.push(Record::Reference {
+        cursor: c,
+        node: Some(0),
+    });
+    assert_eq!(
+        tau_core::tree::load(good, Scratchpad::default()).map(|l| l.reference(c)),
+        Ok(Ok(Some(0)))
+    );
+}
+
+#[test]
 fn labels_survive_a_reload() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     s.set_label("main", c).unwrap();
     s.set_label("scout", c).unwrap();
@@ -329,7 +367,7 @@ fn until(
 
 #[test]
 fn crash_during_a_sample_loses_the_unsynced_input_node_and_redelivers_its_item() {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "hi");
     until(&mut m, c, |j| *j == Job::Sample, |j| vec![echo(j)]);
@@ -364,7 +402,7 @@ fn crash_during_a_sample_loses_the_unsynced_input_node_and_redelivers_its_item()
 
 #[test]
 fn crash_mid_batch_rests_at_the_batch_after_a_real_reload() {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     let mut m = Machine::new(s);
     send(&mut m, c, Author::Frontend("term".into()), "look");
     let call = |id: &str| Part::Call {
@@ -429,7 +467,7 @@ fn sampled(d: Draft) -> Answer {
 
 /// A session with cursors 0 and 1 where 1 is closed, and its records.
 fn with_a_closed_cursor() -> (Session, Vec<Record>) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     s.set_label("scout", d).unwrap();
     s.close(d).unwrap();
@@ -493,7 +531,7 @@ fn replay_refuses_a_record_that_names_a_closed_cursor_with_its_position() {
 
 #[test]
 fn a_crash_after_the_close_but_before_the_scratchpad_never_brings_back_its_items() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let d = s.open(s.at(c).unwrap(), Author::Core, 0).unwrap();
     let item = ItemData::Input {
         images: vec![],

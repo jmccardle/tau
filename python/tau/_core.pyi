@@ -344,14 +344,15 @@ class Next:
 @final
 class Config:
     """How a step runs from this node on: the text of a JSON object with at most two keys, `"model"`
-    and `"extensions"` (the options). The constructor does not check the text, and core stores it
-    without reading it.
+    and `"extensions"` (the options), or `None`: an **unset** config, which configures nothing
+    from this node on, whatever is above it (D39). The constructor does not check the text, and
+    core stores it without reading it.
     """
 
-    def __new__(cls, data: str) -> Config: ...
+    def __new__(cls, data: str | None) -> Config: ...
     @property
-    def data(self) -> str:
-        """The JSON object text, as given."""
+    def data(self) -> str | None:
+        """The JSON object text, as given; `None` for an unset config."""
     def __hash__(self) -> int: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __repr__(self) -> str: ...
@@ -1063,7 +1064,23 @@ class Tree:
         """The children of `node`, in append order."""
     def __len__(self) -> int: ...
     def config_at(self, node: int) -> Config:
-        """The `Config` in force at `node`: the nearest one on its walk. `NoSuchNode` if absent."""
+        """The `Config` in force at `node`: the nearest one on its walk, which may be unset (its
+        `data` `None`, D39). `NoSuchNode` if absent.
+        """
+    def search(
+        self, query: str, at: int | None = None, *, limit: int = 5, k1: float = 1.2, b: float = 0.75
+    ) -> list[int]:
+        """The `limit` nodes whose text best matches `query`'s words (BM25, D38), best first;
+        between equals, the newer node. With `at`, only nodes of its history: every node reached
+        from it by a parent, `derived_from` or `copied_from`, a node that was copied forward once,
+        as the copy. Without, every node of the session. The text of a node is a `System` or
+        `User` node's text, an `Assistant` node's text parts and a `Results` node's outcomes; no
+        other node is found. A word is a run of letters and digits, longer than one, lowercased.
+        `k1` is how much a repeated word adds and `b` how much a long text is marked down. The
+        first search reads every node; a later one reads the nodes added since. `ValueError`,
+        naming the parameter, its value and its range, if `k1` is not finite and at least 0, `b`
+        is not from 0 to 1 or `limit` is not 1 or more; `NoSuchNode` if `at` is not a node.
+        """
     def lca(self, a: int, b: int) -> int | None:
         """The deepest node on both walks; `None` across trees."""
 
@@ -1101,6 +1118,9 @@ class CursorState:
     def labels(self) -> list[str]:
         """Its labels, in string order."""
     @property
+    def reference(self) -> int | None:
+        """Its reference (D39): a node id, or `None` until one is set."""
+    @property
     def moves(self) -> list[Move]:
         """Every move of the cursor, oldest first."""
     @property
@@ -1134,6 +1154,7 @@ class HandleWrites:
     def append_root(self, config: Config, by: Author, now: int) -> int: ...
     def set_label(self, label: str, cursor: int) -> None: ...
     def remove_label(self, label: str) -> None: ...
+    def set_reference(self, cursor: int, node: int | None) -> None: ...
 
 @final
 class Session:
@@ -1147,10 +1168,10 @@ class Session:
 
     @staticmethod
     def create(
-        config: Config, system: str, now: int, directory: str | PathLike[str] | None = None
+        config: Config | None, system: str, now: int, directory: str | PathLike[str] | None = None
     ) -> Session:
-        """A new session with a `Config` root, a `System` node, and cursor 0 on
-        it. In `directory` (created if missing) when given, else in memory.
+        """A new session: an unset `Config` root (D39), `config` under it if given, a `System` node,
+        and cursor 0 on it. In `directory` (created if missing) when given, else in memory.
         """
     @staticmethod
     def load(directory: str | PathLike[str]) -> Session:
@@ -1238,6 +1259,11 @@ class Session:
         """
     def remove_label(self, label: str) -> None:
         """Remove `label`. `NoSuchLabel` if it is not set."""
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        """Point `cursor`'s reference at `node`, or clear it with `None` (D39). Where the cursor
+        stands does not change. Setting the value it has writes nothing. `CursorClosed` if the
+        cursor is closed, `NoSuchNode` if `node` is not a node.
+        """
     def hook_move(self, cursor: int, to: int, by: Author, now: int) -> None:
         """A cursor hook's move of its own cursor to node `to`. `NotInHook` unless a cursor hook
         job is out for `cursor`.
@@ -1275,6 +1301,10 @@ class Session:
         """Every label with its cursor, in string order."""
     def label(self, label: str) -> int:
         """The cursor `label` is on."""
+    def reference(self, cursor: int) -> int | None:
+        """`cursor`'s reference: a node id, or `None` until one is set (D39). A closed cursor
+        keeps its own. `NoSuchCursor` if the cursor was never opened.
+        """
     def take_notices(self) -> list[tuple[str, int, str | None, str]]:
         """Drain the `(client, cursor, extension, text)` messages to clients, oldest first: each a
         client's input that a `pre_input` hook of `extension` (`None`: not a hook's) halted on

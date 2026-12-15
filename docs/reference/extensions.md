@@ -4,7 +4,7 @@
 
 An extension is a module that adds hooks, tools, commands and options to a session. These are the contract it implements and the handles its hooks are given.
 
-Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
+Names: `Agents`, `Attachments`, `Basis`, `CURSOR_POINTS`, `Calibration`, `CalibrationError`, `CalibrationNewer`, `CalibrationStore`, `CallDraft`, `CodeMode`, `CommandHooks`, `Compaction`, `Count`, `CountJob`, `Counter`, `CounterAnswer`, `Cursor`, `CursorHook`, `CursorId`, `DefinitionError`, `Extension`, `Form`, `ImageRule`, `Jobs`, `LIFECYCLE_HOOKS`, `LabelName`, `Mcp`, `McpConfigError`, `McpOAuth`, `McpServer`, `Model`, `NodeHandle`, `NodeId`, `Observation`, `Permissions`, `Prune`, `Reading`, `Recall`, `RequestCount`, `START_TIMEOUT`, `STOP_TIMEOUT`, `Skills`, `Span`, `SpanProof`, `StepLimit`, `Subject`, `TOOL_POINTS`, `TokenCalls`, `Tokenizers`, `Tokens`, `ToolHook`, `TreeHandle`, `UndoMarker`, `calibration_features`, `constants`, `counted`, `image_rule`, `reading`
 
 ## Agents
 
@@ -305,11 +305,19 @@ named, and an edit to either would be ignored. `args_raw` and `outcome` may be s
 
 Setting `outcome` in `pre_tool` answers the call (the tool does not run, and later
 `pre_tool` hooks still see it and may change it); in `pre_result` it edits the outcome.
+`reach` is read-only: what the code that made the call may call.
 
 ### CallDraft.__init__
 
 ```python
-def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None
+def __init__(
+    self,
+    id: str,
+    tool: str,
+    args_raw: str,
+    outcome: Outcome | None = None,
+    reach: Sequence[str] | None = None,
+) -> None
 ```
 
 ### CallDraft.id
@@ -327,6 +335,130 @@ property tool: str
 ```
 
 The name of the tool being called. Read-only.
+
+### CallDraft.reach
+
+```python
+property reach: tuple[str, ...] | None
+```
+
+The names of the tools the code that made this call may call (its **reach**): for a
+call in a reply, those its sample was offered; for a call a tool makes through its
+`ToolCaller`, those that caller can call. `None` when not known (a reply no sample made,
+or one written before replies recorded their offer): every tool. Read-only.
+
+## CodeMode
+
+```python
+class CodeMode
+    name = 'code'
+    options = Options
+    order: ClassVar[Mapping[str, int]] = {'pre_tool': TURN_ORDER}
+```
+
+Gives the model the `store` and `code` tools (the module docstring).
+
+### CodeMode.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### CodeMode.start
+
+```python
+async def start(self, tree: TreeHandle) -> None
+```
+
+Tell each bot `Bot` made that the session started again: a restart cut its timer's
+call off, and its hook starts a new timer (`tau._code_bot`).
+
+### CodeMode.pre_tool
+
+```python
+async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+Wait for this `code` call's turn (D35 section 4): the `code` calls of one reply run
+one at a time, in the order the reply lists them, each from the state the one before it
+left. A background one takes its turn to start (`Jobs` fixes the state it starts from
+then), and the next goes on while it runs. A turn is over at the call's `pre_result`, or
+when the call ends any other way. Calls within a script, and other tools, do not wait.
+
+### CodeMode.pre_result
+
+```python
+async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+End this `code` call's turn: the next `code` call of its reply may run.
+
+### CodeMode.pre_sample
+
+```python
+async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Answer a sample on a cursor with hooks (`tau._code_hooks`, read from its configuration
+branch): new input with a `code` call of them, and what that call answered with a reply
+of that text.
+
+### CodeMode.store
+
+```python
+async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
+```
+
+Keep text outside the conversation and get the id of the node that holds it. It is
+not shown to you again; read it back in `code` with `slots[id]`. `recall` does not
+search it.
+
+### CodeMode.code
+
+```python
+async def code(
+    self,
+    node: NodeHandle,
+    call: ToolCaller,
+    progress: Progress,
+    source: Annotated[str, 'the Python script to run'],
+) -> str
+```
+
+Run a Python script that calls your tools, and get back what it prints and the value of
+its last expression. Every other tool you have is a function of the same name that returns
+its text; give arguments by name: `out = read(path="x.txt")` (positional ones fill the
+required first). An error raises `ToolError`, as does an image when your model takes none.
+`store(text)` keeps text and returns its node id; `slots[id]` reads a node's text. With
+the `recall` tool, `recall(query)` returns node ids. `walk()` is the conversation so far:
+a list of dicts with id, kind ("user", ...), by and text.
+Only a background script (`background=True`) can call `Bot(...)`; it then stays, as a
+bot: `Bot(on_message=scan, every=send_update, rate=30)` collects, reports,
+`Bot(on_message=report)` answers messages, `Bot(every=check, rate=30)` watches.
+`on_message` and `every` are top-level defs: `def scan(m):` gets one message, `m["text"]`
+and `m["sender"]` (the job or agent that sent it; None from a person);
+`def send_update():` takes nothing and runs at most every `rate` seconds, on ticks from a
+timer job: cancel the bot, never its timer. State is top-level variables (`global n` in a
+def to set one). What the script starts after `Bot(...)` reports to the bot, before it to
+you: `Bot(on_message=report)`, then
+`agent(task=t, background=True)` per task `t`; each answer is one `report(m)`:
+`m["sender"]` is its job's label (`agent` returns a sentence starting with it),
+`m["text"]` is `agent finished:\nagent:P:K answered:\n` then the answer:
+`m["text"].split("answered:\n", 1)[-1]`. An error in a def is sent to you; the third in a
+row ends the bot: do not catch it. A `while True: sleep` loop cannot hear messages.
+Without `Bot` a background script is over when it ends; its prints reach you then, `send`
+at once. `pre_sample(f)`, `unhook(f)` and `receive()` (it never waits) remain for anything
+else. `help(read)` or `help(Bot)` describes one; `dir()` lists names. `parent` is the cursor
+that started you, or None.
+Variables, functions and classes stay for your next script; code calls in one reply run
+in order, each starting with what those before it left.
+Only collections, functools, itertools, json, math, re and textwrap import; there is no
+`open`, `eval` or `exec`: files, processes and network are the tools'. `store`, `slots`,
+`walk`, `messages`, `Bot`, `pre_sample`, `receive`, `unhook`, `help`, `ToolError`,
+`parent` and `job_can_read` are helpers, not tools; `messages` is a list: the messages
+this reply answers (in a hook, the new ones).
+Every tool is also `tools.name` (`tools["name"]`); one named like a module, builtin or
+helper is only that: you are told which.
 
 ## CommandHooks
 
@@ -445,7 +577,8 @@ async def pre_sample(self, cursor: Cursor, subject: Subject) -> None
 ```
 
 The hard limit: compact first, interrupting the turn, if the branch would not fit the
-model's window.
+model's window. Where no model is configured (D39) it does nothing: the sample fails
+saying so.
 
 ### Compaction.pre_step
 
@@ -635,15 +768,6 @@ def models(self) -> tuple[str, ...]
 The qualified names of the models the catalog defines, in file order: what
 `set_model` accepts.
 
-### Cursor.tools
-
-```python
-def tools(self) -> tuple[str, ...]
-```
-
-The names of the driver's tools, the extensions' included, in the order a sample is
-offered them: the names a `pre_sample` hook may put in `Subject.tools`.
-
 ### Cursor.show
 
 ```python
@@ -661,9 +785,11 @@ cursor closes. `TypeError` for anything else.
 def set_model(self, model: Model) -> int
 ```
 
-Write a `Config` node under `at` that sets the branch's `model` (a qualified name)
-and move onto it, as `write` does. `ConfigError` if it is not configured; nothing is
-written then. Returns the new node's id.
+Put the branch on `model` (a qualified name) at `at`, a `Config` being a value (D39):
+nothing is written where the settings in force there say `model` already; else the
+cursor moves onto an equal `Config` child of its node, else one is written (canonical
+text) and the cursor moves onto it, as `write` does. `ConfigError` if it is not
+configured; nothing is written then. Returns the id of the node the cursor is on.
 
 ### Cursor.set_options
 
@@ -671,11 +797,12 @@ written then. Returns the new node's id.
 def set_options(self, **changes: object) -> int
 ```
 
-Write a `Config` node under `at` that sets these options of this extension (JSON
-values) and move onto it, as `write` does: each replaces the walk's earlier value.
-`ConfigError` if the extension has no options, or those that result, folded with the
-walk's, do not fit its options type (a `__post_init__` that raises refuses); nothing is
-written then. Returns the new node's id.
+Set these options of this extension (JSON values) at `at`, as `set_model` sets a
+model: nothing is written where the settings in force say them already, else the cursor
+moves onto an equal `Config` child, else onto a new one; each replaces the walk's
+earlier value. `ConfigError` if the extension has no options, or those that result,
+folded with the walk's, do not fit its options type (a `__post_init__` that raises
+refuses); nothing is written then. Returns the id of the node the cursor is on.
 
 ### Cursor.save_options
 
@@ -830,6 +957,17 @@ hook (D33): `async def reverse(self, cursor: Cursor, marker: UndoMarker) -> None
 reverses what an undo marker the extension wrote marks (a file checkpoint), called only
 through `Cursor.reverse`; one that is not a coroutine function is refused the same way.
 
+And the lifecycle hooks (`LIFECYCLE_HOOKS`, D32 section 4), each `async`, each
+handed a tree handle bound to the extension that is retired when it returns, run one at a
+time, in load order, between steps: `on_open(tree, cursor)` once a cursor is opened (a
+reopen too), `on_reopen(tree, cursor, closed)` once `cursor` has taken the closed cursor's
+labels and reference, `on_close(tree, cursor)` once a cursor is closed, `on_abort(tree,
+cursor)` once an aborted cursor is at rest (at once for one that was); `session_new(tree)`
+once every `start` has returned (a loaded session too: it is new to this driver),
+`session_reload(tree)` once a reload has started its new extensions, and
+`session_close(tree)` at shutdown, before the `stop`s. A `session_new` that fails fails the
+start as a `start` does; any other that fails is reported as a `stop` is.
+
 ### Extension.name
 
 ```python
@@ -905,6 +1043,134 @@ def tokens(self, width: int, height: int) -> int
 
 What one image of `width` by `height` pixels costs at most (or, where not `bound`, is
 estimated to cost).
+
+## Jobs
+
+```python
+class Jobs
+    name = 'jobs'
+    order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply. Its time limit still holds: give bash a `timeout` long enough for the work.'}}
+```
+
+Gives every tool the `background` argument, and the model the `jobs`, `cancel`, `sleep` and
+`send` tools (the module docstring).
+
+### Jobs.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### Jobs.start
+
+```python
+async def start(self, tree: TreeHandle) -> None
+```
+
+Keep the handle a finished job's cursor is closed through.
+
+### Jobs.stop
+
+```python
+async def stop(self) -> None
+```
+
+Let go of the handle; the driver has cancelled the tasks that close cursors.
+
+### Jobs.pre_tool
+
+```python
+async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+```
+
+Take `background` out of a call, and start a job for one that asked for it.
+
+### Jobs.pre_sample
+
+```python
+async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Answer a job's sample, so no model is asked: the first with its call; a bot's later
+ones, which its hooks did not answer, with what its last call said; halt any other. A
+cursor that is not a job (`_job`) is not answered.
+
+### Jobs.post_step
+
+```python
+async def post_step(self, cursor: Cursor, subject: Subject) -> str | None
+```
+
+Report a job that is over to the cursor that asked for it, and close its cursor.
+
+### Jobs.jobs
+
+```python
+async def jobs(self, node: NodeHandle) -> str
+```
+
+List the background jobs that have not finished: each one's id, whether it is
+running, the cursor that started it, and what it runs. Not for waiting on a job: its
+result is sent to you when it finishes.
+
+### Jobs.cancel
+
+```python
+async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
+```
+
+End a background job that has not finished. It sends nothing more; what it already
+sent may still arrive. Jobs it started keep running: cancel those too.
+
+### Jobs.on_abort
+
+```python
+async def on_abort(self, tree: TreeHandle, cursor: int) -> None
+```
+
+A job's own cursor aborted (D36 section 3): a job that is not over once its cursor is
+at rest ends as `cancel` ends it. A running job has ended already (its step was aborted,
+and `post_step` reported it), so this ends one that was at rest: a bot between firings
+(with its timer), or one a restart cut off. Its starter reads `[job:P:N] TOOL was
+aborted`, the message an aborted running job sends.
+
+### Jobs.sleep
+
+```python
+async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600']) -> str
+```
+
+Wait for a number of seconds. For a background script that checks something again
+and again: `sleep(60)` between checks. Not for waiting on your own jobs: their results
+arrive without it; end your reply instead.
+
+### Jobs.send
+
+```python
+async def send(
+    self,
+    node: NodeHandle,
+    text: Annotated[str, 'the message'],
+    to: Annotated[int | None, 'the number of the cursor to send to; left out, your parent'] = None,
+) -> str
+```
+
+Send a message to another cursor now, and keep going. With no `to` it goes to your
+parent: the cursor that started you, if you are a background job or a sub-agent (in a
+script, `parent` is its number); else you have none: just reply. For a script that
+watches something: send when it changes. A job's or agent's cursor closes when it
+finishes.
+
+## LIFECYCLE_HOOKS
+
+```python
+LIFECYCLE_HOOKS = ('on_open', 'on_reopen', 'on_close', 'on_abort', 'session_new', 'session_reload', 'session_close')
+```
+
+The names of an extension's lifecycle hooks (D32 section 4): what happened to a
+cursor (`on_*`) or to the session (`session_*`). Not hook points: core makes no job of them, and
+the driver calls them between steps, each a coroutine function.
 
 ## LabelName
 
@@ -1259,6 +1525,38 @@ What the reply's words cost without its thinking: `output` less `reasoning`, a
 `reported` count. Where thinking is taken out the bound is `REASONING_BOUND`, since a
 server's thinking count "may differ by a small number" (D26 section 3.2).
 
+## Recall
+
+```python
+class Recall
+    name = 'recall'
+    options = Options
+```
+
+Gives the model the `recall` tool: a search of the session by words (the module
+docstring; `Tree.search`).
+
+### Recall.__init__
+
+```python
+def __init__(self) -> None
+```
+
+### Recall.recall
+
+```python
+async def recall(
+    self,
+    node: NodeHandle,
+    query: Annotated[str, 'words to look for'],
+    scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+    limit: Annotated[int, 'the most nodes to return'] = 5,
+) -> str
+```
+
+Search earlier messages and tool results by keyword. Answers the best matches, one
+per line, as `node ID (kind): excerpt`.
+
 ## RequestCount
 
 ```python
@@ -1504,7 +1802,8 @@ hard limit (`tokens <= hard < upper`), an estimate that cannot say whether the r
 async def pre_sample(self, cursor: Cursor, subject: Subject) -> None
 ```
 
-Ask the server to count the request about to be sent, when `when` says to.
+Ask the server to count the request about to be sent, when `when` says to; nothing
+where no model is configured (D39): no request will be sent.
 
 ## Tokenizers
 
@@ -1655,6 +1954,15 @@ property by: Author
 
 The `Author` this handle's writes carry: `Author.Extension` with the extension's name.
 
+### TreeHandle.tools
+
+```python
+def tools(self) -> tuple[str, ...]
+```
+
+The names of the driver's tools, the extensions' included, in the order a sample is
+offered them: the names a `pre_sample` hook may put in `Subject.tools`.
+
 ### TreeHandle.retire
 
 ```python
@@ -1714,7 +2022,8 @@ def model(self, at: int | None = None) -> str
 The qualified name of the model the branch at node `at` is on: the last one a `Config`
 on the walk to `at` names, which a sample from there uses. `at` defaults to the cursor's
 node (a `Cursor`) or the batch's (a `NodeHandle`); a tree handle must give it
-(`ValueError`). `ConfigError` if no `Config` names a model, or one on the walk is
+(`ValueError`). `Unconfigured` (a `ConfigError`) if no `Config` below the nearest unset
+one names a model (D39); `ConfigError` if none names one at all, or one on the walk is
 malformed. A reply's own node is where the model it was sampled with is read.
 
 ### TreeHandle.resolved_model
@@ -1963,9 +2272,27 @@ waiting on it sees the abort. `CursorClosed` if it is already closed. Async only
 def reopen(self, cursor: int) -> int
 ```
 
-Open a new cursor at the closed `cursor`'s last node and move each of its labels
-onto it, as this extension. Returns the new id. `ValueError` if `cursor` is open,
-`NoSuchCursor` if it was never opened.
+Open a new cursor at the closed `cursor`'s last node, move each of its labels onto
+it and give it the closed cursor's reference, as this extension. Returns the new id.
+`ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened.
+
+### TreeHandle.set_reference
+
+```python
+def set_reference(self, cursor: int, node: int | None) -> None
+```
+
+Set the reference of `cursor` to `node`, or clear it with `None` (D39): the node
+whose walk says what the cursor is, wherever it stands. `CursorClosed` for a closed
+cursor, `NoSuchNode` for a node that is not in the tree.
+
+### TreeHandle.reference_walk
+
+```python
+def reference_walk(self, cursor: int) -> list[Node]
+```
+
+The walk of the reference of `cursor`, root first; empty if it has none.
 
 ### TreeHandle.set_label
 

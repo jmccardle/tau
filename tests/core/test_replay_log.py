@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 
 import tau
-from tau import Author, Body, Config, Part, Replay, Session, Stop
+from tau import Author, Body, Part, Replay, Session, Stop
 
 SIGNED = Replay("anthropic", '{ "signature" : "ab\\u00e9==\\n" }')  # spacing and escapes kept
 
 
 def new(directory: Path) -> tuple[Session, int]:
-    session = Session.create(Config("{}"), "sys", 0, directory)
+    session = Session.create(None, "sys", 0, directory)
     return session, session.cursors()[0]
 
 

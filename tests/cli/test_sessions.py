@@ -232,9 +232,9 @@ def test_a_session_with_a_bad_info_file_is_not_named(world: World) -> None:
 
 
 def tool_use(session: Session, tip: int) -> int:
-    """A conversation that uses every kind of node the export lays out (node ids: user 2, a reply
-    with a call 3, its results 4, a custom node 5, the answer 6, an extension's message 7, two
-    calls 8, their results 9 and a reply cut off by its length 10)."""
+    """A conversation that uses every kind of node the export lays out (node ids: user 3, a reply
+    with a call 4, its results 5, a custom node 6, the answer 7, an extension's message 8, two
+    calls 9, their results 10 and a reply cut off by its length 11)."""
     frontend, tools, model = Author.Frontend("t"), Author.Tools(), Author.Provider()
     user = session.append(tip, Body.User("list the files"), frontend, 1)
     reply = session.append(
@@ -326,8 +326,8 @@ def test_an_export_is_deterministic_and_works_with_the_working_directory_gone(
 
 def test_a_ref_node_exports_that_walk(world: World) -> None:
     long_session(world)
-    short = exported(world, f"{NEW}:3")
-    assert "- node: 3\n" in short
+    short = exported(world, f"{NEW}:4")
+    assert "- node: 4\n" in short
     assert short.endswith('**Call:** bash (call_1)\n\n```json\n{"command": "ls"}\n```\n')
     assert "Two files" not in short
 

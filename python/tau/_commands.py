@@ -36,12 +36,12 @@ from tau._constants import NOT_OPTIONS
 from tau._core import Answer, Author, Busy, Session
 from tau._effects import describe_failure
 from tau._events import Notice
-from tau._functions import INJECT_CURSOR, INJECT_NODE, Described, describe, invoke
+from tau._functions import INJECT_CALLER, INJECT_CURSOR, INJECT_NODE, Described, describe, invoke
 from tau._handles import Handles, TreeHandle
 from tau._hub import Hub
 from tau._model_list import ModelInfo
 from tau._options import ExtensionOptions
-from tau._protocols import Clock
+from tau._protocols import Clock, Extension, Rescanning
 from tau._values import (
     Context,
     DefinitionError,
@@ -141,7 +141,9 @@ def assemble_commands(extensions: Sequence[object]) -> dict[str, _Command]:
                 extension=owner,
                 refused={
                     INJECT_NODE: "a command has a TreeHandle (or a Cursor), not a batch's "
-                    "NodeHandle; take a TreeHandle"
+                    "NodeHandle; take a TreeHandle",
+                    INJECT_CALLER: "a command is not a call of a batch, so it has no "
+                    "ToolCaller; only a tool takes one",
                 },
             )
             if described.name == CONFIG:
@@ -271,6 +273,7 @@ class CommandTable:
             raise ValueError(f"/{CONFIG} is not run with arguments: use configure")
         self._rescan()
         command = self._named(name)
+        typed = self._typed(command)
         with self._frontend():
             self._session.cursor(cursor)
             context = Context(
@@ -280,9 +283,9 @@ class CommandTable:
             )
             problem = check_object(command.described.fields, args, context)
             if problem is not None:
-                raise ValueError(f"/{name}: {problem}")
+                raise ValueError(f"/{typed}: {problem}{_builtin.hint(command.qualified, args)}")
             if command.on_cursor:
-                self._need_rest(cursor, name)
+                self._need_rest(cursor, typed)
             bound = convert_object(command.described.fields, args, context)
             return self._start(command, bound, client, cursor)
 
@@ -299,6 +302,15 @@ class CommandTable:
         if len(found) > 1:
             raise LookupError(ambiguous(name, [c.qualified for c in found]))
         return found[0]
+
+    def _typed(self, command: _Command) -> str:
+        """The name a person types for `command`: its bare name where that means it, else its
+        qualified name. A frontend sends the qualified name, which a message does not echo."""
+        try:
+            bare = self._named(command.described.name)
+        except LookupError:
+            return command.qualified
+        return command.described.name if bare is command else command.qualified
 
     def configure(
         self,
@@ -466,3 +478,12 @@ class CommandTable:
     def _notify(self, client: str, notice: Notice) -> None:
         self._hub.sync()
         self._hub.notify(client, notice)
+
+
+def rescan(extensions: Sequence[Extension], commands: CommandTable, hub: Hub) -> None:
+    """Ask each extension that has a `rescan` (the commands it lists come from files) whether its
+    commands changed, and run the new ones if any did; clients are sent them (`Commands`)."""
+    changed = [e.rescan() for e in extensions if isinstance(e, Rescanning)]
+    if any(changed):
+        commands.use(assemble_commands(extensions))
+        hub.sync()

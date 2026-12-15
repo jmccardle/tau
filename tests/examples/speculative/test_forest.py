@@ -43,7 +43,7 @@ def load(name: str) -> ModuleType:
 
 
 forest = load("forest")
-START = 1  # the System node: where the main cursor begins
+START = 2  # the System node: where the main cursor begins
 
 
 async def until(condition: Callable[[], bool]) -> None:
@@ -114,15 +114,15 @@ async def test_n_cursors_sample_at_once_and_the_main_cursor_goes_to_the_best_lea
         "ans B3": 0.7,
     }
     assert result == (
-        "#5  0.20  (n=1, mean 0.20)  ans A\n"
-        "#6  0.90  (n=4, mean 0.74)  ans B\n"
-        "  #20  0.95  (n=1, mean 0.95)  ans B1\n"
-        "  #21  0.40  (n=1, mean 0.40)  ans B2\n"
-        "  #22  0.70  (n=1, mean 0.70)  ans B3\n"
-        "#7  0.50  (n=1, mean 0.50)  ans C\n"
-        "best #20 (0.95); 12 samples, 0 tokens"
+        "#6  0.20  (n=1, mean 0.20)  ans A\n"
+        "#7  0.90  (n=4, mean 0.74)  ans B\n"
+        "  #21  0.95  (n=1, mean 0.95)  ans B1\n"
+        "  #22  0.40  (n=1, mean 0.40)  ans B2\n"
+        "  #23  0.70  (n=1, mean 0.70)  ans B3\n"
+        "#8  0.50  (n=1, mean 0.50)  ans C\n"
+        "best #21 (0.95); 12 samples, 0 tokens"
     ), "B's mean backs up its three refinements"
-    assert h.session.cursor(h.cursor).at == 20
+    assert h.session.cursor(h.cursor).at == 21
     assert h.notices() == [], "the rounds are shown on the cursor, not told to one client"
     lines = shown(h.heard)
     assert lines == [

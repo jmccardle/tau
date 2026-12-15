@@ -14,6 +14,7 @@ from shipped import shipped
 from tau import (
     Agents,
     Body,
+    Config,
     Ending,
     Labels,
     ModelCatalog,
@@ -26,6 +27,10 @@ from tau import (
     model_config,
     read_models,
 )
+
+OFFERED_NONE = '{"offered": []}'
+"""The `meta` of an agent's reply where it is offered no tool (D35 §1: a chosen offer is
+recorded)."""
 
 
 def agent(id: str, task: str, to: str | None = None) -> Part.Call:
@@ -93,8 +98,8 @@ async def test_the_model_is_offered_the_tool_and_the_agent_answers_in_a_fresh_co
 async def test_the_agent_opens_at_the_prefix_so_the_cache_prefix_is_shared(tmp_path: Path) -> None:
     h = await start(tmp_path, [delegating(agent("a", "t")), say("r"), say("done")])
     parent, child = h.provider.requests[0].walk, h.provider.requests[1].walk
-    assert child[:2] == parent[:2], "the root Config and the system prompt"
-    assert len(child) == 3
+    assert child[:3] == parent[:3], "the unset root, the Config and the system prompt"
+    assert len(child) == 4
     await h.close()
 
 
@@ -107,7 +112,9 @@ async def test_a_finished_agent_is_closed_and_stays_in_the_tree_with_its_label(
     assert child not in h.session.cursors(), "the cursor is closed"
     assert child in [c for c, _ in h.session.closed()]
     last = dict(h.session.closed())[child]
-    assert {n.id: n.body for n in h.nodes()}[last] == Body.Assistant([Part.Text("r")], Stop.End)
+    assert {n.id: n.body for n in h.nodes()}[last] == Body.Assistant(
+        [Part.Text("r")], Stop.End, None, OFFERED_NONE
+    ), "the reply records the offer Agents chose: every tool but agent, here none"
     assert h.session.cursors() == [h.cursor]
     await h.close()
 
@@ -152,7 +159,7 @@ async def test_to_continues_an_earlier_agent_which_remembers_its_work(tmp_path: 
     assert h.session.label("agent:0:1") != first, "reopened as a new cursor: the label moved"
     nodes = {n.id: n.body for n in h.nodes()}
     walk = [nodes[i] for i in h.provider.requests[4].walk]
-    assert Body.Assistant([Part.Text("it says hi")], Stop.End) in walk
+    assert Body.Assistant([Part.Text("it says hi")], Stop.End, None, OFFERED_NONE) in walk
     assert outcomes(h) == [Outcome.Ok("agent:0:1 answered:\nit says bye")]
     assert h.session.label("agent:0:1") not in h.session.cursors(), "closed again"
     with pytest.raises(NoSuchLabel):
@@ -306,6 +313,155 @@ async def test_an_agent_cannot_be_offered_agent(tmp_path: Path) -> None:
     await h.close()
 
 
+# An agent's tools are a node on its cursor's reference walk (D39), so a restart keeps them
+
+
+def asks_for(name: str) -> Reply:
+    return Reply([Part.Call("s", name, "{}")], Stop.Tools)
+
+
+async def cut_off(tmp_path: Path) -> tuple[Harness, FakeTool, int]:
+    """A parent whose agent is waiting in `slow`, when the process dies: a restarted session,
+    the tool (its gate still shut), and the agent's cursor, open and at rest."""
+    slow = FakeTool("slow", "slow done", gate=Gate())
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([delegating(agent("a", "t")), asks_for("slow"), say("resumed")]),
+        extensions=[Agents()],
+        tools=[slow, FakeTool("ta", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["slow"]}}),
+    )
+    await h.send("go")
+    await h.until(lambda: len(slow.calls) == 1)
+    child = h.session.label("agent:0:1")
+    await h.crash()
+    await h.settle()
+    assert child in h.session.cursors()
+    assert not h.session.cursor(child).busy
+    return h, slow, child
+
+
+@scenario
+async def test_an_agent_a_restart_cut_off_is_still_offered_only_its_tools(tmp_path: Path) -> None:
+    h, slow, child = await cut_off(tmp_path)
+    assert slow.gate is not None
+    slow.gate.release()
+    await h.step(child)
+    await h.settle()
+    assert h.provider.requests[-1].tool_names == ["slow"], "not `ta`, and never `agent`"
+    await h.close()
+
+
+@scenario
+async def test_an_agent_moved_elsewhere_is_still_offered_its_tools(tmp_path: Path) -> None:
+    """The agent's cursor is moved off its own line, onto the message the user typed on the
+    parent's. The move asks no model. Stepped there, it is still offered the agent's tools."""
+    h, _, child = await cut_off(tmp_path)
+    typed = next(n.id for n in h.nodes() if isinstance(n.body, Body.User) and n.body.text == "go")
+    asked = len(h.provider.requests)
+    await h.go_to(typed, cursor=child)
+    await h.settle()
+    assert len(h.provider.requests) == asked, "a move asks no model"
+    await h.step(child)
+    await h.settle()
+    assert len(h.provider.requests) == asked + 1
+    assert h.provider.requests[-1].tool_names == ["slow"]
+    assert typed in h.provider.requests[-1].walk
+    await h.close()
+
+
+@scenario
+async def test_to_after_a_restart_reads_the_agents_definition_from_its_reference(
+    tmp_path: Path,
+) -> None:
+    """After a restart, `to` reopens the agent with the reference it had: its tools are read from
+    the `agent` node on it, so nothing new is written when they have not changed, and it is
+    offered them."""
+    script = [
+        delegating(agent("a", "read the file")),
+        say("it says hi"),
+        say("first is done"),
+        delegating(agent("b", "and the next one?", to="agent:0:1")),
+        say("it says bye"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r"), FakeTool("tb", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["tb"]}}),
+    )
+    (defined,) = [
+        n for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "agent"
+    ]
+    reference = h.session.reference(h.session.label("agent:0:1"))
+    assert reference == defined.id
+    await h.crash()
+    await h.settle()
+    await h.send("more")
+    await h.settle()
+    assert outcomes(h) == [Outcome.Ok("agent:0:1 answered:\nit says bye")]
+    assert h.session.reference(h.session.label("agent:0:1")) == defined.id, "the same definition"
+    assert [
+        n.id for n in h.nodes() if isinstance(n.body, Body.Custom) and n.body.kind == "agent"
+    ] == [defined.id]
+    assert h.provider.requests[4].tool_names == ["tb"]
+    await h.close()
+
+
+@scenario
+async def test_to_offers_the_tools_option_as_it_is_now_and_the_reference_follows(
+    tmp_path: Path,
+) -> None:
+    script = [
+        delegating(agent("a", "one")),
+        say("r1"),
+        say("first is done"),
+        delegating(agent("b", "two", to="agent:0:1")),
+        say("r2"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r"), FakeTool("tb", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["ta"]}}),
+    )
+    await h.configure("agents", {"tools": ["tb"]})
+    await h.send("more")
+    await h.settle()
+    assert h.provider.requests[1].tool_names == ["ta"]
+    assert h.provider.requests[4].tool_names == ["tb"]
+    await h.close()
+
+
+@scenario
+async def test_another_cursor_on_an_agents_line_is_not_an_agent(tmp_path: Path) -> None:
+    gate = Gate()
+    script = [
+        delegating(agent("a", "t")),
+        Reply([Part.Text("r")], gate=gate),
+        say("x"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        tools=[FakeTool("ta", "r")],
+        config=model_config(FAKE_MODEL, {"agents": {"tools": ["ta"]}}),
+        gates=[gate],
+    )
+    child = h.session.label("agent:0:1")
+    other = await h.client.open(h.session.cursor(child).at)
+    await h.send("hello", cursor=other)
+    await h.until(lambda: len(h.provider.requests) == 3)
+    assert h.provider.requests[1].tool_names == ["ta"], "the agent"
+    assert h.provider.requests[2].tool_names == ["ta", "agent"], "the other cursor: every tool"
+    gate.release()
+    await h.settle()
+    await h.close()
+
+
 def two_models() -> ModelCatalog:
     return read_models(
         cli={
@@ -337,6 +493,77 @@ async def test_the_model_option_picks_the_agents_model_and_without_it_the_branch
         config=model_config("cheap"),
     )
     assert [r.model.model for r in h.provider.requests] == ["cheap", "cheap", "cheap"]
+    await h.close()
+
+
+def model_children(h: Harness, under: int) -> list[int]:
+    """The children of `under` that are `Config` nodes setting a model."""
+    tree = h.session.tree
+    return [
+        c
+        for c in tree.children(under)
+        if isinstance(body := tree.node(c).body, Body.Config)
+        and body.config.data is not None
+        and "model" in json.loads(body.config.data)
+    ]
+
+
+def task_parent(h: Harness, task: str) -> int | None:
+    """The parent of the `User` node that gave an agent `task`."""
+    return next(n.parent for n in h.nodes() if n.body == Body.User(task))
+
+
+@scenario
+async def test_two_agents_on_one_model_share_one_config_their_lines_siblings_under_it(
+    tmp_path: Path,
+) -> None:
+    """D39 section 1: a model `Config` is a value, written once under a node."""
+    script = [
+        delegating(agent("a", "x")),
+        say("r1"),
+        delegating(agent("b", "y")),
+        say("r2"),
+        say("done"),
+    ]
+    h = await start(
+        tmp_path,
+        script,
+        catalog=two_models(),
+        config=model_config(FAKE_MODEL, {"agents": {"model": "cheap"}}),
+    )
+    prefix_end = h.provider.requests[0].walk[2]
+    [cheap] = model_children(h, prefix_end)
+    assert h.session.tree.node(cheap).body == Body.Config(Config('{"model":"cheap"}'))
+    assert task_parent(h, "x") == task_parent(h, "y") == cheap
+    assert [r.model.model for r in h.provider.requests] == [
+        FAKE_MODEL,
+        "cheap",
+        FAKE_MODEL,
+        "cheap",
+        FAKE_MODEL,
+    ]
+    await h.close()
+
+
+@scenario
+async def test_an_agent_reuses_an_equal_config_already_under_the_prefix(tmp_path: Path) -> None:
+    """Equal as JSON: the existing child's spacing differs from what the agent would write."""
+    h = await Harness.create(
+        tmp_path,
+        provider=FakeProvider([delegating(agent("a", "x")), say("r"), say("done")]),
+        extensions=[Agents()],  # pyright: ignore[reportArgumentType]
+        config=model_config(FAKE_MODEL, {"agents": {"model": "cheap"}}),  # pyright: ignore[reportArgumentType]
+        catalog=two_models(),
+    )
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    there = h.session.append(at, Body.Config(Config('{"model": "cheap"}')), by, 0)
+    await h.send("go")
+    await h.settle()
+    assert h.provider.requests[0].walk[2] == at, "the prefix ends where the cursor stood"
+    assert model_children(h, at) == [there]
+    assert task_parent(h, "x") == there
+    assert h.provider.requests[1].model.model == "cheap"
     await h.close()
 
 

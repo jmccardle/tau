@@ -13,7 +13,7 @@ from tuikit import SIZE, press, rest, running, say, shows, type_line, until
 from tau import Part, Progress, Stop, TextDelta
 from tau.tui import TauApp
 
-SYS = 1  # the system prompt's node: a cursor opened here has an empty walk
+SYS = 2  # the system prompt's node (unset root 0, Config 1): an opened cursor has no walk
 
 
 async def turns(tmp_path: Path, count: int, *extra: Reply, **kwargs: object) -> Harness:
@@ -78,7 +78,12 @@ async def test_tool_progress_for_a_call_outside_the_window_is_ignored(tmp_path: 
     await h.close()
 
 
-@pytest.mark.parametrize("delay", range(4, 12))
+# How many loop turns the slide has had when the node arrives: every build runs the two ends of
+# the sweep, and the rest before a tag.
+@pytest.mark.parametrize(
+    "delay",
+    [d if d in (4, 11) else pytest.param(d, marks=pytest.mark.release) for d in range(4, 12)],
+)
 @scenario
 async def test_a_node_arriving_during_a_slide_is_drawn_in_order(tmp_path: Path, delay: int) -> None:
     h = await turns(tmp_path, 7, say("re 8"))
@@ -118,6 +123,7 @@ def streaming(gate: Gate) -> Reply:
     )
 
 
+@pytest.mark.wire
 @scenario
 async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path: Path) -> None:
     gate = Gate()
@@ -143,19 +149,6 @@ async def test_another_clients_reply_does_not_draw_under_the_later_row(tmp_path:
     await h.close()
 
 
-@scenario
-async def test_sending_from_here_brings_the_window_to_the_tail(tmp_path: Path) -> None:
-    h = await turns(tmp_path, 7, say("re 8"))
-    async with running(h, tmp_path) as (app, pilot):
-        await slide_back(pilot, app)
-        await type_line(pilot, "mine")
-        await press(pilot, "enter")
-        await shows(pilot, app, "[Assistant] re 8")
-        assert "later nodes" not in app.screen_text()
-        assert "[User] mine" in app.screen_text()
-    await h.close()
-
-
 async def flood(progress: Progress) -> str:
     """Say a lot at once: async, so no event waits on a worker thread's hop to the loop."""
     for i in range(20):
@@ -168,6 +161,7 @@ class Floody:
     commands = (flood,)
 
 
+@pytest.mark.wire
 @scenario
 async def test_a_reconnect_while_slid_back_keeps_the_place_and_a_send_returns(
     tmp_path: Path,

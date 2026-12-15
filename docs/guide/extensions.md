@@ -395,6 +395,12 @@ A tool hook may rewrite `call.args_raw`, and may set `call.outcome` to an `Ok` o
 in `pre_tool` that answers the call and the tool does not run; in `pre_result` it replaces the
 result.
 
+An extension can add an argument to every tool but its own: `tool_arguments`, a mapping from
+the argument's name to its JSON Schema (`{"background": {"type": "boolean", "description":
+"..."}}`). The model sees it in each tool's schema; your `pre_tool` hook must take it out of
+`call.args_raw` before the tool checks its arguments. The built-in `jobs` adds `background` this
+way.
+
 Cursors talk to each other through the scratchpad. `cursor.send(to, text)` adds an input for
 another cursor, written by your extension; `cursor.add_item` leaves a note of your own for it.
 
@@ -499,6 +505,47 @@ extensions = [Heartbeat()]
 An administrator can give one extension more time in the config file (not a client: these are
 not options), `{"extensions": {"heartbeat": {"start_timeout": 120, "stop_timeout": 10}}}`
 ([Configuration](configuration.md)).
+
+## When a cursor opens, closes or is aborted
+
+An extension that keeps something per cursor can be
+told what happens to cursors, and to the session, by more optional `async` methods
+(`tau.LIFECYCLE_HOOKS`):
+
+- `on_open(tree, cursor)`: a cursor was opened, by anyone (a client, another extension, a
+  sub-agent, a reopen).
+- `on_reopen(tree, cursor, closed)`: `cursor` reopens `closed`, and has its labels now.
+- `on_close(tree, cursor)`: `cursor` was closed (it is already gone from `tree.cursors()`).
+- `on_abort(tree, cursor)`: someone aborted `cursor`; you are told once it is at rest. Going
+  elsewhere (`go_to`) and closing are not aborts.
+- `session_new(tree)`: once every `start` has returned, for a new session and for one τ
+  loaded; if it fails, τ does not start, as for `start`.
+- `session_reload(tree)`: the extensions were reloaded.
+- `session_close(tree)`: τ is shutting down; it runs before the `stop`s.
+
+They run between steps, one at a time, never inside one. `tree` is a `TreeHandle` for your
+extension that works until the method returns (spawn a task to go on longer). One that raises, or
+takes longer than your `stop_timeout`, is told to every client as an `error` notice
+(`on_close failed: ...`) and changes nothing else: the cursor is closed, or aborted, all the same.
+
+```python
+from tau import TreeHandle
+
+
+class Visitors:
+    """Says hello to every new cursor, and goodbye when it closes."""
+
+    name = "visitors"
+
+    async def on_open(self, tree: TreeHandle, cursor: int) -> None:
+        tree.tell("hello", cursor=cursor)
+
+    async def on_close(self, tree: TreeHandle, cursor: int) -> None:
+        tree.tell(f"cursor {cursor} closed")
+
+
+extensions = [Visitors()]
+```
 
 ## When something is wrong: stop, or warn and start
 
@@ -689,9 +736,9 @@ async def main():
     await client.send(cursor, "  shout hello  ")
     await driver.rest(cursor)
     walk = session.tree.walk(session.cursor(cursor).at)
-    assert walk[2].body == Body.User("shout hello")  # tidy stripped the input
+    assert walk[3].body == Body.User("shout hello")  # tidy stripped the input
     assert provider.offered == [["shout"], ["shout"]]  # and offered only shout
-    results = walk[4].body
+    results = walk[5].body
     assert isinstance(results, Body.Results)
     assert results.outcomes[0][1] == Outcome.Ok("HELLO")  # shouter ran the tool
 
@@ -723,7 +770,7 @@ with `.` or `_` are ignored.
 
 | source | where | key | on unless |
 |---|---|---|---|
-| built-in | inside τ (`agents`, `attachments`, `bash_guard`, `base_tools`, `compaction`, `fetch`, `hooks`, `mcp`, `permissions`, `prune`, `router`, `search`, `session`, `skills`, `step_limit`, `token_calls`, `tokens`, `undo` and `usage`, and the key `retry` for the provider wrapper) | its name | `load` says off |
+| built-in | inside τ (`agents`, `attachments`, `bash_guard`, `base_tools`, `code`, `compaction`, `fetch`, `hooks`, `jobs`, `mcp`, `permissions`, `prune`, `recall`, `router`, `search`, `session`, `skills`, `step_limit`, `token_calls`, `tokens`, `undo` and `usage`, and the key `retry` for the provider wrapper) | its name | `load` says off |
 | package | the `tau.extensions` plugin group of an installed package | the registration's name | `load` says off, or `--no-extensions` |
 | user | `$TAU_HOME/extensions/NAME.py` or `NAME/` | `NAME` | `load` says off, or `--no-extensions` |
 | project | `.tau/extensions/NAME.py` or `NAME/` in a trusted project | `NAME` | the project is untrusted, or `load` says off, or `--no-extensions` |
@@ -736,6 +783,10 @@ Try the file above. `-e` names it once, for this run:
 ```bash
 tau ext list -e shouter.py
 ```
+
+It prints a row per source and why it is on or off; under one that is on, a line per command
+with the first sentence of its docstring (so a command's docstring should start with what it does),
+then its tools.
 
 `tau ext list --json` prints one JSON object per source, one per line (JSON lines), so `grep` and
 `jq` work on it line by line; it is not one JSON array.

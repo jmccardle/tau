@@ -56,9 +56,34 @@ class CalibrationStore
     def read(self, name: str) -> Calibration | None
     def remove(self, name: str) -> bool
 class CallDraft
-    def __init__(self, id: str, tool: str, args_raw: str, outcome: Outcome | None = None) -> None
+    def __init__(
+        self,
+        id: str,
+        tool: str,
+        args_raw: str,
+        outcome: Outcome | None = None,
+        reach: Sequence[str] | None = None,
+    ) -> None
     property id: str
+    property reach: tuple[str, ...] | None
     property tool: str
+class CodeMode
+    def __init__(self) -> None
+    async def code(
+        self,
+        node: NodeHandle,
+        call: ToolCaller,
+        progress: Progress,
+        source: Annotated[str, 'the Python script to run'],
+    ) -> str
+    name = 'code'
+    options = Options
+    order: ClassVar[Mapping[str, int]] = {'pre_tool': TURN_ORDER}
+    async def pre_result(self, node: NodeHandle, call: CallDraft) -> str | None
+    async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+    async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+    async def start(self, tree: TreeHandle) -> None
+    async def store(self, node: NodeHandle, text: Annotated[str, 'the text to keep']) -> str
 class CommandHooks
     def hooks(self) -> str
     name = NAME
@@ -124,7 +149,6 @@ class Cursor(TreeHandle)
     def set_model(self, model: Model) -> int
     def set_options(self, **changes: object) -> int
     def show(self, text: str | None) -> None
-    def tools(self) -> tuple[str, ...]
     def walk(self) -> list[Node]
     def write(
         self,
@@ -154,6 +178,27 @@ class ImageRule
     cap: int | None = None
     provider: str
     def tokens(self, width: int, height: int) -> int
+class Jobs
+    def __init__(self) -> None
+    async def cancel(self, node: NodeHandle, job: Annotated[str, "a job's id, such as job:0:1"]) -> str
+    async def jobs(self, node: NodeHandle) -> str
+    name = 'jobs'
+    async def on_abort(self, tree: TreeHandle, cursor: int) -> None
+    order: Mapping[str, int] = {'pre_tool': 100, 'pre_sample': 100}
+    async def post_step(self, cursor: Cursor, subject: Subject) -> str | None
+    async def pre_sample(self, cursor: Cursor, subject: Subject) -> str | None
+    async def pre_tool(self, node: NodeHandle, call: CallDraft) -> str | None
+    async def send(
+        self,
+        node: NodeHandle,
+        text: Annotated[str, 'the message'],
+        to: Annotated[int | None, 'the number of the cursor to send to; left out, your parent'] = None,
+    ) -> str
+    async def sleep(self, seconds: Annotated[float, 'how long to wait, at most 3600']) -> str
+    async def start(self, tree: TreeHandle) -> None
+    async def stop(self) -> None
+    tool_arguments: Mapping[str, Mapping[str, object]] = {ARGUMENT: {'type': 'boolean', 'description': 'true: run this call in the background. It answers at once with a job id, and its result is sent to you as a message when it finishes. Use it when you can keep going without the answer; to wait for it, end your reply. Its time limit still holds: give bash a `timeout` long enough for the work.'}}
+LIFECYCLE_HOOKS = ('on_open', 'on_reopen', 'on_close', 'on_abort', 'session_new', 'session_reload', 'session_close')
 LabelName = NewType('LabelName', str)
 class Mcp
     def __init__(
@@ -241,6 +286,17 @@ class Reading
     tool_prompt: int | None = None
     written: int | None
     written_1h: int | None = None
+class Recall
+    def __init__(self) -> None
+    name = 'recall'
+    options = Options
+    async def recall(
+        self,
+        node: NodeHandle,
+        query: Annotated[str, 'words to look for'],
+        scope: Annotated[Literal['history', 'session'], 'history: this conversation, and what it was compacted from; session: all of it'] = 'history',
+        limit: Annotated[int, 'the most nodes to return'] = 5,
+    ) -> str
 @dataclass(frozen=True)
 class RequestCount
     base: Count
@@ -333,6 +389,7 @@ class TreeHandle
     def model_options(self, name: str | None = None) -> Any
     def open(self, at: int) -> int
     def reassemble(self) -> None
+    def reference_walk(self, cursor: int) -> list[Node]
     def remove_item(self, id: int) -> None
     def remove_label(self, label: str) -> None
     def reopen(self, cursor: int) -> int
@@ -341,6 +398,7 @@ class TreeHandle
     def retire(self) -> None
     def send(self, to: int, text: str, images: Sequence[Image] = ()) -> int
     def set_label(self, label: str, cursor: int) -> None
+    def set_reference(self, cursor: int, node: int | None) -> None
     def spans(self, at: int | None = None) -> list[Span]
     def spawn(self, coro: Coroutine[Any, Any, object]) -> 'asyncio.Task[None]'
     def tell(
@@ -351,6 +409,7 @@ class TreeHandle
         cursor: int | None = None,
         level: NoticeLevel = 'info',
     ) -> None
+    def tools(self) -> tuple[str, ...]
     property tree: Tree
 @dataclass(frozen=True)
 class UndoMarker
@@ -456,6 +515,18 @@ class Tool(Protocol)
     property description: str
     property name: str
     property parameters: Mapping[str, object]
+class ToolCaller
+    async def __call__(self, tool: str, args_raw: str) -> Outcome
+    def __init__(
+        self,
+        tools: Sequence[Tool],
+        call: Callable[[str, str, tuple[str, ...] | None], Awaitable[Outcome]],
+        reach: Collection[str] | None = None,
+    ) -> None
+    property reach: tuple[str, ...] | None
+    def retire(self) -> None
+    property tools: tuple[Tool, ...]
+    def within(self, names: Collection[str]) -> 'ToolCaller'
 class ToolError(Exception)
 class WriteTool
     def __init__(self, cwd: str | os.PathLike[str] | None = None) -> None
@@ -519,8 +590,8 @@ class Body
         property text: str
     property images: list[Image]
 class Config
-    def __new__(cls, data: str) -> Config
-    property data: str
+    def __new__(cls, data: str | None) -> Config
+    property data: str | None
 class CursorState
     property at: int
     property auto: bool
@@ -531,6 +602,7 @@ class CursorState
     property moves: list[Move]
     property moves_since_step: list[Move]
     property next: Next
+    property reference: int | None
 class Draft
     def __new__(cls, body: Body, delivers: Sequence[int], by: Author) -> Draft
     property body: Body
@@ -610,6 +682,15 @@ class Tree
     def image_named(self, sha256: str) -> Image
     def lca(self, a: int, b: int) -> int | None
     def node(self, id: int) -> Node
+    def search(
+        self,
+        query: str,
+        at: int | None = None,
+        *,
+        limit: int = 5,
+        k1: float = 1.2,
+        b: float = 0.75,
+    ) -> list[int]
     def walk(self, node: int, *, images: bool = False) -> list[Node]
 
 == clients: Writing a frontend
@@ -647,6 +728,7 @@ class Client(AsyncIterator[Event], Protocol)
     async def send(self, cursor: int, text: str, images: Sequence[ImageInput] = ()) -> int
     async def set_auto(self, cursor: int, on: bool) -> None
     async def set_label(self, cursor: int, label: str) -> None
+    async def set_reference(self, cursor: int, node: int | None) -> None
     async def step(self, cursor: int) -> None
     async def walk(self, id: int) -> list[Node]
     async def watch(self, cursors: Collection[int]) -> None
@@ -767,6 +849,7 @@ class CursorView
     items: tuple[Item, ...]
     model: str | None
     questions: tuple[OpenQuestion, ...]
+    reference: int | None
     shown: tuple[tuple[str, str], ...]
 class CutOff(ConnectionError)
 Delta = TextDelta | ThinkingDelta | CallNamed | CallArgs | Retrying
@@ -866,7 +949,7 @@ class Started
     directory: Path | None
     driver: Driver
     loaded: LoadedConfig
-    model: str
+    model: str | None
     property never_used: bool
     prompt: SystemPrompt | None
     providers: Mapping[str, Provider]
@@ -947,7 +1030,7 @@ class HttpEdge
     web: bool = True
     web_root: Path | None = None
 Json = dict[str, object]
-PROTOCOL: Final = 3
+PROTOCOL: Final = 4
 class ProtocolError(RuntimeError)
 class ProtocolMismatch(ProtocolError)
     def __init__(self, message: str, server: int) -> None
@@ -1249,7 +1332,7 @@ class Session
     def closed(self) -> list[tuple[int, int]]
     @staticmethod
     def create(
-        config: Config,
+        config: Config | None,
         system: str,
         now: int,
         directory: str | PathLike[str] | None = None,
@@ -1279,11 +1362,13 @@ class Session
     def open(self, at: int, by: Author, now: int) -> int
     @staticmethod
     def read(directory: str | PathLike[str]) -> Session
+    def reference(self, cursor: int) -> int | None
     def remove_item(self, id: int) -> None
     def remove_label(self, label: str) -> None
     def send(self, cursor: int, by: Author, text: str, images: Sequence[Image] = ...) -> int
     def set_auto(self, cursor: int, on: bool) -> None
     def set_label(self, label: str, cursor: int) -> None
+    def set_reference(self, cursor: int, node: int | None) -> None
     def step(self, cursor: int, command: bool = False) -> None
     def take_notices(self) -> list[tuple[str, int, str | None, str]]
     property tree: Tree
@@ -1312,6 +1397,7 @@ class ExtensionSource
     kind: SourceKind
     origin: str
     state: SourceState
+    summaries: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
 Layer = Path | LayerText
 @dataclass(frozen=True)
@@ -1403,6 +1489,8 @@ class Trusted
     ) -> ModelCatalog
     root: Path
     system_md: bytes | None
+class Unconfigured(ConfigError)
+    def __init__(self, node: int, *, cleared: bool = False) -> None
 class UntrustedProject(TrustError)
     def __init__(self, root: Path, message: str, layer: LayerText | None) -> None
 @dataclass(frozen=True)

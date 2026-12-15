@@ -218,7 +218,7 @@ fn only_the_questions_for_this_client_are_its_to_answer() {
                            "schema": {"type": "string", "enum": ["yes", "no"]}})
     };
     let view = serde_json::json!({"kind": "CursorView", "cursor": 0, "at": 6, "busy": true,
-        "auto": true, "items": [], "ending": null, "hook_error": null, "model": "m", "shown": [],
+        "auto": true, "items": [], "ending": null, "hook_error": null, "model": "m", "reference": null, "shown": [],
         "questions": [question(1, serde_json::json!("someone@else:web")), question(2, Value::Null),
                       question(3, serde_json::json!(ME))]});
     model.hear(serde_json::from_value(view).unwrap());
@@ -232,7 +232,7 @@ fn a_failed_step_is_reported() {
     replay_through(&mut model, 3);
     let view = serde_json::json!({"kind": "CursorView", "cursor": 0, "at": 6, "busy": false,
         "auto": true, "items": [], "ending": {"Failed": "boom"}, "hook_error": null,
-        "model": "m", "shown": [], "questions": []});
+        "model": "m", "reference": null, "shown": [], "questions": []});
     model.hear(serde_json::from_value(view).unwrap());
     assert_eq!(model.trouble().as_deref(), Some("the step failed: boom"));
 }
@@ -245,7 +245,7 @@ fn view_of(cursor: u64, at: u64) -> Event {
     event(&serde_json::json!({
         "kind": "CursorView", "cursor": cursor, "at": at, "busy": false, "auto": false,
         "questions": [], "items": [], "ending": null, "hook_error": null, "model": "m",
-        "shown": []
+        "reference": null, "shown": []
     }))
 }
 

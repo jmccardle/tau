@@ -65,29 +65,7 @@ async def open_tree(pilot: Pilot[None], app: TauApp) -> None:
 
 
 @scenario
-async def test_a_pruned_line_shows_its_marks_and_the_old_line_as_a_stub(tmp_path: Path) -> None:
-    h = await Harness.create(
-        tmp_path,
-        provider=FakeProvider([thoughtful("first"), thoughtful("second"), thoughtful("third")]),
-        extensions=[Prune()],
-    )
-    async with running(h, tmp_path) as (app, pilot):
-        for text, shown in (("one", "first"), ("two", "second"), ("three", "third")):
-            await send(pilot, app, text, shown)
-        await h.run("prune")
-        await h.settle()
-        await open_tree(pilot, app)
-        pruned = h.session.cursor(h.cursor).at
-        await until(pilot, lambda: highlighted(app).node.id == pruned)
-        listed = rows(app)
-        assert any(r.startswith("user: <pruned>") and "≈" in r for r in listed), listed
-        assert any("≡ (copy of" in r for r in listed), listed
-        assert any(r.startswith("├┄ ") and "nodes" in r for r in listed), "the old line is a stub"
-    await h.close()
-
-
-@scenario
-async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
+async def test_a_pruned_line_shows_its_marks_and_the_detail_pane_says_where_it_came_from(
     tmp_path: Path,
 ) -> None:
     h = await Harness.create(
@@ -103,6 +81,12 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         await open_tree(pilot, app)
         marker = h.session.cursor(h.cursor).at  # the pruned line ends in its undo marker (D33)
         await until(pilot, lambda: highlighted(app).node.id == marker)
+        # the pruned line shows its marks, and the old line is a stub
+        listed = rows(app)
+        assert any(r.startswith("user: <pruned>") and "≈" in r for r in listed), listed
+        assert any("≡ (copy of" in r for r in listed), listed
+        assert any(r.startswith("├┄ ") and "nodes" in r for r in listed), "the old line is a stub"
+        # the detail pane says where a node came from, and p goes there
         tip = h.session.tree.node(marker).parent
 
         async def up_from_marker() -> bool:
@@ -120,8 +104,8 @@ async def test_the_detail_pane_says_where_a_node_came_from_and_p_goes_there(
         source = h.session.tree.node(tip or 0).derived_from
         assert source is not None
         text = detail(app)
-        assert f"derived from node {source}\nwalk before: 8 nodes, ≤1.0k tokens\n" in text
-        assert "walk after: 6 nodes, ≤149 tokens\n" in text
+        assert f"derived from node {source}\nwalk before: 9 nodes, ≤1.0k tokens\n" in text
+        assert "walk after: 7 nodes, ≤149 tokens\n" in text
         await press(pilot, "p")
         await until(pilot, lambda: highlighted(app).node.id == source)
         assert f"node {source}  ·  by" in detail(app)

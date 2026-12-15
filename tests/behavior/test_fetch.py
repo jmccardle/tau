@@ -84,10 +84,30 @@ def error(outcome: Outcome) -> str:
     return outcome.error
 
 
+DEEP = 3_000
+"""Nested elements past the interpreter's recursion limit (1000), at one call a level: a walk
+that recursed per element would blow the stack."""
+
+
 @scenario
-async def test_a_page_becomes_markdown_of_its_main_content(tmp_path: Path) -> None:
-    with serving({"/a/b": Page(ARTICLE)}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/a/b"})
+async def test_a_page_becomes_markdown_of_what_a_reader_sees(tmp_path: Path) -> None:
+    """Main content as Markdown; a table row with nothing to read left out; nesting deeper than
+    the stack, torn tags and a page with no tags read; and the request says who asks."""
+    table = (
+        "<main><table><tr><th colspan=2>Title</th></tr>"
+        '<tr><td colspan=2><img src="/x.png"></td></tr>'
+        '<tr style="display: none"><td>secret</td></tr>'
+        "<tr><th>Label</th><td>Value</td></tr></table></main>"
+    )
+    pages = {
+        "/a/b": Page(ARTICLE),
+        "/t": Page(table),
+        "/deep": Page("<div>" * DEEP + "deep words" + "</div>" * DEEP),
+        "/torn": Page("<p>one<b>bold<i>both</p><ul><li>a<li>b</ul><table><td>x<td>y</table>text"),
+        "/bare": Page("just text, no tags at all"),
+    }
+    with serving(pages) as site:
+        out, row, deep, torn, bare = await run(tmp_path, site.url, *({"url": u} for u in pages))
     shown = text(out)
     first, notice, blank, body = shown.split("\n", 3)
     assert first == (
@@ -107,68 +127,55 @@ async def test_a_page_becomes_markdown_of_its_main_content(tmp_path: Path) -> No
     )
     for gone in ("Menu", "Footer", "track", "color", "hidden words", "styled away", "more()"):
         assert gone not in shown
+    assert text(row).split("\n", 3)[3] == "| Title |\n| --- |\n| Label | Value |", "empty row"
+    assert text(deep).endswith("deep words")
+    assert text(torn).split("\n\n", 1)[1] == ("one**bold*both***\n\n- a\n- b\n\n| x | y |\n\ntext")
+    assert text(bare).endswith("just text, no tags at all")
+    assert len(site.seen) == len(pages)
+    for _, headers in site.seen:
+        assert headers["User-Agent"].startswith("Mozilla/5.0 (compatible; tau/")
+        assert headers["Accept"].startswith("text/markdown, text/html;q=0.9")
 
 
 @scenario
-async def test_a_table_row_with_nothing_to_read_is_left_out(tmp_path: Path) -> None:
-    page = (
-        "<main><table><tr><th colspan=2>Title</th></tr>"
-        '<tr><td colspan=2><img src="/x.png"></td></tr>'
-        '<tr style="display: none"><td>secret</td></tr>'
-        "<tr><th>Label</th><td>Value</td></tr></table></main>"
-    )
-    with serving({"/t": Page(page)}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/t"})
-    assert text(out).split("\n", 3)[3] == "| Title |\n| --- |\n| Label | Value |"
-
-
-@scenario
-async def test_the_request_says_who_asks_and_what_it_prefers(tmp_path: Path) -> None:
-    with serving({"/": Page("<p>hi</p>")}) as site:
-        await run(tmp_path, site.url, {"url": "/"})
-    (_, headers) = site.seen[0]
-    assert headers["User-Agent"].startswith("Mozilla/5.0 (compatible; tau/")
-    assert headers["Accept"].startswith("text/markdown, text/html;q=0.9")
-
-
-@scenario
-async def test_text_json_and_markdown_come_back_as_they_are(tmp_path: Path) -> None:
+async def test_text_comes_back_as_it_is_in_the_charset_and_encoding_it_names(
+    tmp_path: Path,
+) -> None:
     pages = {
         "/t": Page("plain\n  text\n", "text/plain"),
         "/j": Page('{"a": [1, 2]}', "application/json"),
         "/m": Page("# Already\n\nmarkdown", "text/markdown; charset=utf-8"),
-    }
-    with serving(pages) as site:
-        outs = await run(tmp_path, site.url, {"url": "/t"}, {"url": "/j"}, {"url": "/m"})
-    assert [text(o).split("\n\n", 1)[1] for o in outs] == [
-        "plain\n  text\n",
-        '{"a": [1, 2]}',
-        "# Already\n\nmarkdown",
-    ]
-
-
-@scenario
-async def test_the_charset_and_the_content_encoding_are_honoured(tmp_path: Path) -> None:
-    pages = {
         "/latin": Page("café".encode("latin-1"), "text/plain; charset=iso-8859-1"),
         "/meta": Page(b'<meta charset="windows-1252"><p>na\xefve</p>', "text/html"),
         "/gz": Page(gzip.compress(b"zipped words"), "text/plain", encoding="gzip"),
     }
     with serving(pages) as site:
-        outs = await run(tmp_path, site.url, {"url": "/latin"}, {"url": "/meta"}, {"url": "/gz"})
-    assert [text(o).split("\n\n", 1)[1] for o in outs] == ["café", "naïve", "zipped words"]
+        outs = await run(tmp_path, site.url, *({"url": u} for u in pages))
+    assert [text(o).split("\n\n", 1)[1] for o in outs] == [
+        "plain\n  text\n",
+        '{"a": [1, 2]}',
+        "# Already\n\nmarkdown",
+        "café",
+        "naïve",
+        "zipped words",
+    ]
 
 
 @scenario
-async def test_a_long_page_is_cut_and_says_where_to_read_on(tmp_path: Path) -> None:
+async def test_a_long_page_is_read_in_windows_and_a_bad_window_is_refused(tmp_path: Path) -> None:
     body = "".join(f"line {n:04}\n" for n in range(1000))  # 10000 characters
-    with serving({"/long": Page(body, "text/plain")}) as site:
-        first, second, last = await run(
+    pages = {"/long": Page(body, "text/plain"), "/t": Page("short", "text/plain")}
+    with serving(pages) as site:
+        first, second, last, *bad = await run(
             tmp_path,
             site.url,
             {"url": "/long", "max_chars": 4000},
             {"url": "/long", "max_chars": 4000, "start": 4000},
             {"url": "/long", "max_chars": 4000, "start": 8000},
+            {"url": "/t", "max_chars": 0},
+            {"url": "/t", "max_chars": 200_001},
+            {"url": "/t", "start": -1},
+            {"url": "/t", "start": 5},
         )
     head, _, _, piece = text(first).split("\n", 3)
     assert head.endswith("; characters 0 to 4000 of 10000, call again with start=4000 for more]")
@@ -176,20 +183,7 @@ async def test_a_long_page_is_cut_and_says_where_to_read_on(tmp_path: Path) -> N
     assert text(second).split("\n", 3)[3] == body[4000:8000]
     assert text(last).split("\n")[0].endswith("; characters 8000 to 10000 of 10000]")
     assert text(last).split("\n", 3)[3] == body[8000:]
-
-
-@scenario
-async def test_bad_windows_are_refused(tmp_path: Path) -> None:
-    with serving({"/t": Page("short", "text/plain")}) as site:
-        outs = await run(
-            tmp_path,
-            site.url,
-            {"url": "/t", "max_chars": 0},
-            {"url": "/t", "max_chars": 200_001},
-            {"url": "/t", "start": -1},
-            {"url": "/t", "start": 5},
-        )
-    assert [error(o) for o in outs] == [
+    assert [error(o) for o in bad] == [
         "max_chars must be from 1 to 200000, not 0",
         "max_chars must be from 1 to 200000, not 200001",
         "start must be 0 or more, not -1",
@@ -198,17 +192,7 @@ async def test_bad_windows_are_refused(tmp_path: Path) -> None:
 
 
 @scenario
-async def test_a_text_page_over_the_body_cap_is_cut_and_says_so(tmp_path: Path) -> None:
-    big = "x" * (5 * 1024 * 1024 + 1000)
-    with serving({"/big": Page(big, "text/plain")}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/big", "max_chars": 10})
-    head = text(out).split("\n")[0]
-    assert "only the first 5 MiB was read" in head
-    assert f"characters 0 to 10 of {5 * 1024 * 1024}" in head
-
-
-@scenario
-async def test_the_size_cap_follows_what_an_undeclared_body_turns_out_to_be(
+async def test_the_size_cap_holds_for_text_and_follows_what_an_undeclared_body_turns_out_to_be(
     tmp_path: Path,
 ) -> None:
     mib = 1024 * 1024
@@ -217,10 +201,14 @@ async def test_the_size_cap_follows_what_an_undeclared_body_turns_out_to_be(
         "/untyped": Page(PICTURE + b"\0" * (6 * mib), None),
         "/huge": Page(PICTURE + b"\0" * (21 * mib), "application/octet-stream"),
         "/text": Page("x" * (6 * mib), "application/octet-stream"),
+        "/big": Page("x" * (5 * mib + 1000), "text/plain"),
     }
     with serving(pictures) as site:
-        octet, untyped, huge, long = await run(
-            tmp_path, site.url, *({"url": u} for u in ("/octet", "/untyped", "/huge", "/text"))
+        octet, untyped, huge, long, big = await run(
+            tmp_path,
+            site.url,
+            *({"url": u} for u in ("/octet", "/untyped", "/huge", "/text")),
+            {"url": "/big", "max_chars": 10},
         )
     for out, name in ((octet, "octet"), (untyped, "untyped")):
         assert text(out) == (
@@ -229,16 +217,25 @@ async def test_the_size_cap_follows_what_an_undeclared_body_turns_out_to_be(
         )
     assert error(huge) == f"{site.url}/huge is an image over 20 MiB"
     assert "only the first 5 MiB was read" in text(long).split("\n")[0]
+    head = text(big).split("\n")[0]
+    assert "only the first 5 MiB was read" in head, "a text page over the body cap is cut"
+    assert f"characters 0 to 10 of {5 * mib}" in head
 
 
 @scenario
-async def test_an_image_is_shown_to_a_model_that_takes_images(tmp_path: Path) -> None:
-    with serving({"/p.png": Page(PICTURE, "image/png")}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/p.png"}, images=True)
+async def test_an_image_is_shown_to_a_model_that_takes_images_and_a_false_one_is_an_error(
+    tmp_path: Path,
+) -> None:
+    pages = {"/p.png": Page(PICTURE, "image/png"), "/f.png": Page(b"not a picture", "image/png")}
+    with serving(pages) as site:
+        out, false = await run(
+            tmp_path, site.url, {"url": "/p.png"}, {"url": "/f.png"}, images=True
+        )
     assert isinstance(out, Outcome.Ok)
     assert out.value == f"[image {site.url}/p.png: image/png 40x30, {len(PICTURE)} bytes]"
     (image,) = out.images
     assert (image.mime, image.width, image.height) == ("image/png", 40, 30)
+    assert f"{site.url}/f.png says it is image/png, but is not that kind of image" in error(false)
 
 
 @scenario
@@ -254,14 +251,10 @@ async def test_an_image_is_described_to_a_model_that_does_not_take_images(tmp_pa
 
 
 @scenario
-async def test_a_body_that_is_not_the_image_it_says_is_an_error(tmp_path: Path) -> None:
-    with serving({"/p.png": Page(b"not a picture", "image/png")}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/p.png"}, images=True)
-    assert f"{site.url}/p.png says it is image/png, but is not that kind of image" in error(out)
-
-
-@scenario
 async def test_what_cannot_be_read_is_an_error_naming_why(tmp_path: Path) -> None:
+    """A kind fetch does not read, binary served as text, an HTTP error, a closed port."""
+    with serving({}) as closed:
+        pass  # the port is closed now
     pages = {
         "/doc.pdf": Page(b"%PDF-1.7", "application/pdf"),
         "/zip": Page(b"PK\x03\x04", "application/zip"),
@@ -269,28 +262,6 @@ async def test_what_cannot_be_read_is_an_error_naming_why(tmp_path: Path) -> Non
         "/spa": Page("<html><body><div id=app></div><script>render()</script></body></html>"),
         "/missing-here": Page("gone", "text/plain", 404),
         "/boom": Page("oops", "text/plain", 503),
-    }
-    with serving(pages) as site:
-        outs = await run(
-            tmp_path,
-            site.url,
-            *({"url": u} for u in ("/doc.pdf", "/zip", "/raw", "/spa", "/missing-here", "/boom")),
-        )
-    got = [error(o) for o in outs]
-    assert got[0] == "this is a PDF, which fetch cannot read (it reads text and images)"
-    assert got[1] == "fetch cannot read application/zip: it reads web pages, text and images"
-    assert got[2] == "fetch cannot read this: it is binary data with no content type"
-    assert got[3] == (
-        f"{site.url}/spa: it has no text to read; it may be built by JavaScript, which fetch does "
-        "not run"
-    )
-    assert got[4] == f"{site.url}/missing-here: HTTP 404 Not Found"
-    assert got[5] == f"{site.url}/boom: HTTP 503 Service Unavailable"
-
-
-@scenario
-async def test_binary_served_as_text_is_not_read_as_text(tmp_path: Path) -> None:
-    pages = {
         "/png-text": Page(PICTURE, "text/plain"),
         "/nul-html": Page(b"<p>hi</p>\x00\x01\x02", "text/html"),
         "/pdf-text": Page(b"%PDF-1.7 body", "text/plain"),
@@ -298,62 +269,64 @@ async def test_binary_served_as_text_is_not_read_as_text(tmp_path: Path) -> None
         "/pdf-untyped": Page(b"%PDF-1.7 body", None),
     }
     with serving(pages) as site:
-        outs = await run(tmp_path, site.url, *({"url": u} for u in pages))
+        *outs, refused = await run(
+            tmp_path, "", *({"url": site.url + u} for u in pages), {"url": f"{closed.url}/x"}
+        )
     pdf = "this is a PDF, which fetch cannot read (it reads text and images)"
     assert [error(o) for o in outs] == [
+        pdf,
+        "fetch cannot read application/zip: it reads web pages, text and images",
+        "fetch cannot read this: it is binary data with no content type",
+        f"{site.url}/spa: it has no text to read; it may be built by JavaScript, which fetch does "
+        "not run",
+        f"{site.url}/missing-here: HTTP 404 Not Found",
+        f"{site.url}/boom: HTTP 503 Service Unavailable",
         "fetch cannot read this: it says it is text/plain, but it is binary data",
         "fetch cannot read this: it says it is text/html, but it is binary data",
         pdf,
         pdf,
         pdf,
     ]
+    assert error(refused).startswith(f"fetching {closed.url}/x failed: ConnectError")
 
 
 @scenario
-async def test_a_redirect_to_the_same_host_is_followed(tmp_path: Path) -> None:
-    pages = {
-        "/old": Page(status=302, headers={"Location": "/mid"}),
-        "/mid": Page(status=301, headers={"Location": "/new?x=1"}),
-        "/new": Page("arrived", "text/plain"),
-    }
-    with serving(pages) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/old"})
-    assert text(out).split("\n")[0].startswith(f"[{site.url}/new?x=1: HTTP 200 text/plain")
-    assert text(out).endswith("arrived")
-
-
-@scenario
-async def test_a_redirect_to_another_host_is_told_not_followed(tmp_path: Path) -> None:
+async def test_a_redirect_is_followed_on_the_same_host_only_and_ends(tmp_path: Path) -> None:
+    """Followed on the same host; told, not followed, to another; an error to what is not http,
+    to nowhere, and past five hops."""
     with serving({}) as site:
-        site.pages["/away"] = Page(status=302, headers={"Location": f"{site.other}/there"})
-        site.pages["/there"] = Page("secret", "text/plain")
-        (out,) = await run(tmp_path, site.url, {"url": "/away"})
-    assert text(out) == (
+        site.pages.update(
+            {
+                "/old": Page(status=302, headers={"Location": "/mid"}),
+                "/mid": Page(status=301, headers={"Location": "/new?x=1"}),
+                "/new": Page("arrived", "text/plain"),
+                "/away": Page(status=302, headers={"Location": f"{site.other}/there"}),
+                "/there": Page("secret", "text/plain"),
+                "/ftp": Page(status=302, headers={"Location": "ftp://127.0.0.1/x"}),
+                "/script": Page(status=302, headers={"Location": "javascript:alert(1)"}),
+                "/nowhere": Page(status=302),
+                "/loop": Page(status=302, headers={"Location": "/loop"}),
+            }
+        )
+        same, away, ftp, script, nowhere, loop = await run(
+            tmp_path,
+            site.url,
+            *({"url": u} for u in ("/old", "/away", "/ftp", "/script", "/nowhere", "/loop")),
+        )
+    assert text(same).split("\n")[0].startswith(f"[{site.url}/new?x=1: HTTP 200 text/plain")
+    assert text(same).endswith("arrived")
+    assert text(away) == (
         f"{site.url}/away redirects to {site.other}/there, another host: call fetch again with "
         "that URL to read it"
     )
-    assert [p for p, _ in site.seen] == ["/away"], "the other host was never asked"
-
-
-@scenario
-async def test_a_redirect_to_something_that_is_not_http_is_an_error(tmp_path: Path) -> None:
-    with serving({"/ftp": Page(status=302, headers={"Location": "ftp://127.0.0.1/x"})}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/ftp"})
-    assert error(out) == f"{site.url}/ftp redirects to 'ftp://127.0.0.1/x', not an http URL"
-
-
-@scenario
-async def test_a_redirect_that_names_nowhere_readable_is_an_error(tmp_path: Path) -> None:
-    pages = {
-        "/script": Page(status=302, headers={"Location": "javascript:alert(1)"}),
-        "/nowhere": Page(status=302),
-    }
-    with serving(pages) as site:
-        script, nowhere = await run(tmp_path, site.url, {"url": "/script"}, {"url": "/nowhere"})
+    assert "/there" not in [p for p, _ in site.seen], "the other host was never asked"
+    assert error(ftp) == f"{site.url}/ftp redirects to 'ftp://127.0.0.1/x', not an http URL"
     assert error(script) == f"{site.url}/script redirects to 'javascript:alert(1)', not an http URL"
     assert error(nowhere) == f"{site.url}/nowhere: HTTP 302 with no Location to redirect to"
+    assert error(loop) == f"{site.url}/loop redirects more than 5 times"
 
 
+@pytest.mark.release  # waits out the 10 s connect timeout, a constant
 @scenario
 @pytest.mark.skipif(
     sys.platform != "linux",
@@ -372,22 +345,24 @@ async def test_a_host_that_never_answers_the_connection_is_named(tmp_path: Path)
 
 
 @scenario
-async def test_a_server_that_takes_the_connection_and_never_answers_is_given_up_on(
+async def test_a_server_that_never_answers_or_answers_late_is_given_up_on_at_the_timeout(
     tmp_path: Path,
 ) -> None:
-    """A connection made and a request sent, then nothing: the whole call's `timeout`."""
+    """A connection made and a request sent, then nothing; or a body that comes too late: the
+    whole call's `timeout`."""
     held: list[socket.socket] = []
-    with socket.socket() as mute:
+    with socket.socket() as mute, serving({"/slow": Page("late", "text/plain", pause=3)}) as site:
         mute.bind(("127.0.0.1", 0))
         mute.listen(8)
         port = mute.getsockname()[1]
         taker = threading.Thread(target=lambda: held.append(mute.accept()[0]), daemon=True)
         taker.start()
         try:
-            (out,) = await run(
+            never, slow = await run(
                 tmp_path,
-                f"http://127.0.0.1:{port}",
-                {"url": "/"},
+                "",
+                {"url": f"http://127.0.0.1:{port}/"},
+                {"url": f"{site.url}/slow"},
                 constants={"allow_private": True, "timeout": 1},
             )
         finally:
@@ -395,47 +370,8 @@ async def test_a_server_that_takes_the_connection_and_never_answers_is_given_up_
             for connection in held:
                 connection.close()
     assert held, "the connection was taken"
-    assert error(out) == f"fetching http://127.0.0.1:{port}/ took over 1 s"
-
-
-@scenario
-async def test_odd_html_is_read_not_choked_on(tmp_path: Path) -> None:
-    pages = {
-        "/deep": Page("<div>" * 20_000 + "deep words" + "</div>" * 20_000),
-        "/torn": Page("<p>one<b>bold<i>both</p><ul><li>a<li>b</ul><table><td>x<td>y</table>text"),
-        "/bare": Page("just text, no tags at all"),
-    }
-    with serving(pages) as site:
-        deep, torn, bare = await run(
-            tmp_path, site.url, {"url": "/deep"}, {"url": "/torn"}, {"url": "/bare"}
-        )
-    assert text(deep).endswith("deep words")
-    assert text(torn).split("\n\n", 1)[1] == ("one**bold*both***\n\n- a\n- b\n\n| x | y |\n\ntext")
-    assert text(bare).endswith("just text, no tags at all")
-
-
-@scenario
-async def test_a_redirect_loop_stops(tmp_path: Path) -> None:
-    with serving({"/loop": Page(status=302, headers={"Location": "/loop"})}) as site:
-        (out,) = await run(tmp_path, site.url, {"url": "/loop"})
-    assert error(out) == f"{site.url}/loop redirects more than 5 times"
-
-
-@scenario
-async def test_a_slow_server_is_given_up_on_at_the_timeout(tmp_path: Path) -> None:
-    with serving({"/slow": Page("late", "text/plain", pause=3)}) as site:
-        (out,) = await run(
-            tmp_path, site.url, {"url": "/slow"}, constants={"allow_private": True, "timeout": 1}
-        )
-    assert error(out) == f"fetching {site.url}/slow took over 1 s"
-
-
-@scenario
-async def test_a_connection_that_fails_is_an_error_naming_it(tmp_path: Path) -> None:
-    with serving({}) as site:
-        pass  # the port is closed now
-    (out,) = await run(tmp_path, site.url, {"url": "/x"})
-    assert error(out).startswith(f"fetching {site.url}/x failed: ConnectError")
+    assert error(never) == f"fetching http://127.0.0.1:{port}/ took over 1 s"
+    assert error(slow) == f"fetching {site.url}/slow took over 1 s"
 
 
 @scenario
@@ -452,41 +388,32 @@ async def test_a_private_address_is_refused_unless_the_administrator_allows_it(
     assert len(site.seen) == 1, "the refused call sent nothing"
 
 
-@pytest.mark.parametrize(
-    ("url", "why"),
-    [
-        ("http://localhost:1/", "'localhost' is a local name"),
-        ("http://printer.local/", "'printer.local' is a local name"),
-        ("http://10.0.0.5/", "'10.0.0.5' is a private or loopback address"),
-        ("http://192.168.1.1/", "'192.168.1.1' is a private or loopback address"),
-        ("http://169.254.169.254/latest/meta-data/", "'169.254.169.254' is a private"),
-        ("http://100.64.0.1/", "'100.64.0.1' is a private or loopback address"),
-        ("http://0.0.0.0/", "'0.0.0.0' is a private or loopback address"),
-        ("http://[::1]/", "'::1' is a private or loopback address"),
-        ("http://[::ffff:127.0.0.1]/", "is a private or loopback address"),
-        ("http://[fe80::1]/", "is a private or loopback address"),
-    ],
-)
-@scenario
-async def test_no_address_that_is_not_public_is_fetched(tmp_path: Path, url: str, why: str) -> None:
-    (out,) = await run(tmp_path, "", {"url": url}, constants={})
-    assert why in error(out)
-    assert error(out).startswith(f"fetch refused {url}: ")
+NOT_PUBLIC = [
+    ("http://localhost:1/", "'localhost' is a local name"),
+    ("http://printer.local/", "'printer.local' is a local name"),
+    ("http://10.0.0.5/", "'10.0.0.5' is a private or loopback address"),
+    ("http://192.168.1.1/", "'192.168.1.1' is a private or loopback address"),
+    ("http://169.254.169.254/latest/meta-data/", "'169.254.169.254' is a private"),
+    ("http://100.64.0.1/", "'100.64.0.1' is a private or loopback address"),
+    ("http://0.0.0.0/", "'0.0.0.0' is a private or loopback address"),
+    ("http://[::1]/", "'::1' is a private or loopback address"),
+    ("http://[::ffff:127.0.0.1]/", "is a private or loopback address"),
+    ("http://[fe80::1]/", "is a private or loopback address"),
+]
+NOT_HTTP = ["file:///etc/passwd", "ftp://example.com/x", "not a url", "http://"]
 
 
-@pytest.mark.parametrize(
-    ("url", "said"),
-    [
-        ("file:///etc/passwd", "is not an http or https URL with a host"),
-        ("ftp://example.com/x", "is not an http or https URL with a host"),
-        ("not a url", "is not an http or https URL with a host"),
-        ("http://", "is not an http or https URL with a host"),
-    ],
-)
 @scenario
-async def test_only_http_and_https_urls_are_fetched(tmp_path: Path, url: str, said: str) -> None:
-    (out,) = await run(tmp_path, "", {"url": url}, constants={})
-    assert error(out) == f"{url!r} {said}"
+async def test_no_address_that_is_not_public_and_no_url_that_is_not_http_is_fetched(
+    tmp_path: Path,
+) -> None:
+    urls = [url for url, _ in NOT_PUBLIC] + NOT_HTTP
+    outs = await run(tmp_path, "", *({"url": u} for u in urls), constants={})
+    for (url, why), out in zip(NOT_PUBLIC, outs[: len(NOT_PUBLIC)], strict=True):
+        assert why in error(out), url
+        assert error(out).startswith(f"fetch refused {url}: "), url
+    for url, out in zip(NOT_HTTP, outs[len(NOT_PUBLIC) :], strict=True):
+        assert error(out) == f"{url!r} is not an http or https URL with a host"
 
 
 def test_the_administrators_constants_are_checked_where_the_extension_is_built(

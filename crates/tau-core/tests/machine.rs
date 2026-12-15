@@ -95,7 +95,7 @@ fn ending(jobs: &[Job]) -> Ending {
 }
 
 fn machine() -> (Machine, u64) {
-    let (s, c) = Session::create("{}", "sys", 0);
+    let (s, c) = Session::create(None, "sys", 0);
     (Machine::new(s), c)
 }
 
@@ -359,7 +359,7 @@ fn a_feed_that_answers_nothing_is_refused_and_changes_nothing() {
 
 #[test]
 fn loading_wakes_every_cursor_for_pre_step_and_post_step_only() {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let sys = s.at(c).unwrap();
     let d = s.open(sys, Author::Core, 0).unwrap();
     s.auto.insert(c, false);
@@ -572,6 +572,13 @@ fn only_the_hooks_own_calls_skip_the_sync() {
     assert!(!m.session.synced());
     // A cursor with no hook job out is no hook: that call syncs.
     m.set_label("other", other, Some(other)).unwrap();
+    assert!(m.session.synced());
+    // A reference is the same: a frontend's call syncs, the hook's own does not.
+    m.set_reference(other, Some(sys), None).unwrap();
+    assert!(m.session.synced());
+    m.set_reference(c, Some(sys), Some(c)).unwrap();
+    assert!(!m.session.synced());
+    m.set_reference(other, None, Some(other)).unwrap();
     assert!(m.session.synced());
     // Another cursor's hook does not cover this one's call.
     assert!(matches!(m.next_job(other).unwrap(), Job::Rest));
@@ -862,9 +869,10 @@ fn two_cursors() -> (Machine, u64, u64) {
 }
 
 #[test]
-fn closing_a_cursor_at_rest_drops_its_items_and_keeps_its_id_node_and_labels() {
+fn closing_a_cursor_at_rest_drops_its_items_and_keeps_its_id_node_labels_and_reference() {
     let (mut m, c, d) = two_cursors();
     m.set_label("scout", d, None).unwrap();
+    m.set_reference(d, Some(0), None).unwrap();
     m.input(d, Author::Frontend(term()), "hi", vec![]).unwrap();
     run(&mut m, d, |j, _| match j {
         Job::Sample => vec![said("ok")],
@@ -883,6 +891,7 @@ fn closing_a_cursor_at_rest_drops_its_items_and_keeps_its_id_node_and_labels() {
     assert!(!m.session.auto.contains_key(&d));
     assert_eq!(m.session.label("scout"), Ok(d), "the label stays");
     assert_eq!(m.session.labels_of(d).collect::<Vec<_>>(), ["scout"]);
+    assert_eq!(m.session.reference(d), Ok(Some(0)), "the reference stays");
     assert_eq!(
         m.session.open(node, Author::Core, 0),
         Ok(2),
@@ -922,6 +931,8 @@ fn every_call_on_a_closed_cursor_is_refused_as_closed() {
     assert_eq!(m.next_job(d).unwrap_err(), closed);
     assert_eq!(m.answer(d, ok(), 0).unwrap_err(), closed);
     assert_eq!(m.set_label("other", d, None).unwrap_err(), closed);
+    assert_eq!(m.set_reference(d, Some(0), None).unwrap_err(), closed);
+    assert_eq!(m.set_reference(d, None, None).unwrap_err(), closed);
     assert_eq!(m.session, before, "nothing was recorded");
     assert!(
         Error::Closed(d).to_string().contains("closed"),

@@ -3,7 +3,10 @@ then remote over a real Unix socket, then remote over the HTTP edge (passing in 
 wire's exit test), then local on a loop with `asyncio.eager_task_factory`, which Textual
 installs: a task starts running inside `create_task`. A test of something a wire cannot carry
 (an object dropped without `close`, an exception's `__cause__`) is marked `local_only("why")`,
-and `tests/serve` has the wire's own test."""
+and `tests/serve` has the wire's own test.
+
+Every build runs the first two (local, and remote over the socket); the HTTP edge and the eager
+loop are marked `release` and run before a tag (`scripts/check.sh --release`)."""
 
 import sys
 from collections.abc import Iterator
@@ -12,7 +15,15 @@ import pytest
 from harness import Harness
 
 
-@pytest.fixture(autouse=True, params=["local", "remote", "http", "eager"])
+@pytest.fixture(
+    autouse=True,
+    params=[
+        "local",
+        "remote",
+        pytest.param("http", marks=pytest.mark.release),
+        pytest.param("eager", marks=pytest.mark.release),
+    ],
+)
 def harness_mode(request: pytest.FixtureRequest) -> Iterator[None]:
     skip = request.node.get_closest_marker("local_only")
     wired = request.param in ("remote", "http")

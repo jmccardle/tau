@@ -5,9 +5,9 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Protocol
+from typing import Any
 
-from tau._config import ModelConfig, model_config
+from tau._config import ModelConfig
 from tau._core import (
     Author,
     Body,
@@ -27,6 +27,9 @@ from tau._core import (
 from tau._counts import Counting, RequestCount, Span
 from tau._events import Notice, NoticeLevel, notice_level
 from tau._markers import UndoMarker
+from tau._options import OptionsReader
+from tau._reopen import reopened
+from tau._value_nodes import canonical_config, stand_on_settings
 from tau._values import DefinitionError, Kind, Model, kind_of
 
 Poke = Callable[[], None]
@@ -71,70 +74,6 @@ Tools = Callable[[], tuple[str, ...]]
 Asker = Callable[[str, str, Kind, str | None, Callable[[], int]], Awaitable[object]]
 """The driver's question call for one cursor: `(text, expect, to, new_cursor) -> the checked and
 converted answer, or None`. `new_cursor` opens the cursor a `CursorId` answer of `"new"` means."""
-
-
-class OptionsReader(Protocol):
-    """What a handle reads and checks options by: the driver's `ExtensionOptions`."""
-
-    def at(self, extension: str, node: int) -> Any:
-        """The extension's options instance at `node`."""
-        ...
-
-    def check_config(
-        self, at: int, model: str | None, extensions: Mapping[str, Mapping[str, object]]
-    ) -> None:
-        """Raise `ConfigError` unless a `Config` node under `at` setting `model` and `extensions`
-        is valid: a model in the catalog, options that fit their extension's type once folded."""
-        ...
-
-    def model(self, node: int) -> str:
-        """The qualified name of the model the branch at `node` is on; `ConfigError` if none."""
-        ...
-
-    def models(self) -> tuple[str, ...]:
-        """The qualified names of the models the catalog defines."""
-        ...
-
-    def resolved(self, name: str) -> ModelConfig:
-        """The model named exactly `name` (qualified), as the next sample resolves it;
-        `ConfigError` if the catalog has none."""
-        ...
-
-    def model_options(self, extension: str, model: str) -> Any:
-        """The extension's section of the model `model`, as its `model_options` type;
-        `ConfigError` if it declares none or the section does not fit."""
-        ...
-
-    def save(self, extension: str, changes: Mapping[str, object]) -> None:
-        """Set the extension's options in the user's config file; `ConfigError` if they do not
-        fit, or there is no file to write."""
-        ...
-
-    def saved(self, extension: str) -> Mapping[str, object]:
-        """The options the user's config file itself sets for the extension, as JSON values;
-        `ConfigError` if there is no file to read."""
-        ...
-
-
-def reopened(
-    session: Session,
-    cursor: int,
-    open: Callable[[int], int],
-    set_label: Callable[[str, int], None],
-) -> int:
-    """`reopen`, for whoever opens and labels as themselves: open a cursor at the closed
-    `cursor`'s last node, and move each of its labels onto it. `ValueError` if `cursor` is open,
-    `NoSuchCursor` if it was never opened."""
-    closed = dict(session.closed())
-    if cursor in session.cursors():
-        raise ValueError(f"cursor {cursor} is open")
-    if cursor not in closed:
-        raise NoSuchCursor(f"no cursor {cursor}")
-    new = open(closed[cursor])
-    for label, on in session.labels():
-        if on == cursor:
-            set_label(label, new)
-    return new
 
 
 async def _ask(  # noqa: PLR0913, PLR0917 - a question's whole description
@@ -213,6 +152,11 @@ class TreeHandle:
         """The `Author` this handle's writes carry: `Author.Extension` with the extension's name."""
         return Author.Extension(self.extension)
 
+    def tools(self) -> tuple[str, ...]:
+        """The names of the driver's tools, the extensions' included, in the order a sample is
+        offered them: the names a `pre_sample` hook may put in `Subject.tools`."""
+        return self._wiring.tools()
+
     def retire(self) -> None:
         """Called by the driver when the hook coroutine returns, or for the handle an extension's
         `start` was given, when its `stop` has returned: the handle is dead. Its reads still work;
@@ -250,7 +194,8 @@ class TreeHandle:
         """The qualified name of the model the branch at node `at` is on: the last one a `Config`
         on the walk to `at` names, which a sample from there uses. `at` defaults to the cursor's
         node (a `Cursor`) or the batch's (a `NodeHandle`); a tree handle must give it
-        (`ValueError`). `ConfigError` if no `Config` names a model, or one on the walk is
+        (`ValueError`). `Unconfigured` (a `ConfigError`) if no `Config` below the nearest unset
+        one names a model (D39); `ConfigError` if none names one at all, or one on the walk is
         malformed. A reply's own node is where the model it was sampled with is read."""
         node = self._here() if at is None else at
         if node is None:
@@ -484,11 +429,31 @@ class TreeHandle:
         await self._close(cursor)
 
     def reopen(self, cursor: int) -> int:
-        """Open a new cursor at the closed `cursor`'s last node and move each of its labels
-        onto it, as this extension. Returns the new id. `ValueError` if `cursor` is open,
-        `NoSuchCursor` if it was never opened."""
+        """Open a new cursor at the closed `cursor`'s last node, move each of its labels onto
+        it and give it the closed cursor's reference, as this extension. Returns the new id.
+        `ValueError` if `cursor` is open, `NoSuchCursor` if it was never opened."""
         self._check()
-        return reopened(self._session, cursor, self.open, self.set_label)
+        return reopened(
+            self._session,
+            cursor,
+            self.open,
+            self.set_label,
+            self.set_reference,
+            self._wiring.reopened,
+        )
+
+    def set_reference(self, cursor: int, node: int | None) -> None:
+        """Set the reference of `cursor` to `node`, or clear it with `None` (D39): the node
+        whose walk says what the cursor is, wherever it stands. `CursorClosed` for a closed
+        cursor, `NoSuchNode` for a node that is not in the tree."""
+        self._check()
+        self._writes.set_reference(cursor, node)
+        self._changed()
+
+    def reference_walk(self, cursor: int) -> list[Node]:
+        """The walk of the reference of `cursor`, root first; empty if it has none."""
+        reference = self._session.reference(cursor)
+        return [] if reference is None else self._session.tree.walk(reference)
 
     def _refuse_own(self, cursor: int, call: str, why: str) -> None:
         if cursor == self._own:
@@ -591,7 +556,6 @@ class Cursor(TreeHandle):
         self._writes = HandleWrites(wiring.session, id)  # the writes ride this hook's phase
         self._asker = asker
         self._show = wiring.show
-        self._tools = wiring.tools
         self._options = wiring.options
         self._here = lambda: self.cursor(self.id).at
         self.id = id
@@ -619,11 +583,6 @@ class Cursor(TreeHandle):
         `set_model` accepts."""
         return self._options.models()
 
-    def tools(self) -> tuple[str, ...]:
-        """The names of the driver's tools, the extensions' included, in the order a sample is
-        offered them: the names a `pre_sample` hook may put in `Subject.tools`."""
-        return self._tools()
-
     def show(self, text: str | None) -> None:
         """Show `text` on this cursor to every client, as this extension's one line
         (`CursorView.shown`); a later call replaces it, and `None` shows nothing. It is not in the
@@ -636,21 +595,24 @@ class Cursor(TreeHandle):
         self._changed()
 
     def set_model(self, model: Model) -> int:
-        """Write a `Config` node under `at` that sets the branch's `model` (a qualified name)
-        and move onto it, as `write` does. `ConfigError` if it is not configured; nothing is
-        written then. Returns the new node's id."""
+        """Put the branch on `model` (a qualified name) at `at`, a `Config` being a value (D39):
+        nothing is written where the settings in force there say `model` already; else the
+        cursor moves onto an equal `Config` child of its node, else one is written (canonical
+        text) and the cursor moves onto it, as `write` does. `ConfigError` if it is not
+        configured; nothing is written then. Returns the id of the node the cursor is on."""
         self._options.check_config(self.cursor(self.id).at, model, {})
-        return self.write(Body.Config(model_config(model)))
+        return stand_on_settings(self, canonical_config(model, {}))
 
     def set_options(self, **changes: object) -> int:
-        """Write a `Config` node under `at` that sets these options of this extension (JSON
-        values) and move onto it, as `write` does: each replaces the walk's earlier value.
-        `ConfigError` if the extension has no options, or those that result, folded with the
-        walk's, do not fit its options type (a `__post_init__` that raises refuses); nothing is
-        written then. Returns the new node's id."""
+        """Set these options of this extension (JSON values) at `at`, as `set_model` sets a
+        model: nothing is written where the settings in force say them already, else the cursor
+        moves onto an equal `Config` child, else onto a new one; each replaces the walk's
+        earlier value. `ConfigError` if the extension has no options, or those that result,
+        folded with the walk's, do not fit its options type (a `__post_init__` that raises
+        refuses); nothing is written then. Returns the id of the node the cursor is on."""
         extensions = {self.extension: changes}
         self._options.check_config(self.cursor(self.id).at, None, extensions)
-        return self.write(Body.Config(model_config(extensions=extensions)))
+        return stand_on_settings(self, canonical_config(None, extensions))
 
     def save_options(self, **changes: object) -> None:
         """Write these options of this extension (JSON values) into the user's config file,
@@ -760,8 +722,8 @@ class Handles:
     cursor), the `Notice` call, the clock, `poke` and `changed`, the options, `show`, the tools'
     names, the counts, and what the tree handle adds for an extension's own work (D32 section 4):
     `spawn`, `reassemble` (by extension), the image rule of `send`, and `starting`, whether the
-    running code is an extension's `start`; and `reverser`, an extension's `reverse` by name (D33).
-    One place that builds them."""
+    running code is an extension's `start`; `reverser`, an extension's `reverse` by name (D33);
+    and `reopened`, told of a reopen (`on_reopen` is due). One place that builds them."""
 
     session: Session
     ask: Callable[..., Awaitable[object]]
@@ -782,6 +744,7 @@ class Handles:
     starting: Callable[[], bool]
     reverser: Reverser
     aborted: CursorWait
+    reopened: Callable[[int, int], None]
 
     def cursor(self, id: int, extension: str) -> Cursor:
         """The handle of cursor `id` for `extension`."""

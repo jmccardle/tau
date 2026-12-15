@@ -7,12 +7,15 @@ latest keeps its results. The result is a new line beside the old, and the curso
 import json
 from pathlib import Path
 
+import pytest
 from fakes import FakeProvider, FakeTool, Reply
 from harness import Harness, scenario
 
 from tau import (
     Author,
     Body,
+    CommandFailed,
+    Config,
     Node,
     Outcome,
     Part,
@@ -103,12 +106,12 @@ def shown(node: Node) -> str:
 
 
 def line(h: Harness) -> list[Node]:
-    """The pruned line after the root Config and the System prefix, without the undo marker it
-    ends in (when it was pruned)."""
+    """The pruned line after the prefix (the unset root Config, the Config and the System text),
+    without the undo marker it ends in (when it was pruned)."""
     walk = h.session.tree.walk(h.session.cursor(h.cursor).at)
     if UndoMarker.of(walk[-1].body) is not None:
         walk = walk[:-1]
-    return walk[2:]
+    return walk[3:]
 
 
 @scenario
@@ -187,7 +190,7 @@ async def test_the_new_line_records_what_it_copied_and_what_it_computed(tmp_path
     assert results.copied_from is None
     assert results.derived_from is not None
     assert results.by == Author.Extension("prune")
-    assert new[0].parent == 1, "the new line hangs from the end of the prefix"
+    assert new[0].parent == 2, "the new line hangs from the end of the prefix"
     await h.close()
 
 
@@ -262,7 +265,7 @@ async def test_prune_keeps_the_config_nodes_it_passes(tmp_path: Path) -> None:
             await h.configure("prune", {"auto": False})
             await h.settle()
     old = h.session.tree.walk(h.session.cursor(h.cursor).at)
-    configs = [n.id for n in old[2:] if isinstance(n.body, Body.Config)]
+    configs = [n.id for n in old[3:] if isinstance(n.body, Body.Config)]
     assert configs, "the test needs a Config node in an old turn"
     await prune(h)
     copied = [n.copied_from for n in line(h) if isinstance(n.body, Body.Config)]
@@ -314,4 +317,27 @@ async def test_long_strings_inside_lists_and_objects_are_pruned_too(tmp_path: Pa
         'assistant call:e:{"path": "p.txt", "edits": [{"old": "[pruned: 300 chars]", '
         '"new": "short"}], "n": 3}'
     ]
+    await h.close()
+
+
+@scenario
+async def test_prune_on_a_branch_that_cleared_the_model_refuses_naming_the_clear(
+    tmp_path: Path,
+) -> None:
+    """D39 section 3: `{"model": null}` clears the model from that node down. Prune needs the
+    model (its image rule), so it refuses and writes nothing; a clear it passes is copied like
+    every `Config` (`test_prune_keeps_the_config_nodes_it_passes`): no line it writes loses one."""
+    h = await talked(tmp_path)
+    at = h.session.cursor(h.cursor).at
+    by = h.session.tree.node(at).by
+    cleared = h.session.append(at, Body.Config(Config('{"model":null}')), by, 0)
+    await h.go_to(cleared)
+    await h.settle()
+    nodes = len(h.session.tree)
+    with pytest.raises(
+        CommandFailed, match=rf"no model is configured: the Config at node {cleared} clears"
+    ):
+        await prune(h)
+    assert len(h.session.tree) == nodes
+    assert h.session.cursor(h.cursor).at == cleared
     await h.close()

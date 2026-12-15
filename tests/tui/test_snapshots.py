@@ -166,18 +166,18 @@ async def test_the_tree_with_a_branch_and_a_closed_cursor(tmp_path: Path) -> Non
         await type_line(pilot, "one")
         await press(pilot, "enter")
         await shows(pilot, app, "first answer")
-        scout = await h.client.open(1)
+        scout = await h.client.open(2)  # the system node: the unset root 0, the Config 1
         await h.client.set_label(scout, "scout")
         await h.client.send(scout, "a side question")
-        await until(pilot, lambda: len(h.nodes()) == 6)
-        gone = await h.client.open(1)
+        await until(pilot, lambda: len(h.nodes()) == 7)
+        gone = await h.client.open(2)  # the system node: the unset root 0, the Config 1
         await h.client.set_label(gone, "compaction:1")
         await h.client.close_cursor(gone)
         await press(pilot, "ctrl+g")
         await until(pilot, lambda: bool(app.screen.query("#tree-browser-tree")))
         await until(
             pilot,
-            lambda: "compaction:1" in str(app.screen.query_one(Tree).root.children[1].label),
+            lambda: "compaction:1" in str(app.screen.query_one(Tree).root.children[2].label),
         )
         await picture(pilot, app, "the_tree_with_a_branch_and_a_closed_cursor")
     await h.close()

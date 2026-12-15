@@ -10,11 +10,11 @@ import sys
 import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import cast
 
 from tau import trace
-from tau._config import ConfigError, ModelConfig
+from tau._config import ConfigError, ModelConfig, Unconfigured, configured
 from tau._config_layers import ModelCatalog
 from tau._core import (
     Answer,
@@ -46,6 +46,8 @@ from tau._protocols import (
     Tool,
     ToolHook,
 )
+from tau._reach import with_offered
+from tau._tool_caller import ToolCaller
 from tau._tools import FunctionTool, ToolError
 from tau._values import Context
 
@@ -151,6 +153,11 @@ def _check_tool_hook(point: str, ext: Extension, stop: object, draft: CallDraft)
         )
 
 
+NO_MODEL_HINT = "; /model sets one (`--model NAME` or the `default_model` setting starts with one)"
+"""What follows the `Unconfigured` message in a failed sample: a TUI user types `/model`, and a
+`tau -p` or `tau serve` user, who cannot, starts with a model."""
+
+
 async def _finish[T](task: asyncio.Future[T]) -> None:
     """Wait for `task`, cancelling it first if we are cancelled."""
     try:
@@ -240,6 +247,7 @@ class SampleRun:
         session: Session,
         cursor: int,
         tools: Sequence[Tool],
+        chosen: bool,
         on_delta: Callable[[Delta], None],
         model_at: Callable[[int], str],
     ) -> None:
@@ -257,6 +265,7 @@ class SampleRun:
         self._providers = providers
         self._catalog = catalog
         self._tools = tools
+        self._chosen = chosen  # a hook chose the offer: the reply records it (`tau._reach`)
         self._on_delta = on_delta
         self._open: _Run | None = None
         self._indices: dict[str, int] = {}  # the provider's own index of each call it named
@@ -273,8 +282,12 @@ class SampleRun:
     def _ready(self) -> tuple[ModelConfig, Provider]:
         """The model and provider of this sample, checked: the model resolves, its provider is
         here and finds no problem with it, and the walk's images can go to it (D30 section 6:
-        failing early, before any request). `SampleError` otherwise."""
-        name = self._model_at(self._at)
+        failing early, before any request). `SampleError` otherwise, and where no model is
+        configured (`Unconfigured`, D39) one that says what sets one (`NO_MODEL_HINT`)."""
+        try:
+            name = self._model_at(self._at)
+        except Unconfigured as e:
+            raise SampleError(f"{e}{NO_MODEL_HINT}") from e
         try:
             model = self._catalog.resolve(name)
         except ConfigError as e:
@@ -403,9 +416,10 @@ class SampleRun:
         error = self._task.exception()
         if error is None:  # a sample that finished before the abort reached it stays whole
             finish = self._task.result()
-            return Answer.Sampled(
-                self._parts, SampleEnd.Finished(finish.stop, finish.reason, finish.meta)
-            )
+            meta = finish.meta
+            if self._chosen:
+                meta = with_offered(meta, [t.name for t in self._tools])
+            return Answer.Sampled(self._parts, SampleEnd.Finished(finish.stop, finish.reason, meta))
         if self._cancelled:  # a sample that failed after the abort is an abort
             return Answer.Sampled(self._unfinished(), SampleEnd.Cancelled())
         if isinstance(error, SampleError):
@@ -426,20 +440,35 @@ class _HookError(Exception):
         self.author = author
 
 
+@dataclass(frozen=True)
+class _CallWithin:
+    """A call a running tool makes through its `ToolCaller`: what a `RunCall` says of a call
+    the model made."""
+
+    id: str
+    tool: str
+    args_raw: str
+
+
 class CallRun:
     """One call of a batch: `pre_tool` hooks, the tool, `pre_result` hooks.
 
-    `offered` is the names of the tools the sample that made the call was offered, or `None` when
-    that is not known (all): a registered tool outside it is not run (`tool not offered: X`).
+    `offered` is the call's reach: the names of the tools the sample that made the call was
+    offered (as its reply records them, `tau._reach`), or `None` when that is not known (all): a
+    registered tool outside it is not run (`tool not offered: X`), and hooks see it as
+    `CallDraft.reach`.
     `abort` cancels the tool; a hook that is running finishes (Q34). A tool that opted in
     (`tool_keywords` names it) is given a `Progress` that turns each call into
     `on_progress(ToolProgress(node, call id, text))` on the loop while the tool runs, and does
-    nothing before or after.
+    nothing before or after. A function tool that takes a `ToolCaller` is given one: each call
+    it makes is a `CallRun` of its own, offered what that `ToolCaller` reaches (this call's
+    offer, or less: `ToolCaller.within`), aborted with this call, showing its progress as this
+    call's.
     """
 
     def __init__(  # noqa: PLR0913 - what one call needs to run
         self,
-        call: RunCall,
+        call: RunCall | _CallWithin,
         node: Callable[[str], NodeHandle],
         tools: Mapping[str, Tool],
         order: HookOrder,
@@ -468,10 +497,14 @@ class CallRun:
         self._task: asyncio.Future[Outcome] | None = None
         self._aborted = False
         self._showing = False
+        self._within: set[CallRun] = set()
+        self._made = 0
 
     def abort(self) -> None:
         self._aborted = True
         self._showing = False
+        for run in tuple(self._within):
+            run.abort()
         if self._task is not None:
             self._task.cancel()
 
@@ -489,7 +522,8 @@ class CallRun:
             and self._tool not in self._offered
         ):
             return Outcome.Err(f"tool not offered: {self._tool}"), Author.Tools()
-        draft = CallDraft(self.id, self._tool, self._args_raw)
+        reach = None if self._offered is None else tuple(self._offered)
+        draft = CallDraft(self.id, self._tool, self._args_raw, reach=reach)
         by: Author = Author.Tools()
         try:
             answered = await self._hooks("pre_tool", draft)
@@ -592,13 +626,52 @@ class CallRun:
         and (if it takes one) a handle bound to the extension that lists it, retired when the
         call is over."""
         handle = self._node(self._owners[tool.name]) if tool.takes_handle else None
+        caller = self._caller() if tool.takes_caller else None
         try:
             return await tool.call(
-                args_raw, progress=self._progress(), context=self._context, handle=handle
+                args_raw,
+                progress=self._progress(),
+                context=self._context,
+                handle=handle,
+                caller=caller,
             )
         finally:
             if handle is not None:
                 handle.retire()
+            if caller is not None:
+                caller.retire()
+
+    def _caller(self) -> ToolCaller:
+        """The running tool's `ToolCaller` (D35 section 1)."""
+        names = tuple(n for n in self._tools if self._offered is None or n in self._offered)
+
+        def shown(progress: ToolProgress) -> None:
+            self._on_progress(ToolProgress(progress.node, self.id, progress.text))
+
+        async def call(tool: str, args_raw: str, reach: tuple[str, ...] | None) -> Outcome:
+            if self._aborted:
+                return Outcome.Interrupted()
+            self._made += 1
+            run = CallRun(
+                _CallWithin(f"{self.id}/{self._made}", tool, args_raw),
+                self._node,
+                self._tools,
+                self._order,
+                context=self._context,
+                owners=self._owners,
+                batch=self._batch,
+                tool_keywords=self._tool_keywords,
+                on_progress=shown,
+                offered=reach,
+                image_problem=self._image_problem,
+            )
+            self._within.add(run)
+            try:
+                return (await run._outcome())[0]
+            finally:
+                self._within.discard(run)
+
+        return ToolCaller(tuple(self._tools[n] for n in names), call, self._offered)
 
     async def _run(self, args_raw: str) -> Outcome:
         tool = self._tools.get(self._tool)
@@ -642,12 +715,15 @@ def image_gate(
     in force there, from `catalog`'s models, or `None`. A call's images (`call_gate`) and a
     user's (D31, at `input`/`send` and after the `pre_input` hooks) are held to it. Nothing is
     resolved for no images. An image without its bytes (taken from a node loaded from disk) is
-    checked with the bytes the session keeps for it."""
+    checked with the bytes the session keeps for it. Where no model is configured (D39) there is
+    no rule yet: the sample is held to it once one is."""
 
     def problem(node: int, images: Sequence[Image]) -> str | None:
         if not images:
             return None
-        name = model_at(node)
+        name = configured(lambda: model_at(node))
+        if name is None:
+            return None
         try:
             model = catalog().resolve(name)
         except ConfigError as e:

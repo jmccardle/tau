@@ -28,7 +28,7 @@ fn results(images: Vec<Image>) -> Body {
 
 /// A session with a batch at its cursor, in `dir`: the store and the cursor.
 fn at_a_batch(dir: &Path) -> (Session, Store, u64) {
-    let (mut s, c) = Session::create("{}", "sys", 0);
+    let (mut s, c) = Session::create(None, "sys", 0);
     let store = Store::create(dir, &mut s).unwrap();
     let call = tau_core::tree::Part::Call {
         id: "c1".into(),
