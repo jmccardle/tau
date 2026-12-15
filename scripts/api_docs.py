@@ -313,6 +313,17 @@ def member_item(
             return None
 
 
+def own_annotations(cls: type) -> Mapping[str, object]:
+    """The names the class itself annotates. From 3.14 a class's annotations are made when asked
+    for and are not in its `__dict__`; a name they use may not be importable at run time, so
+    they are asked for unevaluated."""
+    if sys.version_info >= (3, 14):
+        import annotationlib  # noqa: PLC0415
+
+        return annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+    return vars(cls).get("__annotations__", {})
+
+
 def class_members(cls: type | None, node: ast.ClassDef, module: str) -> list[Item]:
     """The class's own members, then those of its underscore bases that it does not override.
     A name that a public base of tau declares is that base's to document."""
@@ -323,7 +334,7 @@ def class_members(cls: type | None, node: ast.ClassDef, module: str) -> list[Ite
         if id(b) in PUBLIC_IDS
         for part in b.__mro__  # a public base documents its underscore bases' members too
         if part is b or (part.__module__.startswith("tau.") and part.__name__.startswith("_"))
-        for n in (*vars(part), *vars(part).get("__annotations__", {}))
+        for n in (*vars(part), *own_annotations(part))
         if n not in ("__init__", "__new__")  # a subclass's constructor is its own signature
     }
     sources = [(cls, node, module)]
