@@ -1,18 +1,12 @@
 # D39: A cursor's reference, and a config that is unset
 
-**Status:** proposed 2026-12-11, pending John. Stage one (the reference; "Order of work") is built
-on the experiment branch `exp/TAU-q-cursor-reference` and is not merged. Stage two's core part is
-built there too, also proposed and pending John: section 2 (an unset `Config`, a new session's
-root, τ starting with no model) and core's part of section 3 (a sample where the nearest `Config`
-is unset fails, naming it). A cursor's own config (section 3's steps 1 to 4), `/cursor_model` and
-`/model`'s steps are built there too, proposed. Also built there, proposed and pending John: the
-unset `Config` that starts a configuration branch, and values written once (section 1), events
-above the unset and values below it (section 1, "A reference walk in two parts"), `/cursor_model
-none` clearing only the model (section 3), and a hook's state (section 4's script bullets; D37 §1
-and §2 say how). A job's unset `Config` hangs under its `job` node, not where its caller
-stood (section 4, "A job's line stays configured"). The hook points are not built.
-It would replace: D36 §2 and §3's proposed rule of 2026-12-10 (a job found on its cursor's walk),
-the `code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
+**Status:** accepted 2026-12-14, built for 0.19.0: the reference and the configuration branch
+(section 1), an unset `Config` and a new session's unset root (section 2), which config a sample
+uses, `/model`'s steps and `/cursor_model` (section 3), and the definitions of section 4, a hook's
+state among them (D37 §1 and §2 say how). Section 5's hook points were not built as written: the
+lifecycle hooks of the D32 §4 amendment were built in their place, and section 5 says what of it
+stands. Replaces D36 §2 and §3's rule of 2026-12-10 (a job found on its cursor's walk), the
+`code_hooks` lookup of D37 §1, and the in-memory tool list of `Agents` (D24 §8).
 
 ## Context
 
@@ -29,8 +23,9 @@ reading where it *stands*:
   cannot use two models, and an agent on another model needs a `Config` node written into its
   line.
 
-A fourth keeps it nowhere: `Agents` holds an agent's offered tools in memory by cursor id, so an
-agent cut off by a restart is offered every tool.
+A fourth kept it nowhere: before this, `Agents` held an agent's offered tools in memory by
+cursor id, so an agent cut off by a restart was offered every tool (section 4 puts them in the
+tree).
 
 John, 2026-12-10 and 2026-12-11, in short: hooks are a property of the cursor, and a bot that is
 moved keeps them; moving a cursor is inert; the label is the job, because it is how the caller
@@ -57,8 +52,7 @@ and never the reference.
   is never removed, so a reference always names a node. Setting it to none is allowed.
 - A reference walk is read differently from the walk of `at` (the line a model reads): it is
   never sent to a model.
-- **A reference walk in two parts** (John, 2026-12-11; proposed, pending his review of this
-  text). The nodes **above** the unset `Config` nearest the reference are ordinary line nodes:
+- **A reference walk in two parts** (John, 2026-12-11). The nodes **above** the unset `Config` nearest the reference are ordinary line nodes:
   events. The nodes **below** it are the cursor's values. That lower part is the cursor's
   **configuration branch**: its hooks, its tools, its settings and whether its script reads are
   read from it and from nothing else, and core's config merge already starts again at every
@@ -100,8 +94,7 @@ and never the reference.
   where there is no such cursor, it is the root of the line the cursor is on. A value is never
   hung under a line node, where it would be read as an event. Later nodes are read first, as a
   later `Config` is. What a cursor was, and when it changed, stays in the tree.
-- **Settings are values, and a value is written once under a node** (John, 2026-12-11; proposed,
-  pending his review of this text). A message is an event: two with the same text are two
+- **Settings are values, and a value is written once under a node** (John, 2026-12-11). A message is an event: two with the same text are two
   nodes, and their times matter. A `Config` node, an unset one, and a `Custom` node that an
   extension says is a value (an agent's tools, a script's hooks, a hook's state) are values:
   writing one under a node that already has an equal child writes nothing and gives that child.
@@ -138,7 +131,7 @@ is unchanged: it finds a node, and that node may say "none".
 
 ### 3. Which config a sample uses
 
-Proposed 2026-12-11 (John), pending his review of this text. Core's rule does not change: a
+John, 2026-12-11. Core's rule does not change: a
 sample uses the nearest `Config` on the walk of `at`, and fails, naming the node, if that is
 unset. The settings in force at a node are its walk's `Config` nodes merged from the root down,
 a node holding only what it sets, and starting again at an unset one (the fold an extension's
@@ -170,7 +163,7 @@ each time the cursor generates, no more. The reply is written under that node.
   equal to the same settings.
 - **No point of the tree gets two equal `Config` children.** A cursor that generates again from
   one node, or two cursors with one override, share the node; their replies are siblings under
-  it. The rule holds wherever a `Config` is written (2026-12-12; proposed, pending John), not only
+  it. The rule holds wherever a `Config` is written (2026-12-12), not only
   for `/model`, `/cursor_model` and this step:
   - The handle: `Cursor.set_model` and `Cursor.set_options` follow `/model`'s rule (below), and
     `/model` is `set_model`. Each returns the node the cursor is on, which is the node it was on
@@ -208,8 +201,7 @@ each time the cursor generates, no more. The reply is written under that node.
 - **`/cursor_model X`** writes nothing when the cursor's merged settings already say model X;
   otherwise it appends, as a value node, a `Config` setting only the model under the cursor's
   reference and moves the reference to it: this cursor alone, wherever it goes.
-- **`/cursor_model none`** clears the cursor's own model, and only that (proposed 2026-12-11,
-  pending John; it replaces the wording under which it appended an unset `Config`, which dropped
+- **`/cursor_model none`** clears the cursor's own model, and only that (2026-12-11; it replaces the wording under which it appended an unset `Config`, which dropped
   every other setting and, with the configuration branch, the cursor's hooks and tools): it
   appends, as a value node, the canonical `{"model":null}` under the cursor's reference and moves
   the reference to it. **A `Config` whose `model` is `null` clears the model** from that node
@@ -226,7 +218,7 @@ each time the cursor generates, no more. The reply is written under that node.
   (`tau.commandline.value`): a model named `none` is therefore not one `/cursor_model` can be
   typed, and a bare `/cursor_model` removes the override too.
 
-- **An override records what it replaced** (John, 2026-12-12; proposed, pending John). An
+- **An override records what it replaced** (John, 2026-12-12). An
   extension that overrides a setting writes it at the level where that setting is decided (the
   line, or the cursor's configuration branch when its settings name it), and records what it
   replaced in a node of its own written beside it. Undoing reads that node, walking for its own
@@ -250,7 +242,7 @@ each time the cursor generates, no more. The reply is written under that node.
   means nothing to `Jobs`: a watcher that is moved goes on working.
 - **A job's line stays configured.** `Jobs` puts no unset node on it, so the user's cursor there
   is answered by the session's model. That follows from where the `job` node hangs (D36 §3,
-  proposed 2026-12-11): under the parent of the reply that made the call, beside it, so the
+  2026-12-11): under the parent of the reply that made the call, beside it, so the
   job's line is the conversation up to the prompting message, and the model and options in force
   there are the job's, by the ordinary walk, whether or not the session started with a model. The
   job's configuration branch starts at its unset `Config`, hung under the `job` node, off the
@@ -261,8 +253,7 @@ each time the cursor generates, no more. The reply is written under that node.
 - **A script's variables stay on the line** (D35 §4, unchanged), and a hook does not use
   them. Stage one carried only the source of the hook's `def` and ran it where the function was
   not found; a moved hook that used anything else from its script failed, and one that found
-  another function of its name ran that. Proposed 2026-12-11, John concurring, pending his
-  review of this text:
+  another function of its name ran that. Since 2026-12-11, John concurring:
   - **A hook runs from the state its script left.** Each `code` call already saves its whole
     state as one node (D35 §4), and no node is removed. The `code_hooks` node names that node
     for the hooks the call installed; nothing is copied. The record is written when the
@@ -282,28 +273,34 @@ each time the cursor generates, no more. The reply is written under that node.
   - **A hook and its script part at the install.** What later scripts do on the line where the
     hook was installed does not reach the hook, and what the hook does is not seen there.
     Calling `pre_sample(f)` again gives the hook the state of that call.
-- **An agent's tools** are a node on its reference walk, read at each sample.
+- **An agent's tools** are a node on its reference walk, read at each sample: an `agent` node
+  (`{"tools": [...]}`), written as a value under an unset `Config` under the calling batch's node
+  (the agent's place of creation), which the agent cursor's reference names. So an agent a
+  restart cut off, stepped again, is still offered only its tools; another cursor on the agent's
+  line is not an agent; and an agent that is moved is still one.
 - An extension reads the reference walk at each step, as it reads the walk today. Nothing is
   registered in memory, so nothing is restored after a restart.
 
 ### 5. Hook points
 
-**For a script** (D37 left these open): `pre_input`, `pre_tool`, `post_step`, beside
-`pre_sample`. The list of each is on the reference walk.
+**Superseded by the lifecycle hooks** (the 2026-12-13 amendment to D32 §4, accepted 2026-12-14,
+built for 0.19.0), which describe what was built. This section proposed (2026-12-11) hook points
+for a script, for a cursor and for the session; none was built under its name here. What stands:
 
-**For a cursor**, outside any step, which is new for core:
-
-| point | when | notes |
-|---|---|---|
-| `post_open` | a cursor was opened or reopened | |
-| `post_move` | a cursor was moved by a client or another extension | a hook's own move of its cursor does not run it again |
-| `pre_close` | a cursor is about to be closed | the hook can still write under it |
-
-**For the session**: an extension's `start` is told how the session came up (new, resumed, or
-resumed after an exit that was not clean), and `stop` is the clean exit. Every `start` returns
-before any cursor steps (the driver already does this), so an extension can read each cursor's
-reference walk, set up its own state, and write to the tree, the disk or the network first. A
-crash runs no hook: the next `start` is how an extension learns of it.
+- **For a cursor**, outside any step: `on_open` (a cursor was opened, a reopen too), `on_reopen`
+  (after `on_open`, once the closed cursor's labels and reference are on the new one), `on_close`
+  and `on_abort`. They are extension methods, not hook points: core makes no job of them, they
+  run one at a time on a task of the driver's, between steps, and never hold up the call that
+  caused them. Proposed here and not built: `post_move` (a cursor moved by a client or another
+  extension), and `pre_close` (before the close, the hook still able to write under the cursor):
+  `on_close` runs after the cursor is closed.
+- **For the session**: `session_new` (once every `start` has returned, for a new session and a
+  loaded one alike), `session_reload` (after a reload that succeeded) and `session_close` (at
+  shutdown, before the `stop`s). `start` is not told how the session came up, and an exit that
+  was not clean is not told apart from a clean one. Every `start` still returns before any
+  cursor steps, so an extension can read each cursor's reference walk and set up its state first.
+- **For a script** (`pre_input`, `pre_tool`, `post_step` beside `pre_sample`, their lists on the
+  reference walk): not built. They stay open in D37's "Not decided".
 
 ### 6. Sessions written before this
 
@@ -337,9 +334,10 @@ the cursor's `reference`, and `set_reference` sets or clears it."
    because its first value nodes hang under the `System` node, below the root's config.
 2. Unset, the root, and which config a sample uses; `/cursor_model`. A configuration branch
    starts with an unset `Config`. Then a hook's state (section 4), which needs that.
-3. The hook points.
+3. The hook points. Built in another shape: the lifecycle hooks (section 5).
 
-Each stops for review.
+Each stopped for review. Stages one and two, and the lifecycle hooks, were accepted together on
+2026-12-14 and ship in 0.19.0.
 
 ## Not decided
 
