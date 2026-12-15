@@ -1,8 +1,8 @@
 # CLAUDE.md
 
 τ (tau) is an agent harness: a sans-IO Rust core (`crates/`) under a Python
-driver, hooks, providers, tools, and frontends (`python/tau/`). This is τ 0.16,
-codename **Trusty**, a rewrite of 0.15. The merge commit `rewrite Tau in Rust`
+driver, hooks, providers, tools, and frontends (`python/tau/`). τ 0.16 and later,
+codename **Trusty**, are a rewrite of 0.15. The merge commit `rewrite Tau in Rust`
 joined Trusty's history to this repository's.
 
 The design is `docs/design/` (`model.md`, `glossary.md`, `decisions/`).
@@ -20,8 +20,9 @@ what 0.16 does with each 0.15 capability.
 Sibling projects are clients of τ and sync with it after 0.16.0:
 - `~/Development/tau-code`: TypeScript web and VS Code clients of `tau serve`,
   with a protocol package generated from the schema.
-- `~/Development/tau-search`: web search tools shipped as a τ extension (a 0.15-era package;
-  0.18 builds `fetch` and `search` in, and the package is to be deprecated).
+- `~/Development/tau-search`: web search tools as a separate τ extension package (0.15-era,
+  not ported). 0.18 builds `fetch` and `search` into τ; whether the package is retired is not
+  decided.
 
 ## Rules
 
@@ -106,8 +107,8 @@ thing (port 3393) expects the tests beside it to want it too.
 - `origin`: dev.ffwf.net `john/tau` (private). `goblin`: forge.goblincorps.com
   `john/trusty`, which runs CI. It still has Trusty's name, and its history
   is the same as this repository's, since the merge. Push to both.
-- CI (`.forgejo/workflows/ci.yml`) has one Linux x86_64 runner, label
-  `ubuntu`. `scripts/ci-toolchain.sh` installs everything a job needs; to
+- CI (`.forgejo/workflows/ci.yml`) runs on Linux x86_64 runners, label
+  `cicd`. `scripts/ci-toolchain.sh` installs everything a job needs; to
   reproduce a CI job, run it in a bare `ubuntu:24.04` container.
 - Forgejo, not GitHub: `runs-on` is a single string. Job containers cannot
   reach the forge's public URL, so anything that calls back to it (artifact
