@@ -656,11 +656,12 @@ async def test_a_script_over_its_seconds_with_the_sleep_tool_is_told_of_it(tmp_p
 async def test_a_tool_call_longer_than_the_scripts_seconds_is_not_counted(tmp_path: Path) -> None:
     async def hold() -> str:
         """Answer once longer than the script's seconds have passed."""
-        await asyncio.sleep(0.2)  # the condition under test: the call outlasts the 0.05 s budget
+        await asyncio.sleep(0.6)  # the condition under test: the call outlasts the 0.5 s budget
         return "held"
 
+    # The budget is wall-clock time, so it is one a loaded machine's own lines stay inside.
     provider = FakeProvider([script("a = hold()\nb = hold()\na + b"), say("done")])
-    config: Config = model_config(FAKE_MODEL, {"code": {"seconds": 0.05}})
+    config: Config = model_config(FAKE_MODEL, {"code": {"seconds": 0.5}})
     h = await Harness.create(
         tmp_path, provider=provider, tools=[hold], extensions=[CodeMode()], config=config
     )
