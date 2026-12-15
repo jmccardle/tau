@@ -456,7 +456,7 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
   important, but no rush). Tectum needs the same protocol over stdio, for
   programs that run `tau` as a subprocess (0.15's `--mode rpc`), and its
   `--no-tools` contract.
-- **Later, each extension-shaped or tooling:** image input, constrained
+- **Later, each extension-shaped or tooling:** constrained
   decoding, a models.dev catalog generator (`tau config` subcommand),
   the NATS bus, HTML export, the llama.cpp
   telemetry strip, `serve --tail`, the Docker image, and a TUI screenshot
