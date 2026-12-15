@@ -46,7 +46,7 @@
 | PostResult | answer Hooks | PostStep | 601 | 600 | 1 | `py::tests/behavior/test_agents.py::test_a_finished_agent_is_closed_and_stays_in_the_tree_with_its_label[local]`, `py::tests/behavior/test_agents.py::test_a_permission_question_is_asked_on_the_agents_own_cursor[local]`, `py::tests/behavior/test_agents.py::test_aborting_the_parent_aborts_and_closes_the_agent[local]` |
 | PostResult | answer Hooks(stop) | PostStep | 2 | 1 | 1 | `rust/step::a_post_result_hook_string_halts_the_step_with_the_results_kept` |
 | PostStep | ending Done | PreStep | 686 | 685 | 1 | `py::tests/behavior/test_agents.py::test_a_finished_agent_is_closed_and_stays_in_the_tree_with_its_label[local]`, `py::tests/behavior/test_agents.py::test_a_permission_question_is_asked_on_the_agents_own_cursor[local]`, `py::tests/behavior/test_agents.py::test_agents_do_not_nest_because_an_agent_is_never_offered_agent[local]` |
-| PostStep | ending Aborted | Rest | 91 | 90 | 1 | `py::tests/behavior/test_agents.py::test_aborting_the_parent_aborts_and_closes_the_agent[local]`, `py::tests/behavior/test_asking.py::test_an_abort_right_after_a_send_leaves_nothing_to_answer[local]`, `py::tests/behavior/test_asking.py::test_an_aborted_step_asks_nothing_more_and_the_next_step_asks_again[local]` |
+| PostStep | ending Aborted | Rest | 90 | 89 | 1 | `py::tests/behavior/test_agents.py::test_aborting_the_parent_aborts_and_closes_the_agent[local]`, `py::tests/behavior/test_asking.py::test_an_abort_right_after_a_send_leaves_nothing_to_answer[local]`, `py::tests/behavior/test_asking.py::test_an_aborted_step_asks_nothing_more_and_the_next_step_asks_again[local]` |
 | PostStep | ending Done | Rest | 1092 | 1091 | 1 | `py::tests/behavior/test_agents.py::test_a_finished_agent_is_closed_and_stays_in_the_tree_with_its_label[local]`, `py::tests/behavior/test_agents.py::test_a_permission_question_is_asked_on_the_agents_own_cursor[local]`, `py::tests/behavior/test_agents.py::test_agents_do_not_nest_because_an_agent_is_never_offered_agent[local]` |
 | PostStep | ending Failed | Rest | 104 | 103 | 1 | `py::tests/behavior/test_agents.py::test_an_agent_that_fails_is_a_tool_error_naming_why_and_is_closed[local]`, `py::tests/behavior/test_attachments.py::test_a_limit_below_one_fails_the_step_and_names_the_option[local]`, `py::tests/behavior/test_clients.py::test_a_failed_hook_is_in_the_cursor_that_failed_only_and_ends_with_its_next_step[local]` |
 | PostStep | ending Halted | Rest | 34 | 33 | 1 | `py::tests/behavior/test_clients.py::test_a_refused_input_is_a_notice_to_the_client_that_typed_it_alone[local]`, `py::tests/behavior/test_command_hooks.py::test_exit_2_refuses_a_prompt_with_the_reason_in_a_notice[local]`, `py::tests/behavior/test_commands.py::test_an_extensions_halted_input_notifies_no_one_and_ends_halted[local]` |
@@ -67,5 +67,5 @@
 | PostStep | Hooks(PostStep, Done) | 1116 | 1115 |
 | PostStep | Hooks(PostStep, Halted) | 34 | 33 |
 | PostStep | Hooks(PostStep, Failed) | 108 | 107 |
-| PostStep | Hooks(PostStep, Aborted) | 91 | 90 |
+| PostStep | Hooks(PostStep, Aborted) | 90 | 89 |
 | Rest | Rest | 75 | 74 |
