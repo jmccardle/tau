@@ -1,3 +1,0 @@
-before:  11:04:35 up 9 days, 22:02,  2 users,  load average: 5.59, 10.80, 11.87
-after:  11:05:04 up 9 days, 22:02,  2 users,  load average: 5.43, 10.28, 11.66
-run2 after:  11:05:41 up 9 days, 22:03,  2 users,  load average: 5.53, 9.78, 11.44
