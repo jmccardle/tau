@@ -300,7 +300,7 @@ fn status(screen: &Screen) -> Line<'static> {
         spans.push(Span::raw(format!(
             " | cursor {} | {}",
             v.cursor,
-            v.model.as_deref().unwrap_or("no model")
+            v.model.as_deref().unwrap_or("model unset")
         )));
     }
     if let Some(waiting) = model.retrying() {
@@ -622,6 +622,24 @@ mod screen_tests {
         assert!(lines[5].starts_with("idle | cursor 0 | m"), "{lines:?}");
         assert!(lines[6].starts_with("plan: plan mode on"), "{lines:?}");
         assert!(lines[7].starts_with("usage: 12 tokens"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_cursor_with_no_model_says_model_unset_on_the_status_line() {
+        // D39: a new session's root is an unset Config, so its cursor's model is null until
+        // `/model NAME`; the protocol asks a client to show that as unset.
+        let mut model = talked(1);
+        hear(
+            &mut model,
+            json!({"kind": "CursorView", "cursor": 0, "at": 2, "busy": false, "auto": false,
+                   "questions": [], "items": [], "ending": "Done", "hook_error": null,
+                   "model": null, "reference": 1, "shown": []}),
+        );
+        let lines = drawn(&model, (50, 8), 0);
+        assert!(
+            lines[7].starts_with("idle | cursor 0 | model unset"),
+            "{lines:?}"
+        );
     }
 
     #[test]
