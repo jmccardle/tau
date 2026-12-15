@@ -434,7 +434,7 @@ REPL frontend (`--mode repl`), and image input until after 0.16.0 (D15 Deferred)
 - **0.18.2 (released 2026-12-05).** Signing in to an MCP server with OAuth (D24 §13, PR #3),
   with each server's authorization one `Authorization`; the meter keeps what each report settles
   (PR #4), so a long session's count no longer freezes the loop.
-- **0.19.0 (accepted 2026-12-14; branch `release/0.19.0`): code mode (D35), background jobs
+- **0.19.0 (released 2026-12-14): code mode (D35), background jobs
   (D36), script hooks and bots (D37), search by words (D38), a cursor's reference and an unset
   config (D39), lifecycle hooks (D32 §4 amendment), and the reach rule (a hook, job or bot calls
   only what its maker was offered); `PROTOCOL` 4, session log version 5.** `code`, `jobs`,
