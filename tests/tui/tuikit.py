@@ -61,6 +61,10 @@ async def running(  # noqa: PLR0913 - what a test may vary of the app
     async with app.run_test(size=size) as pilot:
         await until(pilot, lambda: "idle" in app.screen_text() or "working…" in app.screen_text())
         yield app, pilot
+        # Leave as `tau` does (`run_async`): the app's loop ends and cancels its workers (a move
+        # still drawing), then the screens come down. `run_test` alone takes them down first.
+        app.exit()
+        await until(pilot, lambda: not app.is_running)
     await connected.close()
 
 
