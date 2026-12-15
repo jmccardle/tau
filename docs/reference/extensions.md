@@ -42,8 +42,7 @@ async def agent(
 ```
 
 Give a task to a sub-agent that starts with a fresh context and returns its final
-reply. With `to`, send a follow-up to an agent you used before; it remembers its work. It
-ends when it answers: for one that stays and handles messages, start a bot with `code`.
+reply. With `to`, send a follow-up to an agent you used before; it remembers its work.
 
 ## Attachments
 

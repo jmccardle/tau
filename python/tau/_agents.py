@@ -142,8 +142,7 @@ class Agents:
         to: Annotated[str | None, "an earlier agent to continue, such as agent:0:1"] = None,
     ) -> str:
         """Give a task to a sub-agent that starts with a fresh context and returns its final
-        reply. With `to`, send a follow-up to an agent you used before; it remembers its work. It
-        ends when it answers: for one that stays and handles messages, start a bot with `code`."""
+        reply. With `to`, send a follow-up to an agent you used before; it remembers its work."""
         options = node.options()
         child, label = (
             self._resume(node, to) if to is not None else self._start(node, options.model)
