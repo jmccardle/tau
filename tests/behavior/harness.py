@@ -61,6 +61,8 @@ Connected = LocalClient | RemoteClient
 
 CLIENT = "term"
 PASSES = 10_000
+UNTIL_SECONDS = 20.0
+"""How long `until` goes on, on the clock, after its passes of the loop."""
 SETTLE_SECONDS = 30.0
 """`settle` gives up after both: passes alone end too soon on a slow machine while a worker
 thread (a token count, a tool) is out, which keeps the driver busy and never parks. The seconds
@@ -406,7 +408,14 @@ class Harness:
             if ready():
                 return
             await asyncio.sleep(0)
-        raise AssertionError(f"until: not ready after {PASSES} passes")
+        # What another thread does (a script's) takes real time, which passes of the loop do
+        # not give it: a free-threaded build makes them in less time than the thread needs.
+        deadline = time.monotonic() + UNTIL_SECONDS
+        while time.monotonic() < deadline:
+            if ready():
+                return
+            await asyncio.sleep(0.005)
+        raise AssertionError(f"until: not ready after {PASSES} passes and {UNTIL_SECONDS} s more")
 
     def check(self) -> None:
         """Raise what an effect or the pump died of."""
