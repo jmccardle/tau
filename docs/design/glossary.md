@@ -4317,7 +4317,9 @@ per node; a negative `start` or `limit` is a `ValueError`. `commandline` stays t
 `PROTOCOL` is the wire's version, an integer (1 in 0.16; 2 from 0.17, for `Outcome.Ok`'s images,
 D30 §8; 3 from 0.18, for a user's images: the `User` and `Input` shapes, `images` on `input` and
 `send`, and the call `image`, D31; and D32's completion items, a `Notice`'s `cursor`, `extension`
-and `level`, the event `Commands`, and the call `models`). By D12 a version marks a *released*
+and `level`, the event `Commands`, and the call `models`; 4 from 0.19, for D39: `Config.data`
+may be null, an *unset* config, and a new session's root is one; `CursorView.reference`; the call
+`set_reference`). By D12 a version marks a *released*
 protocol: it goes up by one at a release whose `docs/protocol.schema.json` differs from the last
 tag's, never per commit. `ProtocolError` (a `RuntimeError`, not a `ConnectionError`: connecting
 again would not help) is the other end breaking the protocol: a message that is not JSON-RPC, a

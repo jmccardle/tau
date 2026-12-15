@@ -1030,7 +1030,7 @@ class HttpEdge
     web: bool = True
     web_root: Path | None = None
 Json = dict[str, object]
-PROTOCOL: Final = 3
+PROTOCOL: Final = 4
 class ProtocolError(RuntimeError)
 class ProtocolMismatch(ProtocolError)
     def __init__(self, message: str, server: int) -> None

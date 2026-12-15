@@ -3,7 +3,7 @@
 τ's protocol carries the tree, the cursors and a few events, and no more than a client cannot work
 out for itself. Where a client can work something out from what the tree already holds, τ writes
 down the shape and keeps to it, and does not add a call. These are those shapes: documented, not
-protocol. A convention is as stable as the protocol is (`PROTOCOL` 3): a change to one is a change
+protocol. A convention is as stable as the protocol is (`PROTOCOL` 4): a change to one is a change
 for every client, so it is a release note.
 
 Each is named by an id (`CV-NN`) that the design notes and the release notes use.

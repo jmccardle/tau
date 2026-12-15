@@ -78,7 +78,7 @@ which gives its code. Where a value is absent they say `null`.
 
 ## The version
 
-`protocol` in `hello` is an integer, now **3**. It changes only between tagged releases,
+`protocol` in `hello` is an integer, now **4**. It changes only between tagged releases,
 when the schema below changed since the last tag. Between releases the wire changes freely: build
 a client against the schema of the tau you run, and check `tau serve --schema`.
 

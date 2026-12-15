@@ -409,7 +409,7 @@ asyncio.run(main())
 ```
 
 ```text expect
-Welcome(protocol=3, version='<*>', session='<*>', cwd='<*>', pid=<*>)
+Welcome(protocol=4, version='<*>', session='<*>', cwd='<*>', pid=<*>)
 mock: hello over the wire
 ```
 

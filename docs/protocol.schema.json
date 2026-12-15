@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "τ wire protocol",
   "description": "JSON-RPC 2.0, one message per WebSocket text message (D21).",
-  "x-protocol": 3,
+  "x-protocol": 4,
   "$defs": {
     "Appended": {
       "description": "Nodes added to the tree, in id order, bodies included.",

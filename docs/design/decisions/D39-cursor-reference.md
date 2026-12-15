@@ -311,6 +311,16 @@ Their root is a `Config` with a value and their cursors have no reference, which
 session's cursors have too. Nothing is migrated. (John, 2026-12-11: the reference is nullable,
 and none is the default everywhere, not a special case for old sessions.)
 
+### 7. The wire: `PROTOCOL` 4
+
+What this changes on the wire is protocol 4, 0.19's (D32 named 4 as the next change; D21 §8: the
+schema differs from 0.18.0's): `Config.data` may be null, an unset config, and every new session's
+root is one; `CursorView` gains `reference` (`null`: none); and `set_reference(cursor, node)` sets
+or clears it. A client generated from protocol 3's schema is regenerated: a 3 client is refused at
+`hello`, as D21 says. `PROTOCOL`'s docstring gains: "4 is 0.19's (D39): `Config.data` may be null
+(an unset config), and every new session's root is such an unset `Config`; `CursorView` carries
+the cursor's `reference`, and `set_reference` sets or clears it."
+
 ## What it costs
 
 - "Every node has a config" becomes "a sample needs one". Each reader of the nearest config
