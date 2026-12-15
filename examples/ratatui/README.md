@@ -9,7 +9,14 @@ It is a chat client with a tree browser and `/config` forms: a cursor's conversa
 thinking, tool calls and results, the live text of a reply, the images in them), a line to type,
 questions, a status line, the session's tree, and an extension's options as a form. It has no session picker, cursor
 bar, themes or Ctrl+Z (`tau` has all of those), and it does not start a server. It shows the
-first cursor at first; the tree's `v` changes which one.
+first cursor at first; the tree's `v` changes which one. It does not show a cursor's reference
+(protocol 4's `CursorView.reference`), and has no call to set one.
+
+The status line is `idle | cursor 0 | MODEL`: the state, the viewed cursor, and the model its
+branch is on. A new session's root is an unset config (`config: unset` in the tree), so a server
+started with neither `--model` nor `default_model` has a cursor whose line says `model unset`;
+its first message fails saying so, and `/model NAME` (read by the server, as any `/` line is) sets
+one.
 
 ## Install
 
