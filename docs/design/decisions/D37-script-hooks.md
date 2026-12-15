@@ -196,7 +196,12 @@ rate=30)`, a secretary `Bot(on_message=report)`, a watcher `Bot(every=check, rat
   both true).
 - **Ending.** `cancel` of the bot closes its cursor; the timer's next send fails and it ends,
   within `rate`, with a notice to the clients (its starter, the bot, is closed), and no message
-  to anyone. A tick already sent when the bot closes is dropped with the cursor's items.
+  to anyone. A tick already sent when the bot closes is dropped with the cursor's items. From
+  the moment `cancel` starts closing a job's cursor it takes no message: `send` to it fails as
+  to a closed one, and a job it started reports past it. A message turns a cursor's auto-step
+  on again, so a bot whose firings outlast `rate` (a loaded machine, `rate=0.01`) took each
+  tick that came during the close, fired again, and never rested; the close waits for a rest,
+  so the cancel never ended, and a firing it cut off ran again from the state before it.
 - **A restart.** It cuts the timer's call off and nothing steps it again (D36 §3). `CodeMode`'s
   `start` sends each bot `Bot` made a message from `code`; `bot_hook` then cancels the timer
   that was cut off and starts another. `bot_state` and the functions' variables are the hook's

@@ -11,6 +11,7 @@ The order and the seeds are random (pytest-randomly): a failure names its seed i
 import asyncio
 import os
 import random
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -486,7 +487,9 @@ async def soon(ready: Callable[[], bool], seconds: float = 20.0) -> None:
 
 
 def fds() -> int:
-    return len(os.listdir("/proc/self/fd"))
+    """The descriptors this process holds open. Windows has no list of them, so the count is not
+    taken there."""
+    return 0 if sys.platform == "win32" else len(os.listdir("/dev/fd"))
 
 
 CHURN = """

@@ -331,7 +331,10 @@ class Jobs:
         self._tree: TreeHandle | None = None
         self._cancelling: set[int] = set()
         """The cursors of the jobs a `cancel` is stopping: it marks them over once they are
-        closed, so their last step reports nothing."""
+        closed, so their last step reports nothing. Each is taken for closed already: `send`
+        to it fails, and a job it started reports past it. A message would turn its auto-step
+        on again, and a bot whose timer ticks faster than it fires would never rest, so the
+        close, which waits for that, would never end."""
 
     async def start(self, tree: TreeHandle) -> None:
         """Keep the handle a finished job's cursor is closed through."""
@@ -450,12 +453,12 @@ class Jobs:
             if failed is None:
                 return None  # a bot stays for as long as it has a hook
             if whose == "hook":  # a hook's call, not the job's own
-                if job.by in cursor.cursors():
+                if self._takes(cursor, job.by):
                     cursor.send(job.by, signed(job.label, f"{HOOK_FAILED}:\n{failed}"))
                 return None
         cursor.append(node.id, Body.Custom(JOB_DONE, message))
         cursor.set_auto(False)
-        if job.by in cursor.cursors():
+        if self._takes(cursor, job.by):
             for item in cursor.cursor(cursor.id).items:  # what it was sent and never read
                 if isinstance(item.data, ItemData.Input):
                     cursor.send(job.by, item.data.text)
@@ -465,6 +468,10 @@ class Jobs:
             cursor.tell(f"{message}\n(cursor {job.by}, which started it, is closed)")
         self._close(cursor.id)
         return None
+
+    def _takes(self, handle: TreeHandle, cursor: int) -> bool:
+        """Whether `cursor` takes a message: it is open and no `cancel` is closing it."""
+        return cursor in handle.cursors() and cursor not in self._cancelling
 
     def _close(self, cursor: int) -> None:
         """Close a job's cursor once it rests."""
@@ -568,7 +575,7 @@ class Jobs:
             if c != cursor and _bot_of(tree, timer) == job.label
         ]
         await self._end(tree, [*timers, (cursor, node, said)])
-        if job.by in tree.cursors():
+        if self._takes(tree, job.by):
             tree.send(job.by, said)
         else:
             tree.tell(f"{said}\n(cursor {job.by}, which started it, is closed)")
@@ -597,7 +604,8 @@ class Jobs:
         finishes."""
         labels = node.cursor(node.cursor_id).labels
         target = parent(labels) if to is None else to
-        others = ", ".join(str(c) for c in node.cursors() if c != node.cursor_id) or "none"
+        takers = [c for c in node.cursors() if c != node.cursor_id and self._takes(node, c)]
+        others = ", ".join(map(str, takers)) or "none"
         if target is None:
             raise ToolError(
                 "this cursor has no parent to send to (no job or agent started it): say it in "
@@ -605,7 +613,7 @@ class Jobs:
             )
         if target == node.cursor_id:
             raise ToolError(f"cursor {target} is this cursor: say it in your reply{_own(node)}")
-        if target not in node.cursors():
+        if not self._takes(node, target):  # closed, or a `cancel` is closing it
             whose = ", this cursor's parent," if to is None else ""
             raise ToolError(f"cursor {target}{whose} is not open (open: {others})")
         node.send(target, signed(name(node.cursor_id, labels), text))
