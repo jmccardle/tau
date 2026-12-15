@@ -149,7 +149,7 @@ class Lifecycle:
     async def session_new(
         self, extensions: Sequence[Extension], handle: Callable[[str], TreeHandle]
     ) -> None:
-        """Each extension's `session_new` (D32 section 4, proposed), in load order, run as a
+        """Each extension's `session_new` (D32 section 4), in load order, run as a
         `start` is (within the start timeout; its handle's `tell` to everyone stands, its `rest`
         and `close_cursor` are refused), with a tree handle from `handle` retired when it
         returns. One that fails raises `StartFailed` naming it, and the rest do not run."""

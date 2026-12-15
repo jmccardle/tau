@@ -15,7 +15,7 @@ When a sample is due on a cursor with hooks and its walk ends in new input, `Cod
 with a `code` call of `f(messages)` for each hook (`hook_source`), so no model is asked and the
 functions run as a tool call, guarded and logged as any script is. Each group runs in a namespace
 of its own, restored from its state, whatever the line where the cursor stands defines, and
-reaches only its **reach** (D37 §2, proposed): when the offer of the `code` call that installed
+reaches only its **reach** (D37 §2): when the offer of the `code` call that installed
 it was narrowed, the tools that call could call, captured then (a call of another answers `tool
 not offered: X`); else every tool, one registered later too (the group records no `reach`). A
 hook installed in a firing joins the firing's group, so it reaches no more. A group written

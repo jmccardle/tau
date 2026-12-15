@@ -10,7 +10,7 @@ nodes stay in the tree. `to="agent:P:N"` reopens that agent and sends it a follo
 remembers its earlier work. Several calls in one reply run at once.
 
 An agent's cursor is offered the `tools` option's tools, or every tool except `agent`, so there is
-no recursion and no depth counter. What it is offered is an `agent` node (D39, proposed): a
+no recursion and no depth counter. What it is offered is an `agent` node (D39): a
 `Custom` node holding `{"tools": [...]}`, written as a value under an unset `Config` under the
 calling batch's node (where the caller stood: the agent's place of creation), which the cursor's
 reference points at and `pre_sample` reads from the cursor's reference walk at each sample. Two

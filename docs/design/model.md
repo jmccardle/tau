@@ -106,7 +106,7 @@ Item   { id, to, data }   data = Input { by, text } | Extension { name, data }
   reaches the model (I1).
 - Every root is a `Config` node, so `config_at` is always defined: a root is
   made only by `append_root`, which takes a `Config` (no refusal to have). The `Config` found may
-  be **unset** (D39 §2, proposed, pending John): a new session's root is, and a sample where the
+  be **unset** (D39 §2): a new session's root is, and a sample where the
   nearest `Config` configures no model fails, naming the unset node.
 - Core is pure: the driver passes `time` in; core assigns ids.
 
@@ -620,7 +620,7 @@ Q19, Q29, Q35, Q36, Q38, Q40, Q41.
 | Q1 | Name of a node's timestamp | `time` |
 | Q3 | Does `Custom` reach the model? | No; nor do items |
 | Q4 | Failure and abort | §8 |
-| Q5 | Roots | every root is `Config`; `Session::create` writes `Config` (unset since D39 §2, proposed; the given config, if any, under it), `System`, opens a cursor; the text is assembled by `tau.system_prompt`, once (D20) |
+| Q5 | Roots | every root is `Config`; `Session::create` writes `Config` (unset since D39 §2; the given config, if any, under it), `System`, opens a cursor; the text is assembled by `tau.system_prompt`, once (D20) |
 | Q6 | `opened_by` | the opening cursor; empty for a frontend |
 | Q7 | Authors | `Frontend(client)`, `Provider`, `Tools`, `Core`, `Extension(name)`; recorded only |
 | Q8 | Ids | session-local integers |

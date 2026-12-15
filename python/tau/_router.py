@@ -7,7 +7,7 @@ text the model sees: `model` must be a configured model (`cursor.models()`), els
 to the model as typed. `/route off` (or `/config router enabled=false`) stops the table, not the
 prefix. A switch tells every client (`now on MODEL (WHY)`).
 
-The router overrides the model where it is decided (proposed 2026-12-12, pending John; D39
+The router overrides the model where it is decided (D39
 section 3), and writes nothing where the model in force there is already the one chosen:
 
 - A cursor that follows its line (its settings name no model): a `Config` node

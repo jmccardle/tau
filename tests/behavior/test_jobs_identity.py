@@ -1,5 +1,5 @@
-"""Which cursor is a job, and what makes a bot (D36 sections 2 and 3, D37, D39 section 4; all
-proposed): the label is the job, and what it is is read from its reference walk.
+"""Which cursor is a job, and what makes a bot (D36 sections 2 and 3, D37, D39 section 4): the
+label is the job, and what it is is read from its reference walk.
 
 A job's cursor carries its label (`job:P:N`) and refers to its `job` node; a script's hooks are
 appended to the reference of the cursor that installed them. Where a cursor stands says nothing

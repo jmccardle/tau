@@ -1,5 +1,5 @@
 """Aborting a job's own cursor from a client ends the job as `cancel` does (D36 section 3), at
-rest too: `Jobs.on_abort` (D32 section 4, proposed). A bot between firings is at rest; its abort
+rest too: `Jobs.on_abort` (D32 section 4). A bot between firings is at rest; its abort
 ends the bot and its timer, tells its starter, and hangs the `job_done` nodes. A running job's
 abort is reported by its last step, once."""
 

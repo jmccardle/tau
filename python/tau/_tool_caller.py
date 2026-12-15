@@ -5,7 +5,7 @@ is a call of the batch in every way but one: it runs the same `pre_tool` hooks, 
 same `pre_result` hooks, so what guards a tool the model calls guards it here too; but its outcome
 goes back to the calling tool and is written nowhere. Recording it is the caller's business.
 
-What a caller can call is its **reach** (D35 section 1, proposed): the tools the sample that made
+What a caller can call is its **reach** (D35 section 1): the tools the sample that made
 the running call was offered, or every tool, when that sample's offer was not narrowed (`None`:
 a tool registered later is reached too). `within(names)` narrows it, for code that must reach less
 than the call that runs it (a script's hook, `tau._code_hooks`).

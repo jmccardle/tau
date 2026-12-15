@@ -1,5 +1,5 @@
-"""A hook runs from the state its script left (D39 section 4, proposed), and a first definition
-hangs under an unset `Config` where its cursor was made (D39 section 1, proposed).
+"""A hook runs from the state its script left (D39 section 4), and a first definition
+hangs under an unset `Config` where its cursor was made (D39 section 1).
 
 The hooks one `code` call installs are a group: they share the state that call left, kept on
 the cursor's reference walk, never on the line where the cursor stands. A firing that changes the

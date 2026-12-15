@@ -1,4 +1,4 @@
-"""An extension's lifecycle hooks (D32 section 4, proposed, pending John): what happened to a
+"""An extension's lifecycle hooks (D32 section 4): what happened to a
 cursor or to the session, told between steps.
 
 The cursor hooks (`on_open`, `on_reopen`, `on_close`, `on_abort`) are **due** when the driver

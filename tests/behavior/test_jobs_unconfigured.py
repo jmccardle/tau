@@ -1,4 +1,4 @@
-"""Where a job hangs (D36 section 3, proposed): beside the reply that asked for it, so its line is
+"""Where a job hangs (D36 section 3): beside the reply that asked for it, so its line is
 the conversation that led to it, with the model in force there, including in a session that
 started with no model and had one set by `/model` (D39 section 4)."""
 

@@ -508,7 +508,7 @@ not options), `{"extensions": {"heartbeat": {"start_timeout": 120, "stop_timeout
 
 ## When a cursor opens, closes or is aborted
 
-*Proposed for 0.19; the names may change.* An extension that keeps something per cursor can be
+An extension that keeps something per cursor can be
 told what happens to cursors, and to the session, by more optional `async` methods
 (`tau.LIFECYCLE_HOOKS`):
 

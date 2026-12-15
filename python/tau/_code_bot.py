@@ -1,4 +1,4 @@
-"""`Bot(...)` in a background script: a bot made of plain functions (D37 section 5, proposed).
+"""`Bot(...)` in a background script: a bot made of plain functions (D37 section 5).
 
 `Bot(on_message=f, every=g, rate=s)` is sugar over a script's hooks (`tau._code_hooks`) and jobs
 (`tau._jobs`); nothing here is new to the tree. It defines and installs one hook of its own,

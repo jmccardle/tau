@@ -1,4 +1,4 @@
-"""An extension's lifecycle hooks (D32 section 4, proposed): `on_open`, `on_reopen`, `on_close`
+"""An extension's lifecycle hooks (D32 section 4): `on_open`, `on_reopen`, `on_close`
 and `on_abort` for what happens to a cursor, `session_new`, `session_reload` and
 `session_close` for the session. When each runs, what it is handed, and what a failure in one
 does."""

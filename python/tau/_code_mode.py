@@ -155,8 +155,7 @@ class _Session:
         self.target = target
 
     def reaching(self, held: "_Held") -> None:
-        """What runs next is the group `held`'s: it calls only what that reaches (D37 §2,
-        proposed)."""
+        """What runs next is the group `held`'s: it calls only what that reaches (D37 §2)."""
         self._call = self._given if held.reach is None else self._given.within(held.reach)
 
     def _on_loop[T](self, work: Coroutine[Any, Any, T]) -> T:

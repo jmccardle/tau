@@ -1,4 +1,4 @@
-"""An unset config (D39 section 2, proposed): a new session's root is an unset `Config`, a session
+"""An unset config (D39 section 2): a new session's root is an unset `Config`, a session
 may start with no model, and a sample where none is configured fails, naming the unset node, the
 way any sample that cannot be made fails. What reads the branch's model handles it."""
 

@@ -299,7 +299,7 @@ LIFECYCLE_HOOKS = (
     "session_reload",
     "session_close",
 )
-"""The names of an extension's lifecycle hooks (D32 section 4, proposed): what happened to a
+"""The names of an extension's lifecycle hooks (D32 section 4): what happened to a
 cursor (`on_*`) or to the session (`session_*`). Not hook points: core makes no job of them, and
 the driver calls them between steps, each a coroutine function."""
 
@@ -392,7 +392,7 @@ class Extension(Protocol):
     reverses what an undo marker the extension wrote marks (a file checkpoint), called only
     through `Cursor.reverse`; one that is not a coroutine function is refused the same way.
 
-    And the lifecycle hooks (`LIFECYCLE_HOOKS`, D32 section 4, proposed), each `async`, each
+    And the lifecycle hooks (`LIFECYCLE_HOOKS`, D32 section 4), each `async`, each
     handed a tree handle bound to the extension that is retired when it returns, run one at a
     time, in load order, between steps: `on_open(tree, cursor)` once a cursor is opened (a
     reopen too), `on_reopen(tree, cursor, closed)` once `cursor` has taken the closed cursor's

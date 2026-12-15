@@ -68,8 +68,8 @@ command with `[draft]` in it, is drawn as it is: square brackets are never style
   ones that start with what you typed come first), Up and Down move, Enter picks, Esc cancels. The
   one in use says `(current)`. `/model NAME` switches without asking. The model is the cursor's: a
   `Config` node on its branch, written once under a node: it writes none if the branch is on that
-  model already. **`/cursor_model NAME`** is this cursor's own model, wherever it goes (D39,
-  proposed): its next sample puts that model on the line it stands on. `/cursor_model none`
+  model already. **`/cursor_model NAME`** is this cursor's own model, wherever it goes (D39):
+  its next sample puts that model on the line it stands on. `/cursor_model none`
   clears it (the cursor's other settings and hooks stay), and the cursor follows its line's model
   again.
 - **`/config`** opens a picker of the extensions that have options, then the options of the one

@@ -1,4 +1,4 @@
-"""Where a cursor's script hooks are found (D37 section 1, D39 sections 1 and 4; proposed): on its
+"""Where a cursor's script hooks are found (D37 section 1, D39 sections 1 and 4): on its
 reference walk, so they go where the cursor goes and no other cursor has them. Each is seen by
 what answers a message: the hook (no model asked) or the model. A hook runs from the state its
 installing script left, whatever the line where the cursor now stands defines."""

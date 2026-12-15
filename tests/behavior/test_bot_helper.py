@@ -1,4 +1,4 @@
-"""`Bot(...)` in a background script (D37 section 5, proposed): a bot made of plain functions.
+"""`Bot(...)` in a background script (D37 section 5): a bot made of plain functions.
 
 `on_message(m)` is called once for each message, `every()` once for the ticks of the bot's timer
 that wait, at most one call per tick; the timer is a job the bot starts, and it ends by itself

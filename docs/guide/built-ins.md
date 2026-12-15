@@ -771,7 +771,7 @@ empty reply`.
 
 An agent has every tool except `agent`, or exactly the `tools` you list (a call to any other tool
 fails with `tool not offered`), so they do not nest, and the step limit bounds each one. A hook
-an agent installs or a job it starts reaches no more than the agent (proposed), so they do
+an agent installs or a job it starts reaches no more than the agent, so they do
 not nest through those either.
 Its replies are counted by `/usage`, and Esc on the main cursor aborts the agents it started.
 Permission rules apply to an agent's calls as to any other. If an agent fails, the call fails with
@@ -841,8 +841,7 @@ model instead, as `/cursor_model` would, and writes the `route` node beside it: 
 that cursor wherever it is moved. The `route` node says why (`prefix`, or the regex) and what model
 it replaced. Nothing is written when the model in force is already the one chosen. `once`, after
 the turn's last reply, puts back the model the switch replaced, where it was; if something else
-(`/model`, `/cursor_model`) has changed the model since, it leaves it alone. (This rule is proposed
-for 0.19 and pending review.) `/route off`
+(`/model`, `/cursor_model`) has changed the model since, it leaves it alone. `/route off`
 (or `/config router enabled=false`) stops the table and leaves the prefix. A `!name` that is not a
 configured model is not a prefix: it goes to the model as typed.
 
@@ -1491,8 +1490,8 @@ call `code`.
 functions, classes and their instances. It is saved in the session after each call that changes it, so it is
 still there after a restart, and each branch has its own: go back to an earlier message and the
 variables are the ones from then. Several `code` calls in one reply run one after another, in the
-order the reply lists them, like a notebook's cells: each starts from what the one before it left
-(proposed). What cannot be saved (a generator, a lambda, an open
+order the reply lists them, like a notebook's cells: each starts from what the one before it left.
+What cannot be saved (a generator, a lambda, an open
 connection) is dropped, and the call says which name. `/config code` has two options: `seconds`
 (how long a script may run, not counting its tool calls; 30) and `state_bytes` (the most bytes of
 variables kept; 1,000,000).
@@ -1526,7 +1525,7 @@ its turn wakes and answers.
 The job's cursor stands beside the reply that asked for it: its line is the conversation up to the
 message that prompted the call, then the job. So a cursor you put on the job's line, and ask
 something, is answered by the model of the session, and sees what led to the job; a script that
-runs as a job and reads `walk()` sees it too. (Proposed, D36 section 3, pending review.)
+runs as a job and reads `walk()` sees it too (D36 section 3).
 
 Four more tools come with it:
 
@@ -1542,7 +1541,7 @@ Four more tools come with it:
 a [permissions](#ask-before-a-tool-runs) rule that refuses it refuses it there, and one that asks
 is asked on the calling cursor first and then on the job's.
 
-**A job reaches what its starter was offered** (proposed, pending review). When something
+**A job reaches what its starter was offered.** When something
 narrowed what the model that started it was offered (plan mode, an agent's `tools`), a background
 script can call only the tools offered then, kept with the job, so a restart that steps it again
 changes nothing. When nothing did, it can call every tool, one that connects later too. A tool outside them is not a function in the
@@ -1570,7 +1569,7 @@ In a script every tool's function takes the argument as a keyword, so
 starts with the variables your scripts had when it was started: a `code(..., background=true)`
 call takes its turn among the reply's `code` calls to start, so it has what the calls listed
 before it left and not what later ones do, and a restart that steps it again starts it from the
-same variables (proposed). It hands back text, not variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
+same variables. It hands back text, not variables. `code`'s `seconds` option counts only a script's own running time, not its sleeping or
 its tool calls.
 
 **A job can start jobs.** What it starts reports to the cursor that started *it*, since a job
@@ -1595,7 +1594,7 @@ pre_sample(greet)                # unhook(greet) removes it
 `messages` is what arrived, each a dict as `walk()` gives it; one another cursor sent has
 `sender` (`job:2:1`, `agent:0:1`). The function runs as a `code` call, and the guards judge its
 calls. When something narrowed what the model that installed it was offered (plan mode, an
-agent's `tools`), it has the tools offered then (proposed, pending review), whatever that cursor
+agent's `tools`), it has the tools offered then, whatever that cursor
 is offered later: install it again to give it what is offered now. When nothing did, it has
 every tool, one that connects later too. One it installs from inside a firing has the same. Hooks from sessions written
 before this have every tool, as they did. What it returns is the reply. Returning nothing lets the model
@@ -1608,7 +1607,7 @@ them; hooks installed by another script have that script's. A script that fails 
 
 **A bot** is a background script that stays after it ends, takes what is sent to it, and may
 start background calls of its own, whose results come to it. The plain way to make one is
-`Bot(...)` (proposed), with functions the script defines at the top level:
+`Bot(...)`, with functions the script defines at the top level:
 
 ```text
 inbox = []

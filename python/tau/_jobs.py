@@ -9,7 +9,7 @@ no model is ever asked. Its program is one step long: make the call, and report.
 opened on a `job` node (a `Custom` node hung under the parent of the reply that made the call,
 beside that reply, so its line carries the conversation that led to it; it holds the tool, its
 arguments, the cursor that asked and the state its script starts from), labelled `job:P:N` as a
-sub-agent is labelled `agent:P:N`, given as its **reference** (D39, proposed) an unset `Config`
+sub-agent is labelled `agent:P:N`, given as its **reference** (D39) an unset `Config`
 hung under the `job` node, beside the job's line (so its configuration branch starts there and its
 line stays configured), and sent one message. **The label is the job** (core saves it, so a reload
 changes nothing): it is how the caller, `jobs` and `cancel` find it. The `job` node is an event on

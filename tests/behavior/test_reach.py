@@ -1,4 +1,4 @@
-"""A script no sample made reaches only what its maker was offered (proposed: D35 §1, D36 §3, D37).
+"""A script no sample made reaches only what its maker was offered (D35 §1, D36 §3, D37).
 
 A model's `code` call reaches what its sample was offered (D35 section 1). A hook a script installs
 (D37) and a job it starts (D36) reach the offer of the cursor that installed or started them, as it

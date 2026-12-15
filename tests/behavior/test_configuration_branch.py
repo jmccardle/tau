@@ -1,4 +1,4 @@
-"""A cursor's configuration branch (D39 section 1, proposed): on its reference walk, the nodes
+"""A cursor's configuration branch (D39 section 1): on its reference walk, the nodes
 above the unset `Config` nearest the reference are events, and the nodes below it are the
 cursor's values (its hooks, its tools, its settings). The session's root, an unset `Config` too,
 starts no branch: a reference on a plain line has no values."""

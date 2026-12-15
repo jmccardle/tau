@@ -5,7 +5,7 @@ never reads; glossary: config): `{"model": "<qualified name>"}`, and for a branc
 extensions `{"extensions": {"<name>": {"<option>": value}}}` (D16 section 4). Core's
 `config_at` is the nearest `Config` only, so a node holds just what it changes and a reader
 folds the walk: the model is the last one named, an option the last one set. `{"model": null}`
-**clears the model** (D39, proposed): from that node down no model is set until a later node
+**clears the model** (D39): from that node down no model is set until a later node
 names one, and the options are as they were. An **unset** `Config` (`Config(None)`, D39) sets
 nothing and starts the fold again: nothing above it counts from there down, and a sample where
 nothing below it names a model fails (`Unconfigured`). A new session's root is one. `ModelConfig`

@@ -9,10 +9,10 @@ what a script reads as `parent`.
 message, else that cursor's own parent. A cursor with a model can read. A job cannot, unless it
 runs a script that set `job_can_read` (which installing a hook does): so what a job starts
 reports past it, to the cursor that can act on it. Whether a cursor is a job, and whether its
-script reads, are read from its label and its **reference walk** (D39, proposed), never from
+script reads, are read from its label and its **reference walk** (D39), never from
 where it stands.
 
-A reference walk is read in two parts (D39 section 1, proposed): the nodes above the unset
+A reference walk is read in two parts (D39 section 1): the nodes above the unset
 `Config` nearest its end are events (a job's `job` node is one), and the nodes below it, the
 cursor's **configuration branch** (`configuration_branch`), are its values: its hooks, its
 tools, its settings, whether its script reads.
@@ -122,7 +122,7 @@ def nearest(walk: Sequence[Node], kind: str) -> str | None:
 
 
 def configuration_branch(walk: Sequence[Node]) -> list[Node] | None:
-    """The **configuration branch** of the reference walk `walk` (D39 section 1, proposed): the
+    """The **configuration branch** of the reference walk `walk` (D39 section 1): the
     nodes below the unset `Config` nearest its end, which are the cursor's values; the nodes above
     it are events. `None` where `walk` has no unset `Config` but a root (a node with no parent):
     a session's root starts no branch, and a session written before its root was unset has no
