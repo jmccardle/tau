@@ -28,7 +28,8 @@
 # GitHub Release of that tag; it comes after `publish` so a failed upload to
 # PyPI never leaves binaries advertising a τ that was not published.
 #
-# Fail early: no `continue-on-error`, no `|| true`. Shell steps run under
+# Fail early: no `|| true`, and `continue-on-error` only on the macOS x86_64 test jobs (the
+# reason is there). Shell steps run under
 # `set -euo pipefail`. Every job has a `timeout-minutes` about twice its usual
 # time, so a hang fails the job instead of holding a runner for six hours.
 #
@@ -176,6 +177,11 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 45
+    # macOS x86_64 reports and does not hold the release: its runner is several times slower
+    # than the others, and its tests' waits have failed two releases on timing alone, on a
+    # different test each run. Its wheels are still built and still required (`publish` needs
+    # `wheels`).
+    continue-on-error: ${{ matrix.target.name == 'macos-x86_64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -251,6 +257,11 @@ jobs:
     needs: matrix
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 45
+    # macOS x86_64 reports and does not hold the release: its runner is several times slower
+    # than the others, and its tests' waits have failed two releases on timing alone, on a
+    # different test each run. Its wheels are still built and still required (`publish` needs
+    # `wheels`).
+    continue-on-error: ${{ matrix.target.name == 'macos-x86_64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -379,7 +390,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [test, cargo-test, sdist]
+    needs: [wheels, test, cargo-test, sdist]
     # Only a pushed tag named v*. A branch push has ref_type `branch`; a manual
     # run is event `workflow_dispatch` even when started on a tag. Both fail
     # this condition, so the job is skipped and never sees the OIDC token.
