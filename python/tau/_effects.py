@@ -783,4 +783,3 @@ def _with_bytes(session: Session | None, image: Image) -> Image:
     if image.data is not None or session is None:
         return image
     return session.tree.image(image)
-
